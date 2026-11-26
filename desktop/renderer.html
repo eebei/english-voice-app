@@ -4081,7 +4081,7 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
       // ★B314（Sebring 11/25 実走の根本原因）：質問が燃料依存だと'facts'束縛（燃料量の完全一致）が付き、走行中は燃料が毎フレーム減るため、
       //   数値を一切言わない答え直しまで破棄され「数値が動いて…」で終わっていた。**失効後の答え直し（numberless）で、本文に数値が無い時だけ**
       //   'facts'の完全一致を外す。ピット・Plan・旗などの変化は critical_context で引き続き破棄する。数値を含む本文は従来どおり厳格。
-      const _numberFreeRecovery=!!(_callOpts&&_callOpts.numberless)&&!/[0-9０-９]|[一二三四五六七八九十百](?:周|秒|番手|位|リットル|リッター)/.test(String(text||''));
+      const _numberFreeRecovery=!!(typeof _callOpts!=='undefined'&&_callOpts&&_callOpts.numberless)&&!/[0-9０-９]|[一二三四五六七八九十百](?:周|秒|番手|位|リットル|リッター)/.test(String(text||''));
       const _domainForChunk=(_numberFreeRecovery&&_replyDomainBinding&&_replyDomainBinding.kind==='facts')?null:_replyDomainBinding;
       const _chunkDomainBinding=_domainForChunk&&_chunkNumericBinding
         ?strategyProjection.bindAll([_domainForChunk,_chunkNumericBinding])
