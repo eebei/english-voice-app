@@ -28,13 +28,48 @@ CONFIDENCE_MODEL_CARRIED = 'model_carried_forward'
 CONFIDENCE_AMBIGUOUS = 'ambiguous'
 CONFIDENCE_NONE = 'none'
 
+# ★B314（11/25 Sebring）：残り周数が中盤で1周少なく出た。原因は2つ。
+#   ①本人・首位車の平均ラップにピット周が混ざった（直近5周の単純平均。本人129秒／実際121秒）→ forecast_pace()=中央値。
+#   ②首位車のチェッカー時刻と本人の通過時刻の差が10〜15秒しかない境界で、首位車が少し遅れるだけで本人が1周増える。
+#     首位車の予測チェッカー時刻には残り時間に比例する誤差（2%・暫定値）がある。燃料用には、その誤差を見込んだ
+#     上側の通過回数 crossings_upper を別に出す（チェッカーの通知・節目の発話は従来の予測値のまま変えない）。
+LEADER_CLOCK_UNCERTAINTY = 0.02
+
+
+def forecast_pace(history):
+    """終了予測に使う代表ラップ：直近の中央値（ピット周・事故周が混ざっても引きずられない）。"""
+    values = sorted(v for v in (history or []) if _finite_number(v))
+    if not values:
+        return None
+    mid = len(values) // 2
+    return float(values[mid]) if len(values) % 2 else (values[mid - 1] + values[mid]) / 2.0
+
+
+def _driver_crossings(driver_next_sf_s, driver_avg_lap_s, checkered_s):
+    if driver_next_sf_s >= checkered_s:
+        return 1
+    return 1 + int(math.ceil((checkered_s - driver_next_sf_s) / driver_avg_lap_s))
+
+
+def _upper_crossings(driver_next_sf_s, driver_avg_lap_s, leader_checkered_s,
+                     leader_avg_lap_s=None, session_time_remain_s=None):
+    """首位車の予測誤差を見込んだ上側の通過回数（燃料の安全側）。"""
+    margin = LEADER_CLOCK_UNCERTAINTY * leader_checkered_s
+    upper = leader_checkered_s + margin
+    # 首位車が時間切れの直後に通過する予測なら、実際は直前に通過してもう1周走る可能性がある。
+    if (_finite_number(leader_avg_lap_s) and _finite_number(session_time_remain_s)
+            and 0 <= leader_checkered_s - session_time_remain_s < margin):
+        upper = leader_checkered_s + leader_avg_lap_s + margin
+    return _driver_crossings(driver_next_sf_s, driver_avg_lap_s, upper)
+
 
 def _result(reason, should_announce=False, crossings=None,
             leader_checkered_s=None, driver_next_sf_s=None,
-            confidence=CONFIDENCE_NONE):
+            confidence=CONFIDENCE_NONE, crossings_upper=None):
     return {
         'should_announce': bool(should_announce),
         'estimated_crossings_to_finish': crossings,
+        'crossings_upper': crossings_upper,
         'leader_time_to_checkered_s': leader_checkered_s,
         'driver_time_to_next_sf_s': driver_next_sf_s,
         'reason': reason,
@@ -143,16 +178,14 @@ def evaluate_final_lap_for_driver(
                 confidence=CONFIDENCE_AMBIGUOUS)
         should_announce = delta > SAME_TIME_TOL_S
 
-    if driver_next_sf_s >= leader_checkered_s:
-        crossings = 1
-    else:
-        crossings = 1 + int(math.ceil(
-            (leader_checkered_s - driver_next_sf_s) / driver_avg_lap_s))
+    crossings = _driver_crossings(driver_next_sf_s, driver_avg_lap_s, leader_checkered_s)
 
     return _result(
         'final_lap' if should_announce else 'more_than_one_crossing',
         should_announce=should_announce,
         crossings=crossings,
+        crossings_upper=_upper_crossings(driver_next_sf_s, driver_avg_lap_s, leader_checkered_s,
+                                         leader_avg_lap_s, session_time_remain_s),
         leader_checkered_s=leader_checkered_s,
         driver_next_sf_s=driver_next_sf_s,
         confidence=CONFIDENCE_MODEL_VALID)
@@ -193,15 +226,12 @@ def carry_forward_finish_projection(previous_evaluation,
     if leader_checkered_s <= 0:
         return _result('previous_projection_expired')
     driver_next_sf_s = (1.0 - driver_lap_dist_pct) * driver_avg_lap_s
-    if driver_next_sf_s >= leader_checkered_s:
-        crossings = 1
-    else:
-        crossings = 1 + int(math.ceil(
-            (leader_checkered_s - driver_next_sf_s) / driver_avg_lap_s))
+    crossings = _driver_crossings(driver_next_sf_s, driver_avg_lap_s, leader_checkered_s)
     return _result(
         'carried_forward_during_pit_transition',
         should_announce=False,
         crossings=crossings,
+        crossings_upper=_upper_crossings(driver_next_sf_s, driver_avg_lap_s, leader_checkered_s),
         leader_checkered_s=leader_checkered_s,
         driver_next_sf_s=driver_next_sf_s,
         confidence=CONFIDENCE_MODEL_CARRIED)

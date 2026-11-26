@@ -1,5 +1,6 @@
 """Unit 1: timed Final Lap model and Last 5/3/1 state contract."""
 
+from pathlib import Path
 import importlib.util
 import math
 import os
@@ -284,7 +285,53 @@ def test_mutations():
           and ns3['should_dispatch_checker_notice']('RACING', 'CHECKER_OUT', True))
 
 
+def test_b314_sebring_crossings():
+    """11/25 Sebring（sub:90368840）の FINAL LAP DIAG 実数値。実際の本人finishはlap24へ入る通過。"""
+    print('\n[B314] Sebring 実走：周数の過少と上側予測')
+    check('B1 代表ラップは中央値（ピット周160秒が混ざっても121秒台）',
+          abs(fl.forecast_pace([121.0, 121.3, 160.5, 121.8, 122.1]) - 121.8) < 1e-9)
+    check('B2 偶数個は中央2値の平均／空・非数は None',
+          fl.forecast_pace([120.0, 122.0]) == 121.0 and fl.forecast_pace([]) is None
+          and fl.forecast_pace([None, True]) is None)
+    # (lap, driverDist, leaderDist, 中央値の本人, 中央値の首位, timeRemain, 実際の残り通過)
+    rows = [(13, 0.02342529222369194, 0.9940736889839172, 121.1, 109.1, 1170.9, 11),
+            (14, 0.015307750552892685, 0.12351879477500916, 121.6, 109.1, 1049.87, 10),
+            (15, 0.017863988876342773, 0.20749345421791077, 121.8, 109.1, 928.88, 9),
+            (16, 0.015207460150122643, 0.338901162147522, 121.8, 109.1, 807.97, 8),
+            (17, 0.015005050227046013, 0.14320604503154755, 121.8, 109.1, 686.97, 7),
+            (18, 0.022130098193883896, 0.2281576693058014, 121.2, 109.6, 565.03, 6)]
+    for lap, dd, ld, da, la, tr, actual in rows:
+        r = fl.evaluate_final_lap_for_driver(dd, ld, da, la, tr, None, True, fl.RACING,
+                                             False, False, 5, 5, False, False)
+        check('B3 lap%d：上側の通過回数が実際(%d)に一致し、予測値は実際を超えない' % (lap, actual),
+              r['crossings_upper'] == actual and r['estimated_crossings_to_finish'] <= actual,
+              (r['estimated_crossings_to_finish'], r['crossings_upper']))
+    # 平均（旧）と中央値の差：ピット混入の平均129.5だと lap17 の予測値が1周少ない
+    old = fl.evaluate_final_lap_for_driver(0.015, 0.1432, 127.81, 110.42, 686.97, None, True, fl.RACING,
+                                           False, False, 5, 5, False, False)
+    check('B4 旧の汚れた平均では lap17 が1周少ない（回帰の固定）', old['estimated_crossings_to_finish'] == 6, old)
+    far = fl.evaluate_final_lap_for_driver(0.02, 0.50, 100.0, 100.0, 520.0, None, True, fl.RACING,
+                                           False, False, 5, 5, False, False)
+    check('B5 境界から遠い時は上側＝予測値（余計に1周増やさない）',
+          far['crossings_upper'] == far['estimated_crossings_to_finish'], far)
+    carried = fl.carry_forward_finish_projection(
+        {'confidence': fl.CONFIDENCE_MODEL_VALID, 'leader_time_to_checkered_s': 1077.1},
+        10.0, 0.015, 121.6)
+    check('B6 ピット中の持ち越しでも上側を出す', isinstance(carried['crossings_upper'], int)
+          and carried['crossings_upper'] >= carried['estimated_crossings_to_finish'], carried)
+    # 首位車が時間切れの直後に通過する予測：直前に通過してもう1周走る可能性を上側に含める
+    edge = fl._upper_crossings(50.0, 100.0, 501.0, 100.0, 500.0)
+    plain = fl._upper_crossings(50.0, 100.0, 501.0)
+    check('B7 首位車が時間切れ直後の通過なら、上側は首位1周ぶん多く見る', edge > plain, (edge, plain))
+    src = Path(fl.__file__).with_name('bridge.py').read_text(encoding='utf-8')
+    check('B8 実配線：Bridgeの終了予測と暫定燃料は中央値を使い、上側をdesktopへ渡す',
+          src.count('final_lap.forecast_pace(lap_time_hist)') == 2
+          and 'final_lap.forecast_pace(leader_lap_time_hist)' in src
+          and "'crossings_upper': _timed_final_eval.get('crossings_upper')" in src)
+
+
 def run_all():
+    test_b314_sebring_crossings()
     test_timed_cases()
     test_fail_closed()
     test_milestone_path()

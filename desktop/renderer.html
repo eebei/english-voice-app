@@ -11131,7 +11131,9 @@ function fuelWindowInputs(live){
   const burn=burnBridge||observedBurnPerLap();
   const crossings=c?.effective_race_format?.corrected?(c.effective_race_format.ready?c.effective_race_format.crossings:null):Number.isFinite(Number(c&&c.finish_crossings_authority))&&c.finish_crossings_authority!==null?Number(c.finish_crossings_authority):(Number.isFinite(Number(fs?.estimated_crossings_to_finish))?Number(fs.estimated_crossings_to_finish):null);
   const cap=Number(lastFuelCapacityContext?.effective_fuel_capacity_l);
-  return {fuel_l:c&&Number.isFinite(Number(c.fuel))?Number(c.fuel):null,burn_l:burn,crossings,capacity_l:Number.isFinite(cap)&&cap>0?cap:null,
+  // ★B314：Bridgeの時間制予測が境界の時の上側の通過回数。予測値より大きい時だけ使う（訂正形式のレースでは使わない）。
+  const upper=c?.effective_race_format?.corrected?null:Number(c&&c.timed_finish_forecast&&c.timed_finish_forecast.crossings_upper);
+  return {crossings_upper:Number.isInteger(upper)&&crossings!==null&&upper>crossings?upper:null,fuel_l:c&&Number.isFinite(Number(c.fuel))?Number(c.fuel):null,burn_l:burn,crossings,capacity_l:Number.isFinite(cap)&&cap>0?cap:null,
     lap_dist_pct:facts&&Number.isFinite(Number(facts.lap_dist_pct))?Number(facts.lap_dist_pct):null,on_pit_road:c?c.on_pit_road:null,race_key:c&&c.race_instance_id?String(c.race_instance_id)+'|'+String(c.session_num??''):null};
 }
 // 燃料余裕(L)＝余裕の周数(既定1周・Driverが0.5周へ変更可)×1周の燃費。Driverが直接Lで設定していればそれを優先。燃費が無ければ候補値(fuel-window.js)。
@@ -11212,7 +11214,7 @@ function maybePostPitFuelUpdate(live){
   const burn=fi.burn_l,crossings=fi.crossings,fuel=fi.fuel_l;
   if(!(burn>0)||!(crossings>=1)||!Number.isFinite(fuel)) return;   // 値が揃うまで待つ（揃わない間は何も言わない）
   // ★B314：本人finishまでの判定は desktop/fuel-finish.js の1か所（周内位置を引く／ぎりぎり・節約・再停止を区別）。
-  const jp=isJapaneseEngineer(),res=window.PitwallFuelFinish.evaluate({fuel_l:fuel,burn_l:burn,crossings,lap_dist_pct:fi.lap_dist_pct});
+  const jp=isJapaneseEngineer(),res=window.PitwallFuelFinish.evaluate({fuel_l:fuel,burn_l:burn,crossings,crossings_upper:fi.crossings_upper,lap_dist_pct:fi.lap_dist_pct});
   if(!res.ready) return;
   const need=res.need_l,margin=res.margin_l;
   // 設定の給油回数を済ませているのに足りない時は、設定との衝突を明示する（監督 2026-11-18）。

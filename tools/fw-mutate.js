@@ -106,6 +106,9 @@ const M = [
   ['FW117', 'desktop/fuel-finish.js', "    if (o.multi_stop === true) return null;\n", "", 'finish', '長耐久の次の停止予告まで抑止する'],
   ['FW118', 'desktop/renderer.html', "    if(why){diagnosticLog('REPIT_SUPPRESSED','kind='+data.trigger+' reason='+why);return;}\n", "", 'finish', '給油後も旧い入庫案・箱コールを話す'],
   ['FW119', 'desktop/renderer.html', "    if(why){diagnosticLog('REPIT_SUPPRESSED','kind=undercut_proposal reason='+why);return;} }", "}", 'finish', '給油後も追越し目的の再ピット提案を出す'],
+  ['FW120', 'desktop/fuel-finish.js', "    if (c !== null && u !== null && u > c) res.upper = evaluate({ fuel_l: fuel, burn_l: burn, crossings: u, lap_dist_pct: i.lap_dist_pct });\n", "", 'finish', 'チェッカーが1周増える可能性を無視して「足りる」と言う（Sebring 20:28）'],
+  ['FW121', 'desktop/session-memory.js', "{crossings=upper;distanceBasis='bridge_finish_crossings_upper';}", "{}", 'finish', '燃料質問の見積で上側の周数を使わない'],
+  ['FW122', 'desktop/renderer.html', "return {crossings_upper:Number.isInteger(upper)&&crossings!==null&&upper>crossings?upper:null,", "return {crossings_upper:null,", 'finish', 'Bridgeの上側予測をrendererで捨てる'],
   ['FW8', 'desktop/fuel-window.js', "if (target <= cap + 1e-9) {", "if (target <= cap + 1e9) {", 'unit', '容量に収まらなくても開き扱いにする'],
   ['FW9', 'desktop/renderer.html', "if(postPitFuel.pendingFor===0||postPitFuel.announcedFor===postPitFuel.pendingFor) return;", "if(postPitFuel.pendingFor===0) return;", 'e2e', '給油後の同じ結論を繰り返す'],
 ];

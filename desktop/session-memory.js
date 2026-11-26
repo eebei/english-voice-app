@@ -448,6 +448,9 @@
         distanceBasis=leader!==null&&leader>=0?'leader_clock_estimate':'time_and_pace_estimate';extraLap=1;
       } else crossings=null;
     }
+    // ★B314：Bridgeの通過回数が境界で1回増える可能性がある時は、必要量は多い側で見る（足りる側へ言い切らない）。
+    const upper=finite(live.timed_finish_forecast&&live.timed_finish_forecast.crossings_upper);
+    if(distanceBasis==='bridge_finish_crossings'&&crossings!==null&&upper!==null&&upper>crossings){crossings=upper;distanceBasis='bridge_finish_crossings_upper';}
     const reserve=2, fuel=finite(live.fuel);
     // ★B314：周の途中では、いまの周で走り終えた分を引く（desktop/fuel-finish.js と同じ数え方）。周内位置が無ければ引かない。
     const pctRaw=finite(live.lap_dist_pct!==undefined&&live.lap_dist_pct!==null?live.lap_dist_pct:live.canonical_lifecycle&&live.canonical_lifecycle.current_facts&&live.canonical_lifecycle.current_facts.lap_dist_pct);

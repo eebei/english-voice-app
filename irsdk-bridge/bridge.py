@@ -6034,12 +6034,9 @@ def poll_iracing():
                                       if car_positions and overall_leader_idx < len(car_positions)
                                       else None))
 
-            _driver_avg_lap = (
-                sum(lap_time_hist) / len(lap_time_hist)
-                if lap_time_hist else None)
-            _leader_avg_lap = (
-                sum(leader_lap_time_hist) / len(leader_lap_time_hist)
-                if leader_lap_time_hist else None)
+            # ★B314：ピット周が混ざっても引きずられないよう中央値（final_lap.forecast_pace）。
+            _driver_avg_lap = final_lap.forecast_pace(lap_time_hist)
+            _leader_avg_lap = final_lap.forecast_pace(leader_lap_time_hist)
             _timed_final_eval = final_lap.evaluate_final_lap_for_driver(
                 driver_lap_dist_pct=_driver_dist,
                 leader_lap_dist_pct=_leader_dist,
@@ -6192,9 +6189,7 @@ def poll_iracing():
                     # explicitly provisional: whole laps to time zero plus a
                     # possible final lap, never a fabricated official lap
                     # count or a replacement for the checker authority.
-                    _avg_lap_for_fuel = (
-                        sum(lap_time_hist) / len(lap_time_hist)
-                        if lap_time_hist else None)
+                    _avg_lap_for_fuel = final_lap.forecast_pace(lap_time_hist)
                     _provisional = fuel_strategy_mod.estimate_timed_fuel_provisional(
                         fuel_level_l=fuel,
                         avg_fuel_per_lap_l=avg_fuel_lap,
@@ -9923,6 +9918,8 @@ def poll_iracing():
                     'reason': _timed_final_eval.get('reason'),
                     'leader_time_to_checkered_s': _timed_final_eval.get(
                         'leader_time_to_checkered_s'),
+                    # ★B314：境界で1周増える可能性を含む上側の通過回数（燃料判定の安全側）。
+                    'crossings_upper': _timed_final_eval.get('crossings_upper'),
                     'driver_time_to_next_sf_s': _timed_final_eval.get(
                         'driver_time_to_next_sf_s'),
                     'driver_avg_lap_s': round(_driver_avg_lap, 3)

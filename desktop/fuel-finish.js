@@ -27,13 +27,26 @@
     if (margin >= burn) verdict = 'enough';
     else if (margin >= 0) verdict = 'marginal';
     else { save = -margin / left; verdict = save <= burn * SAVE_MAX_RATIO ? 'save' : 'stop_needed'; }
-    return { ready: true, verdict, need_l: need, margin_l: margin, laps_left: left, burn_l: burn, fuel_l: fuel, save_per_lap_l: save };
+    const res = { ready: true, verdict, need_l: need, margin_l: margin, laps_left: left, burn_l: burn, fuel_l: fuel, save_per_lap_l: save };
+    // チェッカーまでの通過回数が1回増える可能性（Bridgeの上側予測）。判定(verdict)は予測値のまま、上側の結果を併せて返す。
+    const c = num(i.crossings), u = num(i.crossings_upper);
+    if (c !== null && u !== null && u > c) res.upper = evaluate({ fuel_l: fuel, burn_l: burn, crossings: u, lap_dist_pct: i.lap_dist_pct });
+    return res;
   }
 
   // 給油完了後の一言（短い・次の行動つき）。conflictText は「設定の給油回数を済ませた」場合の前置き。
   function postStopSentence(res, lang, conflict) {
     if (!res || !res.ready) return null;
     const jp = lang !== 'en', m = Math.abs(res.margin_l).toFixed(1);
+    // 1周増える可能性がある時は、「足りる」と言い切らず、増えた場合の余裕／不足を伝える。
+    const U = res.upper;
+    if (U && U.ready && (res.verdict === 'enough' || res.verdict === 'marginal') && U.verdict !== 'enough') {
+      const um = Math.abs(U.margin_l).toFixed(1);
+      if (U.margin_l >= 0) return jp ? `給油完了。ゴールまで届く見込み。ただチェッカーが1周増える可能性があって、その場合の余裕は約${um}Lしかない。少し節約していこう。`
+        : `Fuel done. It should reach the finish, but there may be one extra lap, leaving only about ${um} L. Save a little.`;
+      return jp ? `給油完了。予測どおりなら届くけど、チェッカーが1周増える可能性があって、その場合は約${um}L足りない。節約していこう。`
+        : `Fuel done. On the forecast it reaches the finish, but one possible extra lap would leave us about ${um} L short. Save fuel.`;
+    }
     if (res.verdict === 'enough') return jp ? `給油完了、このままゴールまで足りる（余裕約${m}L）。` : `Fuel done, enough to the finish (about ${m} L spare).`;
     if (res.verdict === 'marginal') return jp ? `給油完了。ゴールまで届く見込みだけど、余裕は約${m}Lでぎりぎり。チェッカーが1周増えると足りないから、少し節約していこう。`
       : `Fuel done. It reaches the finish, but only about ${m} L spare; one extra lap would leave us short, so save a little.`;

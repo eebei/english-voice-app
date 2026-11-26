@@ -28,10 +28,27 @@ const E = (o) => F.evaluate(o);
   ck('U10 給油後の再ピット自発案内：節約で届かないと裏付ける時だけ出す。enough/marginal/save/unknownは抑止。給油前は抑止しない。長耐久の複数回停止は対象外', ['enough', 'marginal', 'save', 'unknown', null].every(v => !!rs(v)) && rs('stop_needed') === null && F.repitSuppression({ refuels_done: 0, result: { verdict: 'enough' } }) === null && rs('enough', { multi_stop: true }) === null);
 }
 
+// ── unit：境界で1周増える可能性（Sebring 20:28:38：予測通過10、実際11） ──
+{
+  const base = E({ fuel_l: 42.25, burn_l: 3.805, crossings: 10, lap_dist_pct: 0.023 });
+  const up = E({ fuel_l: 42.25, burn_l: 3.805, crossings: 10, crossings_upper: 11, lap_dist_pct: 0.023 });
+  ck('U11 予測値だけなら「足りる（余裕4.3L）」だが、実際（通過11）の余りは約0.5L', base.verdict === 'enough' && base.margin_l > 4 && up.upper && Math.abs(up.upper.margin_l - 0.49) < 0.2, { base: base.margin_l, up: up.upper && up.upper.margin_l });
+  const t = F.postStopSentence(up, 'jp', null);
+  ck('U12 1周増える可能性がある時は「足りる」と言い切らず、増えた場合の余裕と節約を伝える', /1周増える可能性/.test(t) && /約0\.5L/.test(t) && /節約/.test(t) && !/このままゴールまで足りる/.test(t), t);
+  const short = F.postStopSentence(E({ fuel_l: 40.0, burn_l: 3.805, crossings: 10, crossings_upper: 11, lap_dist_pct: 0.023 }), 'jp', null);
+  ck('U13 増えた場合に不足する時は、不足量と節約を伝える', /1周増える可能性/.test(short) && /足りない/.test(short), short);
+  ck('U14 上側が無い・予測値以下なら従来の判定。上側でも余りが1周以上あれば「足りる」', !E({ fuel_l: 42, burn_l: 3.8, crossings: 10, crossings_upper: 10 }).upper && /このままゴールまで足りる/.test(F.postStopSentence(E({ fuel_l: 55, burn_l: 3.8, crossings: 10, crossings_upper: 11 }), 'jp', null)));
+  const mem = require('./desktop/session-memory.js');
+  const live = { fuel: 42.25, lap_dist_pct: 0.023, on_track: true, finish_crossings_authority: 10, fuel_strategy: { strict_clean_avg_fuel_per_lap: 3.805, strict_clean_laps_sampled: 3, avg_fuel_per_lap: 3.805 } };
+  const m = (mem.fuelPlanningEstimate || (globalThis.PitwallSessionMemory && globalThis.PitwallSessionMemory.fuelPlanningEstimate));
+  const a = m(live, null, Date.now()), b = m({ ...live, timed_finish_forecast: { crossings_upper: 11 } }, null, Date.now());
+  ck('U15 燃料質問の見積も、上側がある時は多い側の周数で必要量を出す', a.crossings === 10 && b.crossings === 11 && b.required_l > a.required_l && b.distance_basis === 'bridge_finish_crossings_upper', { a: a.crossings, b: b.crossings });
+}
+
 // ── 実renderer ──
 const RID = 'sub:90368840';
 let cseq = 1000;
-async function tel(h, { lap, fuel, pct, crossings }) {
+async function tel(h, { lap, fuel, pct, crossings, upper }) {
   const sock = h.state.sockets[h.state.sockets.length - 1]; const send = m => sock.onmessage({ data: JSON.stringify(m) });
   if (!h.__connected) { send({ type: 'connected', schema_version: 1, bridge_process_epoch: 'epoch-a' }); h.__connected = true; }
   const seq = ++cseq;
@@ -41,7 +58,7 @@ async function tel(h, { lap, fuel, pct, crossings }) {
   s.recommendations = Object.assign({}, s.recommendations, { fuel_strategy: { avg_fuel_per_lap: 3.8, strict_clean_avg_fuel_per_lap: 3.8, strict_clean_laps_sampled: 5 } });
   s.continuity.stable_scope = { race_instance_id: RID, session_num: 2, driver_id: 7 };
   send(s);
-  await h.bridge({ type: 'telemetry_live', lap, fuel, lap_dist_pct: pct, cust_id: 7, session_type: 'Race', session_num: 2, track: 'Sebring International Raceway', car_model: 'GT3', on_track: true, on_pit_road: false, race_instance_id: s.race_instance_id, bridge_process_epoch: s.bridge_process_epoch, canonical_snapshot_id: s.snapshot_id, canonical_snapshot_sequence: s.snapshot_sequence, source_frame_sequence: s.source_frame.sequence });
+  await h.bridge({ type: 'telemetry_live', lap, fuel, lap_dist_pct: pct, timed_finish_forecast: upper ? { crossings_upper: upper } : null, cust_id: 7, session_type: 'Race', session_num: 2, track: 'Sebring International Raceway', car_model: 'GT3', on_track: true, on_pit_road: false, race_instance_id: s.race_instance_id, bridge_process_epoch: s.bridge_process_epoch, canonical_snapshot_id: s.snapshot_id, canonical_snapshot_sequence: s.snapshot_sequence, source_frame_sequence: s.source_frame.sequence });
   await h.sleep(20);
   return s;
 }
@@ -80,6 +97,14 @@ const settle = async h => { for (let i = 0; i < 4; i++) { await h.sleep(60); for
   ck('E5 節約でも届かない時は、再ピット案内の抑止を解除する', h.ev('postServiceRepitSuppressed(lastTelemetry)') === null, h.ev('postServiceRepitSuppressed(lastTelemetry)'));
   const t6 = await postPit(14.4, 0.0, 4, 3);
   ck('E6 節約で届く不足は「節約で届く」と話し、再ピットを勧めない', /節約で届く/.test(t6.split('。').slice(-4).join('。')) , t6);
+  // 実入口：Bridgeのtelemetry_liveに上側の通過回数が載る → 給油完了の一言が「足りる」と言い切らない
+  {
+    h.ev('ownPitObserver.completions=0');
+    const s7 = await tel(h, { lap: 13, fuel: 42.25, pct: 0.023, crossings: 10, upper: 11 });
+    h.ev('ownPitObserver.completions=4; postPitFuel.pendingFor=4; postPitFuel.announcedFor=0; maybePostPitFuelUpdate(lastTelemetry)'); await settle(h);
+    const t7 = finals(h).slice(-3).join('');
+    ck('E9 実のBridge入口の上側予測（通過10→11の可能性）が、給油完了の一言へ反映される', /1周増える可能性/.test(t7) && h.ev('fuelWindowInputs(lastTelemetry).crossings_upper') === 11, { t7, fi: h.ev('JSON.stringify(fuelWindowInputs(lastTelemetry))') });
+  }
   h.ev('ownPitObserver.completions=0');
   ck('E7 給油前（給油未確認）は抑止しない', h.ev('postServiceRepitSuppressed(lastTelemetry)') === null);
   ck('E8 実行中に例外なし', h.state.errors.length === 0, h.state.errors.slice(0, 3));
