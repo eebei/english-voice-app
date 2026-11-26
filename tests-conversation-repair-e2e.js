@@ -257,6 +257,33 @@ const lastAssistant = h => { const c = JSON.parse(h.ev('JSON.stringify(currentRa
       ck('13-' + label + ' 失効後の実入力(' + source + ': ' + text + ')がローカルで完了し、旧回復は取消・retry0・実要求は元1件', reserved && before.requests === 1 && requests === 1 && retry === 0 && cancelled === 1 && local.ev('_staleRecovery.timer===null') && local.ev('_staleRecovery.scope===null'), detail);
       ck('13-' + label + ' 新発話へのローカル応答があり、古い設定回答は画面・履歴・TTSへ出ない', spoken.length > 0 && !said(local).some(t => t.includes(oldReply)) && !spoken.some(t => t.includes(oldReply)) && !String(lastAssistant(local) || '').includes(oldReply) && local.state.errors.length === 0, detail);
     }
+    // ── 13. Sebring実走(11/25 20:43)の再現：走行中は燃料が毎フレーム減る。燃料相談の返答も数値なし答え直しも projection_binding で失効していた ──
+    {
+      h.enterRace({ race: 'sub:90368840', track: 'Sebring International Raceway', car: 'Mercedes-AMG GT3 2020' });
+      let fuel = 14.9; h.raceSnap({ race: 'sub:90368840', fuel, lap: 20 });
+      const burn = setInterval(() => { fuel -= 0.003; try { h.raceSnap({ race: 'sub:90368840', fuel: Number(fuel.toFixed(3)), lap: 20 }); } catch (e) {} }, 1);
+      srv.queueReply('作戦の考え方', 'あと0.3リットル節約すれば届く。次の周からリフトを早めて。');
+      srv.queueReply('作戦の考え方', '節約で届く見込みだね。次の周からブレーキ手前のリフトを早めよう。');
+      const d13 = h.diag(/stale_/).length, c13 = h.state.chats.length;
+      await ask(h, '作戦の考え方を相談したい。');
+      await h.sleep(1500); await finishAudio(h, 6); clearInterval(burn);
+      const sp = finals(h).slice(-3).join('');
+      const diags = h.diag(/stale_/).slice(d13);
+      ck('13a 燃料が減り続ける実走条件で、数値入りの返答は projection_binding で失効する（古い数値は話さない）', diags.some(t => /stale_reason=projection_binding/.test(t)) && !/0\.3リットル節約/.test(sp), diags);
+      ck('13c 失効の診断に、落ちた束縛の種類(kinds)と本文の数値有無(digits)が残る（次の実走で原因を特定できる）', diags.some(t => /stale_reason=projection_binding kinds=facts[a-z_:+]* digits=[01]/.test(t)), diags);
+      ck('13b 数値なしの答え直しは、燃料の自然な減少だけでは失効せず、実際に話される（「数値が動いて…」の定型文で終わらない）', /節約で届く見込み/.test(sp) && !/もう一度聞いて/.test(sp) && h.state.chats.length - c13 === 2, { sp, n: h.state.chats.length - c13, diags });
+      // 安全側：答え直しの本文に数値があれば、従来どおり厳格に破棄する（古い燃料の数値は話さない）
+      h.raceSnap({ race: 'sub:90368840', fuel: 12.0, lap: 21 });
+      let fuel2 = 12.0; const burn2 = setInterval(() => { fuel2 -= 0.003; try { h.raceSnap({ race: 'sub:90368840', fuel: Number(fuel2.toFixed(3)), lap: 21 }); } catch (e) {} }, 1);
+      srv.queueReply('戦略の立て方', 'あと0.3リットル節約すれば届く。');
+      srv.queueReply('戦略の立て方', '残りは12.0リットルだから届くよ。');
+      const d13d = h.diag(/stale_|INTENT_ROUTE|LOCAL_INTENT/).length, n13d = h.state.chats.length;
+      await ask(h, '戦略の立て方を相談したい。');
+      await h.sleep(1500); await finishAudio(h, 6); clearInterval(burn2);
+      const sp2 = finals(h).slice(-2).join('');
+      ck('13d 答え直しの本文に数値がある時は、古い燃料の数値を話さない（既存の安全検査が止める）', !/12\.0リットル|0\.3リットル節約/.test(sp2) && h.state.chats.length - n13d === 2, { sp2, n: h.state.chats.length - n13d, d: h.diag(/stale_|INTENT_ROUTE|LOCAL_INTENT/).slice(d13d) });
+      h.enterRace({ race: 'sub:90286845', track: 'Silverstone Circuit', car: 'Mercedes-AMG GT3 2020' });
+    }
     ck('7b 追加のLLM呼出（有料API）は発生していない：Driver発話ごとの要求数＝会話に回した発話数', h.state.chats.length >= 7, h.state.chats.length);
     ck('7c 実行中に例外なし', h.state.errors.length === 0, h.state.errors.slice(0, 3));
   });
@@ -273,6 +300,12 @@ const lastAssistant = h => { const c = JSON.parse(h.ev('JSON.stringify(currentRa
     const nn = JSON.stringify(require('./prompts').buildSystem({ character: 'LunaJP', mode: 'race', telemetry: 'live', liveData: {}, raceContext: null, raceContextModern: false, max_chars: 240, no_numbers: true }));
     const nn0 = JSON.stringify(require('./prompts').buildSystem({ character: 'LunaJP', mode: 'race', telemetry: 'live', liveData: {}, raceContext: null, raceContextModern: false, max_chars: 240 }));
     ck('8d 失効後の答え直し（no_numbers=true）だけに「今回は数値を言わない」指示が載り、通常の要求には載らない', /今回は数値を言わない/.test(nn) && !/今回は数値を言わない/.test(nn0), [nn.length, nn0.length]);
+    // B314：呼び名必須の撤廃と、相反する旧指示の範囲限定は、実際に組み立てた system で確認する（全キャラのレース）
+    for (const ch of ['LunaJP', 'Oishi', 'Kanbe', 'HajimeJP', 'James', 'Hajime', 'Matthias']) {
+      const t = JSON.stringify(require('./prompts').buildSystem({ character: ch, mode: 'race', telemetry: 'live', liveData: {}, raceContext: null, raceContextModern: false, max_chars: 240 }));
+      ck('8e ' + ch + '：呼び名必須（呼ばれた時だけ応答／Respond ONLY when addressed）が無く、1対1は名前不要で必ず応答', !/呼ばれた時だけ|呼び名で判別|Respond ONLY when addressed|Addressed-only/.test(t) && /呼び名は不要|no name required/.test(t), ch);
+      ck('8f ' + ch + '：範囲指定のない「最大1〜2文／Max 1-2 sentences」と、データ欠損時に代案まで禁じる定型断りが無い', !/最大1〜2文。|Max 1-2 sentences\./.test(t) && !/そのデータ、今は持ってない。ごめん」。それで終わり|don.{1,3}t have that data right now, sorry.{1,6}That/.test(t), ch);
+    }
     const mid = JSON.stringify(require('./prompts').buildSystem({ character: 'LunaJP', mode: 'race', telemetry: 'live', liveData: {}, raceContext: null, raceContextModern: false, max_chars: 240 }));
     ck('8c 新Desktop(240)：最初の文に結論・相槌だけの文で終えない指示が載る', /最初の文に結論か手順の要点を入れ、「〜だね。」のような相槌だけの文で終えるな/.test(mid), mid.length);
   }

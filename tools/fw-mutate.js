@@ -97,6 +97,7 @@ const M = [
   ['FW95', 'desktop/renderer.html', "  if(typeof staleRecoveryCancel==='function') staleRecoveryCancel('session_reset');", "", 'conv', 'セッション初期化で回復待機を失効させない'],
   ['FW98', 'desktop/renderer.html', "  if(typeof staleRecoveryCancel==='function') staleRecoveryCancel('new_turn');", "", 'conv', 'ローカル入力・ミュート・訂正が古い失効回復を取り消さない（R-C313-5実sendMsg入口）'],
   ['FW97', 'desktop/renderer.html', "    if(callOpts&&callOpts.numberless) return;   // 答え直し自身：新しいDriverターンではない", "", 'conv', '答え直し自身を新しいDriverターンと混同して二度目の通知に進めない'],
+  ['FW110', 'desktop/renderer.html', "const _domainForChunk=(_numberFreeRecovery&&_replyDomainBinding&&_replyDomainBinding.kind==='facts')?null:_replyDomainBinding;", "const _domainForChunk=_replyDomainBinding;", 'conv', '数値なしの答え直しまで燃料量の完全一致で破棄する（Sebring 11/25）'],
   ['FW8', 'desktop/fuel-window.js', "if (target <= cap + 1e-9) {", "if (target <= cap + 1e9) {", 'unit', '容量に収まらなくても開き扱いにする'],
   ['FW9', 'desktop/renderer.html', "if(postPitFuel.pendingFor===0||postPitFuel.announcedFor===postPitFuel.pendingFor) return;", "if(postPitFuel.pendingFor===0) return;", 'e2e', '給油後の同じ結論を繰り返す'],
 ];
