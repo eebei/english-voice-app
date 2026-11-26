@@ -98,6 +98,14 @@ const M = [
   ['FW98', 'desktop/renderer.html', "  if(typeof staleRecoveryCancel==='function') staleRecoveryCancel('new_turn');", "", 'conv', 'ローカル入力・ミュート・訂正が古い失効回復を取り消さない（R-C313-5実sendMsg入口）'],
   ['FW97', 'desktop/renderer.html', "    if(callOpts&&callOpts.numberless) return;   // 答え直し自身：新しいDriverターンではない", "", 'conv', '答え直し自身を新しいDriverターンと混同して二度目の通知に進めない'],
   ['FW110', 'desktop/renderer.html', "const _domainForChunk=(_numberFreeRecovery&&_replyDomainBinding&&_replyDomainBinding.kind==='facts')?null:_replyDomainBinding;", "const _domainForChunk=_replyDomainBinding;", 'conv', '数値なしの答え直しまで燃料量の完全一致で破棄する（Sebring 11/25）'],
+  ['FW112', 'desktop/fuel-finish.js', "    const done = (p === null || p < 0 || p > 1) ? 0 : p;", "    const done = 0;", 'finish', '周の途中でも丸ごと1周分を必要量に数える（Sebring：足りているのに不足と言う）'],
+  ['FW113', 'desktop/fuel-finish.js', "    if (margin >= burn) verdict = 'enough';\n    else if (margin >= 0) verdict = 'marginal';", "    if (margin >= 0) verdict = 'enough';\n    else if (margin >= 0) verdict = 'marginal';", 'finish', '余りが1周未満でも「足りる」と言い切る'],
+  ['FW114', 'desktop/fuel-finish.js', "verdict = save <= burn * SAVE_MAX_RATIO ? 'save' : 'stop_needed';", "verdict = 'stop_needed';", 'finish', '節約で届くのに再ピットを勧める'],
+  ['FW115', 'desktop/fuel-finish.js', "verdict = save <= burn * SAVE_MAX_RATIO ? 'save' : 'stop_needed';", "verdict = 'save';", 'finish', '節約では届かない不足を握り潰す'],
+  ['FW116', 'desktop/fuel-finish.js', "    if (v === 'stop_needed') return null;\n", "", 'finish', '本当に必要な再ピットの案内まで抑止する'],
+  ['FW117', 'desktop/fuel-finish.js', "    if (o.multi_stop === true) return null;\n", "", 'finish', '長耐久の次の停止予告まで抑止する'],
+  ['FW118', 'desktop/renderer.html', "    if(why){diagnosticLog('REPIT_SUPPRESSED','kind='+data.trigger+' reason='+why);return;}\n", "", 'finish', '給油後も旧い入庫案・箱コールを話す'],
+  ['FW119', 'desktop/renderer.html', "    if(why){diagnosticLog('REPIT_SUPPRESSED','kind=undercut_proposal reason='+why);return;} }", "}", 'finish', '給油後も追越し目的の再ピット提案を出す'],
   ['FW8', 'desktop/fuel-window.js', "if (target <= cap + 1e-9) {", "if (target <= cap + 1e9) {", 'unit', '容量に収まらなくても開き扱いにする'],
   ['FW9', 'desktop/renderer.html', "if(postPitFuel.pendingFor===0||postPitFuel.announcedFor===postPitFuel.pendingFor) return;", "if(postPitFuel.pendingFor===0) return;", 'e2e', '給油後の同じ結論を繰り返す'],
 ];
@@ -111,7 +119,7 @@ for (const [id, file, from, to, suite, note] of M) {
   try {
     let mut = orig; froms.forEach((f, k) => { mut = mut.replace(f, tos[k]); });
     fs.writeFileSync(p, mut);
-    const scripts = suite === 'unit' ? ['tests-fuel-window.js', 'tests-u2-undercut-forecast.js'] : suite === 'pitcalls' ? ['tests-pit-calls-e2e.js'] : suite === 'router' ? ['tests-fuel-memory-planning.js', 'tests-local-intent-router.js'] : suite === 'conv' ? ['tests-conversation-repair-e2e.js', 'tests-build232-hardening.js'] : suite === 'rules' ? ['tests-race-rules.js', 'tests-race-rules-e2e.js'] : suite === 'qual' ? ['tests-qualify-phase.js'] : ['tests-fuel-window-e2e.js'];
+    const scripts = suite === 'unit' ? ['tests-fuel-window.js', 'tests-u2-undercut-forecast.js'] : suite === 'pitcalls' ? ['tests-pit-calls-e2e.js'] : suite === 'router' ? ['tests-fuel-memory-planning.js', 'tests-local-intent-router.js'] : suite === 'conv' ? ['tests-conversation-repair-e2e.js', 'tests-build232-hardening.js'] : suite === 'rules' ? ['tests-race-rules.js', 'tests-race-rules-e2e.js'] : suite === 'qual' ? ['tests-qualify-phase.js'] : suite === 'finish' ? ['tests-fuel-finish.js', 'tests-fuel-window-e2e.js'] : ['tests-fuel-window-e2e.js'];
     let red = [];
     for (const sc of scripts) { const r = spawnSync(process.execPath, [sc], { cwd: ROOT, encoding: 'utf8', env: process.env, timeout: 400000 }); const out = (r.stdout || '') + (r.stderr || ''); red = red.concat(out.split('\n').filter(l => l.startsWith('❌')).map(l => l.slice(0, 50))); if (!red.length && r.status !== 0) red.push('exit=' + r.status + '（assertで停止）'); }
     console.log((red.length ? 'killed  ' : 'SURVIVED'), id, note, '→', red.slice(0, 3).join(' | '));

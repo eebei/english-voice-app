@@ -1283,7 +1283,10 @@ def c_fresh_current_answers(R):
     current, crossings = facts.get('fuel_level_l'), finish.get('remaining_sf_crossings')
     numeric = isinstance(current, (int, float)) and isinstance(rate, (int, float)) and isinstance(crossings, int)
     # 監督 2026-11-18：希望余裕は周数（既定1周分）。Lへは燃費で換算し、固定の予備2Lとは二重に数えない（回答は「余裕1周分(約X L)込み必要約Y L」）。
-    required = rate * crossings + rate if numeric else None
+    # B314：周内で走り終えた分（lap_dist_pct）を残り通過回数から引く（desktop/fuel-finish.js・session-memory と同じ数え方）。
+    pct = facts.get('lap_dist_pct')
+    done = pct if isinstance(pct, (int, float)) and 0 <= pct <= 1 else 0
+    required = rate * (crossings - done) + rate if numeric else None
     same_source = ((facts.get('source_frame') or {}).get('sequence') == (source.get('source_frame') or {}).get('sequence')
                    and (facts.get('source_frame') or {}).get('session_time_s') == (source.get('source_frame') or {}).get('session_time_s')
                    and finish.get('source_frame_sequence') == (source.get('source_frame') or {}).get('sequence'))

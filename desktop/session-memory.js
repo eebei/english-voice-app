@@ -449,7 +449,10 @@
       } else crossings=null;
     }
     const reserve=2, fuel=finite(live.fuel);
-    const needed=crossings===null?null:crossings*rate+reserve;
+    // ★B314：周の途中では、いまの周で走り終えた分を引く（desktop/fuel-finish.js と同じ数え方）。周内位置が無ければ引かない。
+    const pctRaw=finite(live.lap_dist_pct!==undefined&&live.lap_dist_pct!==null?live.lap_dist_pct:live.canonical_lifecycle&&live.canonical_lifecycle.current_facts&&live.canonical_lifecycle.current_facts.lap_dist_pct);
+    const lapDone=pctRaw!==null&&pctRaw>=0&&pctRaw<=1?pctRaw:0;
+    const needed=crossings===null?null:Math.max(0,crossings-lapDone)*rate+reserve;
     return {basis,rate_l_per_lap:rate,live_sample_laps:sampleCount,strict_clean_laps:count,confidence:basis==='current_clean_laps'&&count>=3?'estimate':'estimate_low',
       crossings,distance_basis:distanceBasis,extra_lap:extraLap,reserve_l:reserve,
       required_l:needed,additional_l:needed!==null&&fuel!==null?Math.max(0,needed-fuel):null,

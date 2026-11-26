@@ -712,6 +712,7 @@ h2.sec-title{font-size:clamp(28px,4vw,42px);font-weight:800;line-height:1.1;marg
 <script src="fuel-window.js"></script>
 <script src="race-rules.js"></script>
 <script src="qualify-phase.js"></script>
+<script src="fuel-finish.js"></script>
 <script src="strategy-playbook.js"></script>
 <script src="fuel-plan-guard.js"></script>
 <script src="fuel-safety-override-guard.js"></script>
@@ -6770,6 +6771,8 @@ function undercutAnswerCurrent(packet){
 function maybeProposeUndercut(packet,reason){
   const U=window.PitwallUndercutForecast;
   if(!U||!packet||!packet.undercut_forecast||reason==='driver_opinion'||String(reason||'').startsWith('driver_opinion')) return;
+  { const why=postServiceRepitSuppressed(lastTelemetry);   // ★B314 #2：給油後の「もう一度ピット」は、節約で届かないと再計算が裏付ける時だけ
+    if(why){diagnosticLog('REPIT_SUPPRESSED','kind=undercut_proposal reason='+why);return;} }
   if(selMode!=='race'||!iracingLive||!lastTelemetry||lastTelemetry.on_track!==true||lastTelemetry.on_pit_road===true) return;
   if(typeof isSessionEndingLifecycle==='function'&&isSessionEndingLifecycle()) return;
   if(spontaneousMuted()){diagnosticLog('UNDERCUT_PROPOSAL',JSON.stringify({calc_id:packet.undercut_forecast.calc_id,reason,spoken:false,why:'driver_mute'}));return;}
@@ -7012,6 +7015,10 @@ function injectRadio(data){
   const strategyBinding=strategyRadio?(['initial_strategy_plans','strategy_plan_decision'].includes(data.trigger)
     ?strategyProjection.binding('plan_explanation'):(strategyProjection.binding()||strategyProjection.binding('facts'))):null;
 
+  if(['initial_strategy_plans','strategy_plan_decision','strategy_plan_box_call'].includes(data.trigger)){   // ★B314 #2：給油後に旧い入庫案・箱コールを話さない
+    const why=postServiceRepitSuppressed(lastTelemetry);
+    if(why){diagnosticLog('REPIT_SUPPRESSED','kind='+data.trigger+' reason='+why);return;}
+  }
   if(data.trigger==='strategy_plan_box_call'){ handleStrategyPlanBoxCall(data); return; }
   if(selMode!=='race') return;
   if(data.trigger==='pit_exit') return;  // limiter_off直後の重複コールは全キャラクターで廃止
@@ -11187,6 +11194,16 @@ function onOwnPitCompleted(live,gained){
 }
 // 給油後：実際の残量からチェッカーまでを計算し直し、新しい結論がある時だけ一文で伝える（同じ内容は繰り返さない）。
 const postPitFuel={pendingFor:0,announcedFor:0};
+// ★B314 #2：給油を確認した後の再ピット自発案内の抑止。真の燃料不足警告（fuel_warning等）は止めない。長耐久の複数回停止の予告は対象外。
+function postServiceRepitSuppressed(live){
+  try{
+    const F=window.PitwallFuelFinish;
+    if(!F||refuelsDone()<1) return null;
+    const c=live?currentCanonicalStrategyLive(live):null,fi=live?fuelWindowInputs(live):null;
+    const multi=!!(c&&c.endurance_fuel_plan&&c.endurance_fuel_plan.multi_stop===true);
+    return F.repitSuppression({refuels_done:refuelsDone(),multi_stop:multi,result:fi?F.evaluate(fi):null});
+  }catch(e){return null;}
+}
 function maybePostPitFuelUpdate(live){
   if(postPitFuel.pendingFor===0||postPitFuel.announcedFor===postPitFuel.pendingFor) return;
   if(selMode!=='race'||!live||live.on_pit_road!==false||live.on_track!==true||isSessionEndingLifecycle()||spontaneousMuted()) return;
@@ -11194,16 +11211,14 @@ function maybePostPitFuelUpdate(live){
   if(!fi) return;
   const burn=fi.burn_l,crossings=fi.crossings,fuel=fi.fuel_l;
   if(!(burn>0)||!(crossings>=1)||!Number.isFinite(fuel)) return;   // 値が揃うまで待つ（揃わない間は何も言わない）
-  const need=burn*crossings,margin=fuel-need,jp=isJapaneseEngineer();
-    let text;
-  if(margin>=0) text=jp?`給油完了、このままゴールまで足りる（余裕約${margin.toFixed(1)}L）。`:`Fuel done, enough to the finish (about ${margin.toFixed(1)} L spare).`;
-  else{
-    // 設定の給油回数を済ませているのに足りない時は、設定との衝突を明示する（監督 2026-11-18）。
-    const rr=currentRaceRules(live),req=rr&&rr.applies?rr.refuels_required:null,conflict=req!==null&&refuelsDone()>=req;
-    text=jp?(conflict?`設定の給油${req}回は済んだが、約${Math.abs(margin).toFixed(1)}L足りない、もう一度入る必要がある。`:`給油後でも約${Math.abs(margin).toFixed(1)}L足りない、もう一度入る必要がある。`)
-      :`${conflict?`The set ${req} refuel(s) are done but we`:'Even after the stop we'} are about ${Math.abs(margin).toFixed(1)} L short, another stop is needed.`;
-  }
-  const key=ownPitObserver.completions+'|'+(margin>=0?'enough':'short');
+  // ★B314：本人finishまでの判定は desktop/fuel-finish.js の1か所（周内位置を引く／ぎりぎり・節約・再停止を区別）。
+  const jp=isJapaneseEngineer(),res=window.PitwallFuelFinish.evaluate({fuel_l:fuel,burn_l:burn,crossings,lap_dist_pct:fi.lap_dist_pct});
+  if(!res.ready) return;
+  const need=res.need_l,margin=res.margin_l;
+  // 設定の給油回数を済ませているのに足りない時は、設定との衝突を明示する（監督 2026-11-18）。
+  const rr=currentRaceRules(live),req=rr&&rr.applies?rr.refuels_required:null,conflict=req!==null&&refuelsDone()>=req;
+  const text=window.PitwallFuelFinish.postStopSentence(res,jp?'jp':'en',conflict?req:null);
+  const key=ownPitObserver.completions+'|'+res.verdict;
   postPitFuel.announcedFor=postPitFuel.pendingFor;   // 完了ごとに一度だけ（同じ完了では繰り返さない）
   addMsg('ai',text);pushMsg({role:'assistant',content:text});
   speak(text,{prio:SPEAK_PRIO.P3_STRATEGY,kind:'pit_post_stop_fuel',dedupeKey:'post_pit_fuel|'+key,precheck:()=>ownPitObserver.completions===postPitFuel.pendingFor&&lastTelemetry&&lastTelemetry.on_pit_road===false});

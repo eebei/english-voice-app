@@ -480,6 +480,8 @@ echo "▶ 会話修復 e2e（実renderer→実server→保存応答：FPS相談�
 if out=$(node tests-conversation-repair-e2e.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
 echo "▶ 予選フェーズ別無線（設計§24.16：準備・アウトラップ／アタック／終了後。アタック中は非緊急の自発発話を捨て、安全と返答は通す）"
 if out=$(node tests-qualify-phase.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
+echo "▶ 燃料の本人finish判定と給油後の再ピット抑止（B314 #1・#2：周内位置を引く／ぎりぎり・節約・再停止の区別／旧入庫案を話さない）"
+if out=$(node tests-fuel-finish.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
 
 echo ""
 if [ "$fail" -eq 0 ]; then echo "✅ source preflight合格（artifact・Windows・実走は別ゲート）"; else echo "❌ 出荷不可（上記を直すこと）"; fi

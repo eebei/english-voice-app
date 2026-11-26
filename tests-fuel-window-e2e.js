@@ -141,7 +141,7 @@ const state = h => JSON.parse(h.ev('JSON.stringify({armed:fuelWindowWatch.armed,
     ck('6b ピット完了で、待機中の旧提案の音声が失効する（queued_dropped≧1）', qd.some(t => /queued_dropped=[1-9]/.test(t)) && h.ev("speakQueue.filter(q=>q.kind==='pit_undercut_proposal').length") === 0, qd);
     h.state.audios[0].finish(); await tel(h, { lap: 6, fuel: 24.6, crossings: 11, pct: 0.1 }); await finishAudio(h);
     const post = spoken(h).filter(t => /給油完了|足りない/.test(t));
-    ck('6c 出口の最初の標本の実残量(24.8L・消費2.0L/周×11)から計算し直し、新しい結論を一文で伝える：「給油完了、このままゴールまで足りる（余裕約2.8L）」', post.length === 1 && /給油完了、このままゴールまで足りる（余裕約2\.8L）/.test(post[0]) && (post[0].match(/。/g) || []).length === 1, post);
+    ck('6c 出口の最初の標本の実残量(24.8L・消費2.0L/周×11)から計算し直し、新しい結論を一文で伝える：「給油完了、このままゴールまで足りる（余裕約2.9L）」', post.length === 1 && /給油完了、このままゴールまで足りる（余裕約2\.9L）/.test(post[0]) && (post[0].match(/。/g) || []).length === 1, post);
     ck('6d 旧い提案文（追加約3.2L）は再生されない', !spoken(h).some(t => /旧い給油提案/.test(t)), spoken(h));
     await tel(h, { lap: 7, fuel: 22.6, crossings: 10, pct: 0.1 }); await tel(h, { lap: 8, fuel: 20.6, crossings: 9, pct: 0.1 }); await finishAudio(h);
     ck('6e 給油後は同じ結論を繰り返さない（変化が無い間は黙る）', spoken(h).filter(t => /給油完了|足りない/.test(t)).length === 1, spoken(h));
@@ -155,7 +155,7 @@ const state = h => JSON.parse(h.ev('JSON.stringify({armed:fuelWindowWatch.armed,
     await tel(h, { lap: 7, fuel: 14, crossings: 10, pct: 0.05, pit: false });
     await tel(h, { lap: 7, fuel: 13.8, crossings: 10, pct: 0.1, pit: false }); await finishAudio(h);
     const t = spoken(h).filter(x => /給油完了|足りない/.test(x));
-    ck('6f 給油しても足りない時（出口の最初の標本14L・消費2.0×10＝20L）：「給油後でも約6.0L足りない、もう一度入る必要がある」と新しい不足根拠で伝える', t.length === 1 && /約6\.0L足りない/.test(t[0]) && /もう一度入る/.test(t[0]), t);
+    ck('6f 給油しても足りない時（出口の最初の標本14L・消費2.0×10＝20L）：「給油後でも約5.9L足りない、もう一度入る必要がある」と新しい不足根拠で伝える', t.length === 1 && /約5\.9L足りない/.test(t[0]) && /もう一度入る/.test(t[0]), t);
   }
   // ═══ 7. 発進（ピットボックスからのスタート）を完了と数えない ═══
   {

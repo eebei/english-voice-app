@@ -31,7 +31,7 @@ check(Math.abs(ev.averageLapS-115)<1e-9,'historical pace analysed');
 let clock=0;
 const s=fixture({race:'fallback:current',session:2,decision:null,proof:null,attempt:null,allowed:false,lap:1});
 s.continuity={...s.continuity,stable_scope:null,durable_commit:false,recovery_status:'identity_unsupported',gap_unknown:false,checkpoint_id:null,checkpoint_revision:null,error:null,origin_epoch:null};
-s.current_facts.fuel_level_l=19;s.finish={...s.finish,kind:'time_race',available:false,remaining_after_current:null,remaining_sf_crossings:null};
+s.current_facts.fuel_level_l=19;s.current_facts.lap_dist_pct=0;/* この検査の手計算は周の頭（周内位置0）。周内位置の控除は下と tests-fuel-finish.js で検査 */s.finish={...s.finish,kind:'time_race',available:false,remaining_after_current:null,remaining_sf_crossings:null};
 ctx.canonicalLifecycleCache=initialized(()=>clock,s);ctx.strategyProjection=Projection.create({canonical:ctx.canonicalLifecycleCache,now:()=>clock});
 function ask(live={},historyOverride=ctx.loadFuelPlanningHistory()){
  const mapped=ctx.currentCanonicalStrategyLive({cust_id:315555,track:identity.track,car_model:identity.car,on_track:true,
@@ -42,6 +42,7 @@ function ask(live={},historyOverride=ctx.loadFuelPlanningHistory()){
 const start=ask();check(start.handled&&start.basis==='memory_analysis','real router uses history');
 check(start.fuelEstimate.crossings===11,'19 minutes / 115 s pace + one safety lap');
 check(Math.abs(start.fuelEstimate.required_l-42.7)<1e-6&&Math.abs(start.fuelEstimate.additional_l-23.7)<1e-6,'fuel requirement and reserve, not forged remaining fuel');
+check(Math.abs(ask({lap_dist_pct:0.5,canonical_lifecycle:null}).fuelEstimate.required_l-40.85)<1e-6,'B314: lap position is subtracted (10.5 laps x 3.7 + 2 L)');
 check(start.reply.includes('現在燃料19.0L')&&start.reply.includes('予備2L')&&start.reply.includes('23.7L'),'useful driver answer');
 check(start.reply.includes('推奨')&&!start.action,'recommendation is not a pit command');
 check(!ctx.strategyProjection.state().execution_allowed&&ctx.strategyProjection.api.pitPlan()===null,'fresh fallback facts never open execution');

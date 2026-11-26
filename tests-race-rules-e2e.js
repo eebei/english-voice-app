@@ -78,11 +78,11 @@ const rules = h => JSON.parse(h.ev('JSON.stringify(currentRaceRules(lastTelemetr
     const h = await boot(); await tel(h, { lap: 3, fuel: 19.4, crossings: 14 }); await tel(h, { lap: 4, fuel: 16.7, crossings: 13 }); await tel(h, { lap: 5, fuel: 14, crossings: 12 });   // 燃費2.7L/周を観測させる
     for (const f of [13.5, 13.4, 40]) await tel(h, { lap: 6, fuel: f, pit: true, crossings: 12 });
     await tel(h, { lap: 6, fuel: 39.8, crossings: 11 }); await finishAudio(h);
-    ck('4a 給油後に足りる(39.8L・必要2.7×11=29.7L)：「給油完了、このままゴールまで足りる（余裕約10.1L）。」と一度だけ。再給油の提案は出ない', said(h).filter(t => /給油完了/.test(t)).length === 1 && said(h).some(t => /給油完了、このままゴールまで足りる（余裕約10\.1L）。/.test(t)) && !said(h).some(t => /に入るのがいい/.test(t)), said(h));
+    ck('4a 給油後に足りる(39.8L・必要2.7×11=29.7L)：「給油完了、このままゴールまで足りる（余裕約10.2L）。」と一度だけ。再給油の提案は出ない', said(h).filter(t => /給油完了/.test(t)).length === 1 && said(h).some(t => /給油完了、このままゴールまで足りる（余裕約10\.2L）。/.test(t)) && !said(h).some(t => /に入るのがいい/.test(t)), said(h));
     const h2 = await boot(); await tel(h2, { lap: 3, fuel: 19.4, crossings: 22 }); await tel(h2, { lap: 4, fuel: 16.7, crossings: 21 }); await tel(h2, { lap: 5, fuel: 14, crossings: 20 });
     for (const f of [13.5, 13.4, 30]) await tel(h2, { lap: 6, fuel: f, pit: true, crossings: 20 });
-    await tel(h2, { lap: 6, fuel: 29.8, crossings: 20 }); await finishAudio(h2);   // 必要2.7×20=54Lに対し29.8L＝約24.2L不足
-    ck('4b 設定の給油1回を済ませても足りない時は、設定との衝突を明示：「設定の給油1回は済んだが、約24.2L足りない、もう一度入る必要がある。」', said(h2).some(t => /^設定の給油1回は済んだが、約24\.2L足りない、もう一度入る必要がある。$/.test(t)), said(h2));
+    await tel(h2, { lap: 6, fuel: 29.8, crossings: 20 }); await finishAudio(h2);   // 必要2.7×20=54Lに対し29.8L＝約24.1L不足
+    ck('4b 設定の給油1回を済ませても足りない時は、設定との衝突を明示：「設定の給油1回は済んだが、約24.1L足りない、もう一度入る必要がある。」', said(h2).some(t => /^設定の給油1回は済んだが、約24\.1L足りない、もう一度入る必要がある。$/.test(t)), said(h2));
   }
   // ═══ 5. 余裕の接続：同じ実入力で、窓／燃料回答／STR-001／U2が同じ余裕(周数×燃費)を使う（監査Codex 11/19）。優先順＝Driverの周数訂正 ＞ 直接L指定 ＞ 既定1周 ═══
   {
