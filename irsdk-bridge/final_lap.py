@@ -254,6 +254,18 @@ def select_milestone_laps(is_time_race, timed_evaluation,
     return legacy_laps_remaining
 
 
+def fuel_crossings(is_time_race, milestone_laps):
+    """S/F crossings still to be made INCLUDING the lap being run -- the fuel basis (R-B314-6).
+
+    A timed evaluation already counts the running lap. In a lap-count race the milestone value
+    (SessionLapsTotal - Lap) counts only the laps AFTER the running one, so one is added: the
+    same N-L+1 contract as the canonical finish and fixed_target_authority.
+    """
+    if not isinstance(milestone_laps, int) or isinstance(milestone_laps, bool):
+        return None
+    return milestone_laps if is_time_race else milestone_laps + 1
+
+
 def leader_is_inactive(*, on_pit_road, track_surface, lap,
                        lap_dist_pct, overall_position):
     """Classify the official leader without trusting TrackSurface alone.

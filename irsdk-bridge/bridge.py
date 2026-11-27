@@ -1784,6 +1784,42 @@ def _set_driver_refuel_requirement(msg):
     return True
 
 
+def count_refuels(pit_events_store):
+    """Pit visits that really added fuel (0.5 L or more)."""
+    added = (getattr(getattr(event, 'service', None), 'fuel_added_l', None)
+             for event in (pit_events_store or {}).values())
+    return sum(1 for litres in added if isinstance(litres, (int, float)) and litres >= 0.5)
+
+
+def repeat_stop_crossings(*, is_time_race, legacy_laps_remaining, fuel_strategy,
+                          timed_evaluation, current_lap):
+    """R-B314-6: (predicted, upper) S/F crossings still to be made from THIS frame.
+
+    Both include the lap being run. Lap-count races: live N-L+1. Timed races: the counts
+    evaluated at the last completed lap, less the laps started since then (the lap counter
+    moves before the new lap time arrives). Unknown or used-up counts -> None.
+    """
+    if not is_time_race:
+        return final_lap.fuel_crossings(False, legacy_laps_remaining), None
+    live = fuel_strategy if isinstance(fuel_strategy, dict) else {}
+    predicted = live.get('estimated_crossings_to_finish')
+    if not isinstance(predicted, int):
+        predicted = live.get('provisional_laps_to_time_expiry')
+    upper = (timed_evaluation or {}).get('crossings_upper')
+    evaluated = live.get('evaluated_lap')
+    passed = (max(0, int(current_lap) - evaluated)
+              if isinstance(current_lap, (int, float)) and isinstance(evaluated, int) else 0)
+    return tuple(count - passed if isinstance(count, int) and count - passed >= 1 else None
+                 for count in (predicted, upper))
+
+
+def worst_crossings(predicted, upper):
+    """The count that decides both whether a stop is needed and how much it adds."""
+    if isinstance(predicted, int) and isinstance(upper, int):
+        return max(predicted, upper)
+    return predicted
+
+
 def hold_repeat_fuel_stop(*, pit_events_store, requirement, race_instance_id, session_num,
                           fuel_level_l, avg_fuel_per_lap_l, crossings, crossings_upper,
                           lap_dist_pct, multi_stop):
@@ -1793,11 +1829,7 @@ def hold_repeat_fuel_stop(*, pit_events_store, requirement, race_instance_id, se
     plan, an unmet required refuel count). 'short': saving cannot cover the shortage on the
     upper crossing count (the caller confirms it). None: fuel values unknown.
     """
-    refuels = 0
-    for event in (pit_events_store or {}).values():
-        added = getattr(getattr(event, 'service', None), 'fuel_added_l', None)
-        if isinstance(added, (int, float)) and added >= 0.5:
-            refuels += 1
+    refuels = count_refuels(pit_events_store)
     if refuels < 1 or multi_stop is True:
         return False
     if (isinstance(requirement, dict)
@@ -9161,6 +9193,10 @@ def poll_iracing():
             _gate_block = False
             if (isinstance(strategy_options, dict) and strategy_options.get('available')
                     and not strategy_options_decision_sent):
+                _gate_crossings, _gate_upper = repeat_stop_crossings(
+                    is_time_race=_is_time_race, legacy_laps_remaining=_legacy_laps_remaining,
+                    fuel_strategy=_fuel_strategy_live, timed_evaluation=_timed_final_eval,
+                    current_lap=lap)
                 _repeat_stop_gate, _gate_block, _gate_event = step_repeat_stop_gate(
                     _repeat_stop_gate, hold_repeat_fuel_stop(
                         pit_events_store=_driver_pit_event_store,
@@ -9168,10 +9204,8 @@ def poll_iracing():
                         race_instance_id=_race_facts_snapshot.get('race_instance_id'),
                         session_num=cur_snum, fuel_level_l=fuel,
                         avg_fuel_per_lap_l=(_fuel_strategy_live or {}).get('avg_fuel_per_lap'),
-                        crossings=(_fuel_strategy_live or {}).get('estimated_crossings_to_finish')
-                            or (_fuel_strategy_live or {}).get('provisional_laps_to_time_expiry'),
-                        crossings_upper=((_timed_final_eval or {}).get('crossings_upper')
-                                         if _is_time_race else None),
+                        crossings=_gate_crossings,
+                        crossings_upper=_gate_upper,
                         lap_dist_pct=(_wo008_inputs or {}).get('lap_dist_pct'),
                         multi_stop=(latest_endurance_plan or {}).get('multi_stop')),
                     _race_facts_snapshot['source_frame']['session_time_s'])
@@ -9693,6 +9727,15 @@ def poll_iracing():
                     if not isinstance(_recalc_crossings, int):
                         _recalc_crossings = _fuel_strategy_live.get(
                             'provisional_laps_to_time_expiry')
+                # R-B314-6：給油後の再計算は、停止要否を決めるのと同じ通過回数（時間制は上側）で量を作る。
+                if (count_refuels(_driver_pit_event_store) >= 1
+                        and (latest_endurance_plan or {}).get('multi_stop') is not True):
+                    _after_refuel_count = worst_crossings(*repeat_stop_crossings(
+                        is_time_race=_is_time_race, legacy_laps_remaining=_legacy_laps_remaining,
+                        fuel_strategy=_fuel_strategy_live, timed_evaluation=_timed_final_eval,
+                        current_lap=lap))
+                    if _after_refuel_count is not None:
+                        _recalc_crossings = _after_refuel_count
                 _recalc_inputs = {
                     'session_num': cur_snum,
                     'current_lap': int(lap) if isinstance(lap, (int, float)) else None,

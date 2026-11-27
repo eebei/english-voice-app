@@ -81,13 +81,15 @@ class PostStopPlan(unittest.TestCase):
         self.assertNotEqual(p['add_fuel_l'], 10.1, 'the pre-stop amount is never reused')
 
     def test_short_4l_frozen_amount_aligned_with_authority(self):
-        # R-B314-4: a 7.1 L stop is short by less than saving covers and no longer gets a Plan
-        # (tests_b314_repeat_stop.py); the alignment contract is exercised with a real shortage.
+        # R-B314-6: the post-stop builder counts the running lap, so its amount is no longer short;
+        # the authority (which also removes the burnt part of that lap) owns the frozen amount.
+        # Raising a short builder amount stays covered by AlignUnit.
         r, p = self._fresh_box(4.0)
         aligned = [json.loads(l.split(': ', 1)[1]) for l in r.logs_containing('POST SERVICE TARGET ALIGNED:')]
         self.assertTrue(aligned)
-        self.assertGreater(aligned[0]['set_fuel_l'], aligned[0]['from_set_fuel_l'],
-                           'builder set raised to the authority-accepted frozen amount')
+        self.assertEqual((aligned[0]['target_lap'], aligned[0]['set_fuel_l']), (p['target_lap'], p['set_fuel_l']))
+        self.assertLess(aligned[0]['set_fuel_l'], aligned[0]['from_set_fuel_l'])
+        self.assertEqual((p['target_lap'], p['set_fuel_l']), (22, 8))
 
     def test_penalty_after_short_stop_recalculates_from_lap16_state(self):
         r = run(2.0, penalty=True)

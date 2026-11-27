@@ -1082,7 +1082,9 @@ SCENARIOS = {
     'no_penalty_declared': lambda root: scn_no_penalty(root, True),
     'no_penalty_undeclared': lambda root: scn_no_penalty(root, False),
     'short_fuel': lambda root: scn_no_penalty(root, False, fuel_added=SHORT_FUEL_ADDED_L, dense_after_pit=True),
-    # 7.1 L: the builder's target is reachable but its frozen amount is not (amount-only alignment).
+    # R-B314-6: 6.5 L is the stop where the builder's target stands and only its amount differs.
+    'short_fuel_amount': lambda root: scn_no_penalty(root, False, fuel_added=6.5, dense_after_pit=True),
+    # 7.1 L: the BOX lap coincides with a held fuel fact, which must not cut the BOX off.
     'short_fuel_7l': lambda root: scn_no_penalty(root, False, fuel_added=7.1, dense_after_pit=True),
     'sufficient_fuel_dense': lambda root: scn_no_penalty(root, False, dense_after_pit=True),
     'amend_short_fuel': lambda root: scn_amend(root, SHORT_FUEL_ADDED_L),
@@ -1594,12 +1596,27 @@ def c_llm_wait_ttl_contract(R):
                {'held_frames': (n.get('started_frame'), n.get('finished_frame')), 'assistant': n.get('assistant')})
 
 
-def c_short_fuel_7l_amount_aligned(R):
-    """7.1 L: target kept, frozen amount raised to what the authority accepts, BOX heard."""
-    base = c_short_fuel_fresh_box(R, 'short_fuel_7l')
-    al = (R['short_fuel_7l'].get('post_service_aligned') or [{}])[0]
-    ok_amount = al.get('target_lap') == al.get('from_target_lap') and (al.get('set_fuel_l') or 0) > (al.get('from_set_fuel_l') or 99)
+def c_short_fuel_amount_aligned(R):
+    """6.5 L: target kept, frozen amount replaced by the one the authority computes, BOX heard."""
+    base = c_short_fuel_fresh_box(R, 'short_fuel_amount')
+    al = (R['short_fuel_amount'].get('post_service_aligned') or [{}])[0]
+    ok_amount = (al.get('set_fuel_l') is not None and al.get('target_lap') == al.get('from_target_lap')
+                 and al.get('set_fuel_l') != al.get('from_set_fuel_l'))
     return _ok(base['pass'] and ok_amount, {'box_case': base['detail'], 'aligned': al})
+
+
+def c_short_fuel_7l_box_over_held_fact(R):
+    """7.1 L: the post-stop Plan's BOX is heard to the end although a held fuel fact arrives with it."""
+    r = R['short_fuel_7l']
+    post = [d for d in r['decisions'] if ':recalc:post_service:' in d['decision_id']]
+    box = [b for b in r['broadcasts'] if b['trigger'] == 'strategy_plan_box_call']
+    spoken = _utts(r, 'strategy_plan_box_call')
+    p = post[0] if post else {}
+    return _ok(len(post) == 1 and box and all(b['decision_id'] == p['decision_id'] for b in box)
+               and spoken and spoken[0].get('text') == 'ボックス、ボックス。%sリットル追加。' % p.get('set_fuel_l')
+               and 'completed' in spoken[0]['states'],
+               {'post_service': (p.get('target_lap'), p.get('set_fuel_l')),
+                'box': [b['frame'] for b in box], 'spoken': [(u.get('text'), u['states'][-1]) for u in spoken]})
 
 
 def c_plan_question_states_active_plan(R):
@@ -1985,7 +2002,8 @@ CASES = {
     'N07_no_penalty_undeclared_no_box': (['no_penalty_undeclared'], c_no_penalty_no_box('no_penalty_undeclared')),
     'N08_short_fuel_fresh_next_stop_box_spoken': (['short_fuel'], c_short_fuel_fresh_box),
     'N09_sufficient_fuel_dense_no_box_control': (['sufficient_fuel_dense'], c_no_penalty_no_box('sufficient_fuel_dense')),
-    'N12_short_fuel_7l_frozen_amount_aligned_box_spoken': (['short_fuel_7l'], c_short_fuel_7l_amount_aligned),
+    'N12_short_fuel_frozen_amount_aligned_box_spoken': (['short_fuel_amount'], c_short_fuel_amount_aligned),
+    'N13_short_fuel_7l_box_heard_over_held_fact': (['short_fuel_7l'], c_short_fuel_7l_box_over_held_fact),
     'N10_plan_question_states_active_plan_not_reference_box': (['short_fuel'], c_plan_question_states_active_plan),
     'N11_amend_then_partial_refuel_fresh_next_stop': (['amend_short_fuel', 'amend_sufficient_fuel'], c_amend_partial_refuel),
     'P01_unheard_proposal_refused_heard_applied': (['proposal_unheard', 'proposal_heard'], c_proposal_unheard),
@@ -2018,8 +2036,17 @@ CUTS = [
     {'id': 'K02_post_service_snapshot_invalidation', 'file': 'irsdk-bridge/bridge.py',
      'edits': [("        if _post_event_active is None and _pit_exit_finalized_this_frame:\n",
                 "        if False and _post_event_active is None and _pit_exit_finalized_this_frame:\n")],
-     'red': ['N07_no_penalty_undeclared_no_box', 'M07_no_old_plan_no_box', 'N08_short_fuel_fresh_next_stop_box_spoken',
+     'red': ['M07_no_old_plan_no_box', 'N08_short_fuel_fresh_next_stop_box_spoken',
              'N11_amend_then_partial_refuel_fresh_next_stop'],
+     'green': ['M06_pit15_early_bound_pit16_penalty']},
+    # R-B314-4: the repeat-stop gate is a second guard for the sufficient-fuel case, so N07 only
+    # turns red when both are cut.
+    {'id': 'K90_post_service_invalidation_and_repeat_gate', 'file': 'irsdk-bridge/bridge.py',
+     'edits': [("        if _post_event_active is None and _pit_exit_finalized_this_frame:\n",
+                "        if False and _post_event_active is None and _pit_exit_finalized_this_frame:\n"),
+               ("                    _repeat_stop_gate, hold_repeat_fuel_stop(\n",
+                "                    _repeat_stop_gate, False and hold_repeat_fuel_stop(\n")],
+     'red': ['N07_no_penalty_undeclared_no_box'],
      'green': ['M06_pit15_early_bound_pit16_penalty']},
     {'id': 'K03_declared_execution_gate', 'file': 'irsdk-bridge/bridge.py',
      'edits': [("            'driver_early_pit_declared' if _declared_early_pit_record is not None else None)",
@@ -2076,7 +2103,7 @@ CUTS += [
                 "                and fixed_target_authority_mod.evaluate(authority_inputs, target,\n"
                 "                                                        frozen_set=plan_a.get('set_fuel_l')).get('available'):\n",
                 "        if candidate == target:\n")],
-     'red': ['N12_short_fuel_7l_frozen_amount_aligned_box_spoken'], 'green': ['N08_short_fuel_fresh_next_stop_box_spoken']},
+     'red': ['N12_short_fuel_frozen_amount_aligned_box_spoken'], 'green': ['N08_short_fuel_fresh_next_stop_box_spoken']},
     {'id': 'K14_server_passes_canonical_active_plan', 'file': 'server.js',
      'edits': [("    active_plan: raceContext && raceContext.active_plan && raceContext.active_plan.phase === 'active'\n",
                 "    active_plan: false && raceContext && raceContext.active_plan && raceContext.active_plan.phase === 'active'\n")],
@@ -2090,7 +2117,7 @@ CUTS += [
      'red': ['M15_next_race_reference'], 'green': ['M14_save_readback']},
     {'id': 'K18_held_fuel_fact_never_preempts_box', 'file': 'desktop/renderer.html',
      'edits': [("    if(typeof data.prio==='number'&&data.prio<SPEAK_PRIO.P2_PROCEDURE) data={...data,prio:SPEAK_PRIO.P2_PROCEDURE};\n", "")],
-     'red': ['N12_short_fuel_7l_frozen_amount_aligned_box_spoken'], 'green': ['N09_sufficient_fuel_dense_no_box_control']},
+     'red': ['N13_short_fuel_7l_box_heard_over_held_fact'], 'green': ['N09_sufficient_fuel_dense_no_box_control']},
     {'id': 'K17_reason_ack_echoes_event_id', 'file': 'irsdk-bridge/bridge.py',
      'edits': [("               'reason_event_id': command.get('reason_event_id'),\n", "")],
      'red': ['M04_reason_linked_by_handler'], 'green': ['M03_declaration_real_command_ack_readback']},
@@ -2099,7 +2126,7 @@ CUTS += [
      'edits': [("                    _candidate_options, _opening_clamp = align_post_service_target(\n",
                 "                    _opening_clamp = None and align_post_service_target(\n")],
      'red': ['O01_opening_plan_authority_aligned_box_spoken'],
-     'green': ['N12_short_fuel_7l_frozen_amount_aligned_box_spoken', 'N09_sufficient_fuel_dense_no_box_control',
+     'green': ['N12_short_fuel_frozen_amount_aligned_box_spoken', 'N09_sufficient_fuel_dense_no_box_control',
                'N11_amend_then_partial_refuel_fresh_next_stop']},
 ]
 
