@@ -98,6 +98,10 @@ function criticalContent(s){const bf=s.race_facts.black_flag;
  return stable({active:s.lifecycle.active,pit_events:s.pit_ledger.events,black_flag:bf?{state:bf.state,freshness:bf.freshness}:null,awaiting:s.lifecycle.awaiting,
   execution:{allowed:s.execution.allowed,gate_reason:s.execution.gate_reason||null},
   proof:{allowed_proof_id:s.box_delivery.allowed_proof_id||null,allowed_attempt_id:s.box_delivery.allowed_attempt_id||null}});}
+const FUEL_RECOVERY_TTL_MS=10000,FUEL_RECOVERY_DROP_L=0.3,FUEL_RECOVERY_LOW_DROP_L=0.1;   // 暫定値：応答1〜3秒の自然消費（約0.1L）を許す幅
+function fuelRecoveryEvidence(s){if(!s)return null;const c=s.current_facts||{},f=s.finish||{},v=s.recommendations&&s.recommendations.fuel_strategy&&s.recommendations.fuel_strategy.value||{};
+ const rate=Number.isFinite(v.strict_clean_avg_fuel_per_lap)?v.strict_clean_avg_fuel_per_lap:(Number.isFinite(v.avg_fuel_per_lap)?v.avg_fuel_per_lap:null);
+ return {fuel:c.fuel_level_l,rate,key:stable({lap:c.current_lap,pit:c.on_pit_road,track:c.on_track,finish:{kind:f.kind,available:f.available,remaining:f.remaining_sf_crossings},rate,critical:criticalContent(s)})};}
 function create({canonical,now=()=>Date.now(),fuelEvidenceVersion=()=>null,conversationOwner=()=>null}){
  let identity=null,generation=0,proposal=null,dispute=null,driverStrategy=null;
  let fuelObservationScope=0,lastObservedFuel=null,fuelIncreaseGeneration=0;
@@ -200,10 +204,10 @@ function create({canonical,now=()=>Date.now(),fuelEvidenceVersion=()=>null,conve
   if(!usable(s))return ['critical_context','scope_continuity','strategy_explanation'].includes(kind)?immutable({kind,identity:null,unavailable:true,conversation_owner:kind==='scope_continuity'?conversationOwner():null,captured_scope:rawScopeSignature(canonical.current(),connectionGeneration(canonical))}):null;
   const r=kind==='awaiting'?s.lifecycle.awaiting.find(r=>!decisionId||r.decision_id===decisionId)
    :kind==='terminal'?s.lifecycle.terminal_records.find(r=>decisionId&&r.decision_id===decisionId):s.lifecycle.active;
-  if(!r&&!['fuel_estimate','fuel_observation','facts','recommendation','strategy_comparison','strategy_explanation','critical_context','scope_continuity'].includes(kind))return null;
+  if(!r&&!['fuel_recovery','fuel_estimate','fuel_observation','facts','recommendation','strategy_comparison','strategy_explanation','critical_context','scope_continuity'].includes(kind))return null;
   const reference=r?.provisional_history?.contract==='provisional_history_v1'?r.provisional_history:null;
-  const deadline=['strategy_comparison','strategy_explanation'].includes(kind)?now()+30000:kind==='fuel_estimate'?now()+30000:kind==='awaiting'&&reference?now()+Math.max(0,Math.min(30,reference.expires_session_time_s-s.source_frame.session_time_s))*1000:typeof canonical.expiresAt==='function'?canonical.expiresAt():seen.get(s.snapshot_id)+5000;
-  return immutable({kind,identity,conversation_owner:kind==='scope_continuity'?conversationOwner():null,position_explanation_content:kind==='strategy_explanation'?positionExplanationContent(s):null,position_comparison_content:kind==='strategy_comparison'?positionComparisonContent(s):null,fuel_estimate:kind==='fuel_estimate'?{critical:criticalContent(s),finish:stable(s.finish),fuel:s.current_facts.fuel_level_l,on_pit_road:s.current_facts.on_pit_road,evidence_version:fuelEvidenceVersion(),rate:s.recommendations.fuel_strategy?.value?.avg_fuel_per_lap??null,strict_rate:s.recommendations.fuel_strategy?.value?.strict_clean_avg_fuel_per_lap??null,strict_count:s.recommendations.fuel_strategy?.value?.strict_clean_laps_sampled??null}:null,bridge_process_epoch:s.bridge_process_epoch,canonical_snapshot_id:s.snapshot_id,canonical_snapshot_sequence:s.snapshot_sequence,
+  const deadline=['strategy_comparison','strategy_explanation'].includes(kind)?now()+30000:kind==='fuel_estimate'?now()+30000:kind==='fuel_recovery'?now()+FUEL_RECOVERY_TTL_MS:kind==='awaiting'&&reference?now()+Math.max(0,Math.min(30,reference.expires_session_time_s-s.source_frame.session_time_s))*1000:typeof canonical.expiresAt==='function'?canonical.expiresAt():seen.get(s.snapshot_id)+5000;
+  return immutable({kind,identity,fuel_recovery:kind==='fuel_recovery'?fuelRecoveryEvidence(s):null,conversation_owner:kind==='scope_continuity'?conversationOwner():null,position_explanation_content:kind==='strategy_explanation'?positionExplanationContent(s):null,position_comparison_content:kind==='strategy_comparison'?positionComparisonContent(s):null,fuel_estimate:kind==='fuel_estimate'?{critical:criticalContent(s),finish:stable(s.finish),fuel:s.current_facts.fuel_level_l,on_pit_road:s.current_facts.on_pit_road,evidence_version:fuelEvidenceVersion(),rate:s.recommendations.fuel_strategy?.value?.avg_fuel_per_lap??null,strict_rate:s.recommendations.fuel_strategy?.value?.strict_clean_avg_fuel_per_lap??null,strict_count:s.recommendations.fuel_strategy?.value?.strict_clean_laps_sampled??null}:null,bridge_process_epoch:s.bridge_process_epoch,canonical_snapshot_id:s.snapshot_id,canonical_snapshot_sequence:s.snapshot_sequence,
    deadline_ms:deadline,reference_lap:reference?s.current_facts.current_lap:null,fuel_observation:kind==='fuel_observation'?{...fuelObservationEvidence(s),scope_generation:fuelObservationScope,increase_generation:fuelIncreaseGeneration}:null,fuel_observation_content:kind==='fuel_observation'?fuelObservationContent(s):null,record_content:r?stable(r):null,fact_content:kind==='facts'?factContent(s):null,critical_context_content:kind==='critical_context'?criticalContent(s):null,recommendation_content:kind==='recommendation'?JSON.stringify(s.recommendations):null,scope:s.continuity.stable_scope||s.continuity.custody_scope,decision_id:r?.decision_id??null,revision:r?.revision??null,record_ref:r?.record_ref??null});
  }
  // round5 (main複合fence): a caller that must fence on BOTH a precise
@@ -265,6 +269,13 @@ function create({canonical,now=()=>Date.now(),fuelEvidenceVersion=()=>null,conve
     &&current>=e.fuel_level_l-e.max_burn_l
     &&fuelObservationContent(s)===b.fuel_observation_content;
   }
+  // ★R-B314-1：失効後の答え直し用。燃料の「完全一致」は走行中に必ず崩れるので、**変化の中身**で判断する。
+  //   同じ周・同じ残り通過・同じピット状態・同じ重要状況（Plan／ピット記録／旗）・同じ燃費のまま、短時間の自然消費だけを許す。
+  //   給油（増加）、大きい減り、周の変化、判定材料の変化は破棄する。本文の数字の有無では緩めない。
+  if(b.kind==='fuel_recovery'){const e=b.fuel_recovery,n=fuelRecoveryEvidence(s);
+   if(!e||!n||e.key!==n.key||!finite(e.fuel)||!finite(n.fuel))return false;
+   const burn=finite(e.rate)&&e.rate>0?e.rate:null,allowed=burn!==null&&e.fuel<=2*burn?FUEL_RECOVERY_LOW_DROP_L:FUEL_RECOVERY_DROP_L;
+   return n.fuel<=e.fuel+0.05&&e.fuel-n.fuel<=allowed;}
   if(b.kind==='facts')return factContent(s)===b.fact_content;
   if(b.kind==='critical_context')return criticalContent(s)===b.critical_context_content;
   if(b.kind==='recommendation'&&JSON.stringify(s.recommendations)!==b.recommendation_content)return false;

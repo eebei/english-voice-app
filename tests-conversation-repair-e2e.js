@@ -19,7 +19,7 @@ async function withServer(fn) {
   const logs = []; child.stdout.on('data', d => logs.push(String(d))); child.stderr.on('data', d => logs.push(String(d)));
   await new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('server start timeout')), 20000); child.stdout.on('data', d => { if (String(d).includes('is running')) { clearTimeout(t); res(); } }); child.on('exit', c => rej(new Error('server exited ' + c))); });
   let seq = 0;
-  const api = { url: 'http://127.0.0.1:' + port, logs, queueReply: (forUserText, chunks, extra = {}) => fs.writeFileSync(path.join(queue, String(++seq).padStart(3, '0') + '-r.json'), JSON.stringify({ forUserText, chunks: Array.isArray(chunks) ? chunks : [chunks], ...extra })),
+  const api = { url: 'http://127.0.0.1:' + port, logs, clearQueue: () => { for (const f of fs.readdirSync(queue)) fs.unlinkSync(path.join(queue, f)); }, queueReply: (forUserText, chunks, extra = {}) => fs.writeFileSync(path.join(queue, String(++seq).padStart(3, '0') + '-r.json'), JSON.stringify({ forUserText, chunks: Array.isArray(chunks) ? chunks : [chunks], ...extra })),
     traces: () => logs.join('').split('\n').filter(l => l.startsWith('[reply_trace]')).map(l => JSON.parse(l.slice(13))) };
   try { return await fn(api); } finally { child.kill('SIGTERM'); }
 }
@@ -282,6 +282,34 @@ const lastAssistant = h => { const c = JSON.parse(h.ev('JSON.stringify(currentRa
       await h.sleep(1500); await finishAudio(h, 6); clearInterval(burn2);
       const sp2 = finals(h).slice(-2).join('');
       ck('13d 答え直しの本文に数値がある時は、古い燃料の数値を話さない（既存の安全検査が止める）', !/12\.0リットル|0\.3リットル節約/.test(sp2) && h.state.chats.length - n13d === 2, { sp2, n: h.state.chats.length - n13d, d: h.diag(/stale_|INTENT_ROUTE|LOCAL_INTENT/).slice(d13d) });
+      // R-B314-1：数字以外の燃料主張（漢数字＋単位・英語の数詞・充足の断定）は、燃料が大きく減る間に作られたら話さない
+      // 前提の確認：同じ経路で、燃料がほとんど動かない時は答え直しが話される（この経路がLLMの答え直しまで届いている）
+      {
+        h.raceSnap({ race: 'sub:90368840', fuel: 20, lap: 22 }); let f0 = 20; const b0 = setInterval(() => { f0 -= 0.0005; try { h.raceSnap({ race: 'sub:90368840', fuel: Number(f0.toFixed(4)), lap: 22 }); } catch (e) {} }, 1);
+        srv.queueReply('作戦の考え直し', 'あと0.5リットルの節約が要る。'); srv.queueReply('作戦の考え直し', '燃料は最後まで足りるから攻めていい。');
+        await ask(h, '作戦の考え直しを相談したい。'); await h.sleep(1500); await finishAudio(h, 6); clearInterval(b0);
+        ck('13e0 対照：燃料がほぼ動かない間の答え直しは話される（経路は届いている）', finals(h).slice(-3).join('').includes('攻めていい'), finals(h).slice(-3));
+      }
+      const stale = ['燃料は残り三Lしかないから節約しよう。', '燃料は最後まで足りるから攻めていい。', 'We have about three litres left, save fuel.', '燃料は半分あるから大丈夫。'];
+      for (let i = 0; i < stale.length; i++) {
+        h.raceSnap({ race: 'sub:90368840', fuel: 40, lap: 22 });
+        let f3 = 40; const c3b = h.state.chats.length; const burn3 = setInterval(() => { f3 = h.state.chats.length >= c3b + 2 ? 2 : f3 - 0.001; try { h.raceSnap({ race: 'sub:90368840', fuel: Number(f3.toFixed(3)), lap: 22 }); } catch (e) {} }, 1);
+        const q = ['作戦の進め方を相談したい。', '作戦の決め方を相談したい。', '作戦の見直し方を相談したい。', '作戦の組み方を相談したい。'][i], key = ['作戦の進め方', '作戦の決め方', '作戦の見直し方', '作戦の組み方'][i];
+        srv.queueReply(key, 'まず残量を確認しよう、あと0.5リットルの節約が要る。'); srv.queueReply(key, stale[i]);
+        await finishAudio(h, 4); const c3 = h.state.chats.length, n3 = finals(h).length; await ask(h, q); await h.sleep(1500); await finishAudio(h, 6); clearInterval(burn3);
+        const sp3 = finals(h).slice(n3).join('');
+        ck('13e 燃料が40→2Lへ大きく減る間の答え直し「' + stale[i].slice(0, 18) + '…」は話さない（数字の形に依存しない）', !sp3.includes(stale[i].slice(0, 10)) && h.state.chats.length - c3 === 2, { sp3, n: h.state.chats.length - c3 });
+      }
+      // 給油（増加）・周の変化でも破棄する
+      for (const [label, change] of [['給油で増加', f => ({ fuel: 30, lap: 23 })], ['周が変わる', f => ({ fuel: f, lap: 24 })]]) {
+        h.raceSnap({ race: 'sub:90368840', fuel: 12, lap: 23 });
+        const c4b = h.state.chats.length; let d4 = 12; const t4i = setInterval(() => { d4 -= 0.0002; const c = h.state.chats.length >= c4b + 2 ? change(Number(d4.toFixed(4))) : { fuel: Number(d4.toFixed(4)), lap: 23 }; try { h.raceSnap({ race: 'sub:90368840', fuel: c.fuel, lap: c.lap }); } catch (e) {} }, 1);
+        srv.clearQueue();   // 偽SDKは先頭の保存応答だけを照合するので、未消費の応答を残さない
+        const key = label === '給油で増加' ? '作戦の考え方' : '作戦の進め方';
+        srv.queueReply(key, 'あと0.4リットルの節約が要る。'); srv.queueReply(key, '燃料は最後まで足りるから攻めていい。');
+        await finishAudio(h, 4); const n4f = finals(h).length; await ask(h, key + 'を相談したい。'); await h.sleep(1500); await finishAudio(h, 6); clearInterval(t4i);
+        ck('13f 答え直しの待機中に' + label + 'したら破棄する', h.state.chats.length - c4b === 2 && !finals(h).slice(n4f).join('').includes('攻めていい'), { sp: finals(h).slice(n4f), n: h.state.chats.length - c4b });
+      }
       h.enterRace({ race: 'sub:90286845', track: 'Silverstone Circuit', car: 'Mercedes-AMG GT3 2020' });
     }
     ck('7b 追加のLLM呼出（有料API）は発生していない：Driver発話ごとの要求数＝会話に回した発話数', h.state.chats.length >= 7, h.state.chats.length);
@@ -301,10 +329,16 @@ const lastAssistant = h => { const c = JSON.parse(h.ev('JSON.stringify(currentRa
     const nn0 = JSON.stringify(require('./prompts').buildSystem({ character: 'LunaJP', mode: 'race', telemetry: 'live', liveData: {}, raceContext: null, raceContextModern: false, max_chars: 240 }));
     ck('8d 失効後の答え直し（no_numbers=true）だけに「今回は数値を言わない」指示が載り、通常の要求には載らない', /今回は数値を言わない/.test(nn) && !/今回は数値を言わない/.test(nn0), [nn.length, nn0.length]);
     // B314：呼び名必須の撤廃と、相反する旧指示の範囲限定は、実際に組み立てた system で確認する（全キャラのレース）
-    for (const ch of ['LunaJP', 'Oishi', 'Kanbe', 'HajimeJP', 'James', 'Hajime', 'Matthias']) {
-      const t = JSON.stringify(require('./prompts').buildSystem({ character: ch, mode: 'race', telemetry: 'live', liveData: {}, raceContext: null, raceContextModern: false, max_chars: 240 }));
-      ck('8e ' + ch + '：呼び名必須（呼ばれた時だけ応答／Respond ONLY when addressed）が無く、1対1は名前不要で必ず応答', !/呼ばれた時だけ|呼び名で判別|Respond ONLY when addressed|Addressed-only/.test(t) && /呼び名は不要|no name required/.test(t), ch);
-      ck('8f ' + ch + '：範囲指定のない「最大1〜2文／Max 1-2 sentences」と、データ欠損時に代案まで禁じる定型断りが無い', !/最大1〜2文。|Max 1-2 sentences\./.test(t) && !/そのデータ、今は持ってない。ごめん」。それで終わり|don.{1,3}t have that data right now, sorry.{1,6}That/.test(t), ch);
+    for (const ch of ['LunaJP', 'Luna', 'Oishi', 'Kanbe', 'HajimeJP', 'James', 'Hajime', 'Matthias', 'Camila']) {   // レースエンジニアの全キャラ
+      let built; try { built = require('./prompts').buildSystem({ character: ch, mode: 'race', telemetry: 'live', liveData: {}, raceContext: null, raceContextModern: false, max_chars: 240 }); } catch (e) { built = null; }
+      const t = built ? String((built.prefix || '') + (built.suffix || '')) : '';
+      ck('8e ' + ch + '：呼び名必須（呼ばれた時だけ応答／Respond ONLY when addressed）が無く、1対1は名前不要で必ず応答', !!t && !/呼ばれた時だけ|呼び名で判別|Respond ONLY when addressed|Addressed-only/.test(t) && /呼び名は不要|no name required/.test(t), ch);
+      // R-B314-3：文数の制限が書かれた行は、すべて「自発の無線」か回答予算・相槌・目標の一言へ範囲限定されている（表記ゆれを問わない）
+      const COUNT = /1\s*[〜～~\-–]\s*2\s*(?:文|sentences?)|one sentence|at most two sentences|最大2文|1文・1|【1文|一文で/i;
+      const SCOPE = /自発|self-initiated|ANSWER BUDGET|予算|目標|target/i;
+      const unscoped = t.split('\n').flatMap(l => l.split(/(?<=。)/)).filter(x => COUNT.test(x) && !SCOPE.test(x));
+      const lineUnscoped = t.split('\n').filter(l => COUNT.test(l) && !SCOPE.test(l));
+      ck('8f ' + ch + '：範囲指定のない1〜2文・1文制限がレースの組み立て結果に無く、データ欠損時に代案まで禁じる定型断りも無い', lineUnscoped.length === 0 && !/そのデータ、今は持ってない。ごめん」。それで終わり|don.{1,3}t have that data right now, sorry.{1,6}That/.test(t), { ch, lineUnscoped: lineUnscoped.map(x => x.slice(0, 120)), unscoped: unscoped.length });
     }
     const mid = JSON.stringify(require('./prompts').buildSystem({ character: 'LunaJP', mode: 'race', telemetry: 'live', liveData: {}, raceContext: null, raceContextModern: false, max_chars: 240 }));
     ck('8c 新Desktop(240)：最初の文に結論・相槌だけの文で終えない指示が載る', /最初の文に結論か手順の要点を入れ、「〜だね。」のような相槌だけの文で終えるな/.test(mid), mid.length);

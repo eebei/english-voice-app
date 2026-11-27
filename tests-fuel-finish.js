@@ -24,8 +24,12 @@ const E = (o) => F.evaluate(o);
   const m = F.postStopSentence(c, 'jp', null), s = F.postStopSentence(E({ fuel_l: 14.4, burn_l: 3.8, crossings: 4 }), 'jp', null);
   ck('U8 ぎりぎりの時は「足りる」と言い切らず、チェッカー増と節約の次の行動を添える', /ぎりぎり/.test(m) && /1周増えると足りない/.test(m) && /節約/.test(m) && !/このままゴールまで足りる/.test(m), m);
   ck('U9 節約で届く時は再ピットを勧めず、1周あたりの節約量を言う', /節約で届く/.test(s) && /1周あたり約0\.20L/.test(s) && !/入る必要がある/.test(s), s);
-  const rs = (v, extra = {}) => F.repitSuppression({ refuels_done: 1, result: v ? { verdict: v } : null, ...extra });
-  ck('U10 給油後の再ピット自発案内：節約で届かないと裏付ける時だけ出す。enough/marginal/save/unknownは抑止。給油前は抑止しない。長耐久の複数回停止は対象外', ['enough', 'marginal', 'save', 'unknown', null].every(v => !!rs(v)) && rs('stop_needed') === null && F.repitSuppression({ refuels_done: 0, result: { verdict: 'enough' } }) === null && rs('enough', { multi_stop: true }) === null);
+  const rs = (v, extra = {}) => F.repitSuppression({ refuels_done: 1, result: v ? { ready: true, verdict: v } : null, kind: 'undercut_proposal', ...extra });
+  ck('U10 給油後の再ピット抑止：能動の追越し提案は enough/marginal/save/unknown で抑止、stop_needed は抑止しない。給油前・長耐久の複数回停止は対象外', ['enough', 'marginal', 'save', null].every(v => !!rs(v)) && rs('stop_needed') === null && F.repitSuppression({ refuels_done: 0, result: { ready: true, verdict: 'enough' } }) === null && rs('enough', { multi_stop: true }) === null);
+  const pl = (extra) => F.repitSuppression({ refuels_done: 1, kind: 'initial_strategy_plans', result: { ready: true, verdict: 'marginal', margin_l: 1 }, ...extra });
+  ck('U10b R-B314-2：必須給油回数が未達（Driver訂正で2回・1回済）は抑止しない。達していれば抑止', pl({ refuels_required: 2 }) === null && !!pl({ refuels_required: 1 }) && F.repitSuppression({ refuels_done: 1, refuels_required: 2, kind: 'undercut_proposal', result: { ready: true, verdict: 'enough' } }) === null);
+  ck('U10c R-B314-2：チェッカーが1周増える側で不足なら抑止しない（予測はmarginalでも）', pl({ result: { ready: true, verdict: 'marginal', margin_l: 1.2, upper: { ready: true, verdict: 'save', margin_l: -2.5 } } }) === null);
+  ck('U10d R-B314-2：燃費不明(unknown)は、基準案などPlanの案内を抑止しない', pl({ result: null }) === null && pl({ result: { ready: false, verdict: 'unknown' } }) === null);
 }
 
 // ── unit：境界で1周増える可能性（Sebring 20:28:38：予測通過10、実際11） ──
@@ -82,9 +86,33 @@ const settle = async h => { for (let i = 0; i < 4; i++) { await h.sleep(60); for
   // 給油後（completions=1）：節約で届く間は、旧い入庫案・戦略コールを話さない
   const snap = await tel(h, { lap: 13, fuel: 41.6, pct: 0.2, crossings: 11 });
   const radio = async (trigger) => { const n = finals(h).length, d = h.diag(/REPIT_SUPPRESSED/).length; h.ev('injectRadio(' + JSON.stringify({ trigger, bridge_process_epoch: snap.bridge_process_epoch, canonical_snapshot_id: snap.snapshot_id, canonical_snapshot_sequence: snap.snapshot_sequence, race_instance_id: RID, session_num: 2, source_frame_sequence: snap.source_frame.sequence, selected_plan: 'A', strategy_options: { plan_a: { available: true, target_lap: 23, set_fuel_l: 1 }, plan_b: {} } }) + ')'); await settle(h); return { spoken: finals(h).slice(n).join(''), sup: h.diag(/REPIT_SUPPRESSED/).length - d }; };
-  for (const trigger of ['initial_strategy_plans', 'strategy_plan_decision', 'strategy_plan_box_call']) {
-    const r = await radio(trigger);
-    ck('E2 給油後・節約で届く：' + trigger + '（旧い「23周目にピット、給油1L」型）は話さず、抑止理由が診断に残る', r.spoken === '' && r.sup === 1, r);
+  {
+    const r = await radio('initial_strategy_plans');
+    ck('E2 給油後・節約で届く：未承認の基準案（旧い「23周目にピット、給油1L」型）は話さず、抑止理由が診断に残る', r.spoken === '' && r.sup === 1, r);
+  }
+  // R-B314-2：承認済みの箱コール・決定は燃料の予測で黙らせない。箱コールは配達(accept)まで必ず通る
+  h.ev("window.__acc=0; window.__oacc=boxAuthorityTransport.accept; boxAuthorityTransport.accept=function(d){window.__acc++; return window.__oacc.apply(this,arguments);};");
+  ck('E2a 配達の受付(accept)を観測できる', h.ev('boxAuthorityTransport.accept!==window.__oacc') === true);
+  const boxProbe = async (label) => { const a0 = h.ev('window.__acc'), d = h.diag(/REPIT_SUPPRESSED\] kind=strategy_plan/).length; await radio('strategy_plan_box_call'); await radio('strategy_plan_decision'); ck('E2b ' + label + '：箱コールは配達の受付(accept)まで届き、箱コール・承認済み決定は抑止されない', h.ev('window.__acc') - a0 === 1 && h.diag(/REPIT_SUPPRESSED\] kind=strategy_plan/).length === d, { acc: h.ev('window.__acc') - a0, d: h.diag(/REPIT_SUPPRESSED/).slice(-3) }); };
+  await boxProbe('給油後・節約で届く');
+  {
+    // (a) Driver訂正で給油2回必須・1回済 → 基準案も抑止しない
+    h.ev("window.__orr=currentRaceRules; currentRaceRules=function(){ return {applies:true, refuels_required:2, source:'driver_correction'}; };");
+    const ra = await radio('initial_strategy_plans');
+    ck('E2c (a) 必須給油2回・1回済：基準案を抑止しない（実入口）', ra.sup === 0, ra);
+    await boxProbe('(a) 必須給油2回');
+    h.ev('currentRaceRules=window.__orr;');
+    // (b) 予測はmarginalだが上側1周増では不足
+    await tel(h, { lap: 13, fuel: 40.0, pct: 0.023, crossings: 10, upper: 11 });
+    const snapB = h.ev('JSON.stringify(window.PitwallFuelFinish.evaluate(fuelWindowInputs(lastTelemetry)))');
+    ck('E2d (b) 予測は届くが上側では不足：抑止しない（能動提案の判定も抑止しない）', h.ev('postServiceRepitSuppressed(lastTelemetry,"initial_strategy_plans")') === null && h.ev('postServiceRepitSuppressed(lastTelemetry,"undercut_proposal")') === null, snapB);
+    // (c) 燃費不明
+    h.ev('window.__ob=observedBurnPerLap; observedBurnPerLap=function(){return null};');
+    await tel(h, { lap: 13, fuel: 40.0, pct: 0.023, crossings: 10 });
+    ck('E2e (c) 燃費不明：基準案などPlanの案内は抑止しない／追越し目的の能動提案は裏付けが無いので抑止', h.ev('postServiceRepitSuppressed(lastTelemetry,"initial_strategy_plans")') === null && /unknown/.test(String(h.ev('postServiceRepitSuppressed(lastTelemetry,"undercut_proposal")'))), h.ev('JSON.stringify(fuelWindowInputs(lastTelemetry))'));
+    await boxProbe('(c) 燃費不明');
+    h.ev('observedBurnPerLap=window.__ob;');
+    await tel(h, { lap: 13, fuel: 41.6, pct: 0.2, crossings: 11 });
   }
   const sup = h.ev('postServiceRepitSuppressed(lastTelemetry)');
   ck('E3 同じ状況で能動の追越し提案（undercut）も抑止対象', typeof sup === 'string' && /refuelled_no_second_stop/.test(sup), sup);
