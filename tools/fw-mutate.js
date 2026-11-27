@@ -113,13 +113,24 @@ const M = [
   ['FW124', 'desktop/strategy-state-projection.js', "FUEL_RECOVERY_DROP_L=0.3,FUEL_RECOVERY_LOW_DROP_L=0.1;", "FUEL_RECOVERY_DROP_L=100,FUEL_RECOVERY_LOW_DROP_L=100;", 'conv', '大きな燃料の減りも自然消費として許す（R-B314-1）'],
   ['FW125', 'desktop/strategy-state-projection.js', "   return n.fuel<=e.fuel+0.05&&e.fuel-n.fuel<=allowed;}", "   return e.fuel-n.fuel<=allowed;}", 'conv', '給油で増えた後も古い返答を話す（R-B314-1）'],
   ['FW126', 'desktop/strategy-state-projection.js', "key:stable({lap:c.current_lap,", "key:stable({", 'conv', '周が変わっても古い返答を話す（R-B314-1）'],
-  ['FW127', 'desktop/renderer.html', "  if(data.trigger==='initial_strategy_plans'){\n    const why=postServiceRepitSuppressed(lastTelemetry,data.trigger);", "  if(['initial_strategy_plans','strategy_plan_decision','strategy_plan_box_call'].includes(data.trigger)){\n    const why=postServiceRepitSuppressed(lastTelemetry,'undercut_proposal');", 'finish', '承認済みの箱コールを燃料の予測で黙らせ、配達も取消もしない（R-B314-2）'],
+  ['FW127', 'desktop/renderer.html', "  if(data.trigger==='initial_strategy_plans'||data.trigger==='strategy_plan_decision'){\n    const why=postServiceRepitSuppressed(lastTelemetry,data.trigger);", "  if(['initial_strategy_plans','strategy_plan_decision','strategy_plan_box_call'].includes(data.trigger)){\n    const why=postServiceRepitSuppressed(lastTelemetry,'undercut_proposal');", 'finish', '箱コールを燃料の予測で黙らせ、配達も取消もしない（R-B314-2）'],
   ['FW128', 'desktop/fuel-finish.js', "    if (required !== null && Number(o.refuels_done) < required) return null;\n", "", 'finish', '必須給油回数が未達でも再ピット案内を抑止する（R-B314-2）'],
-  ['FW129', 'desktop/fuel-finish.js', "    if (r && r.upper && r.upper.ready && r.upper.margin_l < 0) return null;\n", "", 'finish', '1周増える側で不足でも抑止する（R-B314-2）'],
+  ['FW129', 'desktop/fuel-finish.js', "    if (r && r.upper && r.upper.ready && r.upper.verdict === 'stop_needed') return null;\n", "", 'finish', '1周増える側で節約でも届かないのに抑止する（R-B314-2/5）'],
+  ['FW134', 'desktop/fuel-finish.js', "    if (r && r.upper && r.upper.ready && r.upper.verdict === 'stop_needed') return null;", "    if (r && r.upper && r.upper.ready && r.upper.margin_l < 0) return null;", 'finish', '上側のわずかな不足で再ピット案内が復活する（R-B314-5）'],
+  ['FW135', 'desktop/renderer.html', "  if(data.trigger==='initial_strategy_plans'||data.trigger==='strategy_plan_decision'){", "  if(data.trigger==='initial_strategy_plans'){", 'finish', '給油直後の自動確定decisionを話す（R-B314-4）'],
+  ['FW136', 'irsdk-bridge/bridge.py', "                    and not _gate_block\n", "", 'repeat', '節約で届く不足にも再停止PlanとBOXを作る（R-B314-4）'],
+  ['FW137', 'irsdk-bridge/bridge.py', "            and refuels < requirement['refuels_required']):", "            and False):", 'repeat', 'Bridgeが必須給油の未達を無視する'],
+  ['FW138', 'irsdk-bridge/fuel_strategy.py', "    worst = (crossings_upper if", "    worst = (crossings if", 'repeat', 'Bridgeがチェッカー1周増の側を見ない'],
+  ['FW139', 'irsdk-bridge/bridge.py', "        if session_time_s - short_since < REPEAT_STOP_CONFIRM_S:", "        if False:", 'repeat', '1フレームの不足で保留を解除する'],
+  ['FW140', 'desktop/renderer.html', "  publishRefuelRequirement(live);\n", "", 'finish', '必須給油回数をBridgeへ送らない'],
+  ['FW143', 'irsdk-bridge/bridge.py', "                    if _set_driver_refuel_requirement(msg):", "                    if False:", 'repeat', 'Bridgeが必須給油回数の受信を捨てる'],
+  ['FW144', 'irsdk-bridge/fuel_strategy.py', "SAVE_MAX_RATIO = 0.07", "SAVE_MAX_RATIO = 0.2", 'repeat', 'BridgeとDesktopの節約上限がずれる'],
   ['FW130', 'desktop/fuel-finish.js', "    if (!r || !r.ready) return o.kind === 'undercut_proposal' ? 'refuelled_no_second_stop:unknown' : null;", "    if (!r || !r.ready) return 'refuelled_no_second_stop:unknown';", 'finish', '燃費不明でPlanの案内を黙らせる（R-B314-2）'],
   ['FW131', 'desktop/renderer.html', "    return F.repitSuppression({kind:kind||'undercut_proposal',refuels_done:refuelsDone(),refuels_required:required,", "    return F.repitSuppression({kind:kind||'undercut_proposal',refuels_done:refuelsDone(),refuels_required:null,", 'finish', '必須給油回数を渡さない（R-B314-2）'],
   ['FW132', 'prompts.js', "- Race Mode：自発の無線は1〜2文の短い無線（ドライバーの質問への回答は【質問への回答の予算】に従う）。標準語。", "- Race Mode：1〜2文の短い無線。標準語。", 'conv', '範囲指定のない1〜2文の旧指示を残す（R-B314-3）'],
   ['FW133', 'prompts.js', "RACE MODE: self-initiated calls max 1-2 sentences (answers to driver questions follow the ANSWER BUDGET). Calm, warm, sharp.", "RACE MODE: Max 1-2 sentences. Calm, warm, sharp.", 'conv', 'Lunaに範囲指定のない旧指示を残す（R-B314-3）'],
+  ['FW141', 'prompts.js', "RADIO MODE: self-initiated radio is maximum 1-2 short sentences (answers to driver questions follow the ANSWER BUDGET).", "RADIO MODE: Maximum 1-2 short sentences.", 'conv', 'Jamesに範囲指定のない無線上限を残す（R-B314-3）'],
+  ['FW142', 'prompts.js', "If a self-initiated radio call runs past 2 sentences — cut it (answers to driver questions follow the ANSWER BUDGET).", "If you catch yourself writing more than 2 sentences in radio mode — cut it.", 'conv', 'Jamesの「2文超は切れ」を残す（R-B314-3）'],
   ['FW8', 'desktop/fuel-window.js', "if (target <= cap + 1e-9) {", "if (target <= cap + 1e9) {", 'unit', '容量に収まらなくても開き扱いにする'],
   ['FW9', 'desktop/renderer.html', "if(postPitFuel.pendingFor===0||postPitFuel.announcedFor===postPitFuel.pendingFor) return;", "if(postPitFuel.pendingFor===0) return;", 'e2e', '給油後の同じ結論を繰り返す'],
 ];
@@ -133,9 +144,9 @@ for (const [id, file, from, to, suite, note] of M) {
   try {
     let mut = orig; froms.forEach((f, k) => { mut = mut.replace(f, tos[k]); });
     fs.writeFileSync(p, mut);
-    const scripts = suite === 'unit' ? ['tests-fuel-window.js', 'tests-u2-undercut-forecast.js'] : suite === 'pitcalls' ? ['tests-pit-calls-e2e.js'] : suite === 'router' ? ['tests-fuel-memory-planning.js', 'tests-local-intent-router.js'] : suite === 'conv' ? ['tests-conversation-repair-e2e.js', 'tests-build232-hardening.js'] : suite === 'rules' ? ['tests-race-rules.js', 'tests-race-rules-e2e.js'] : suite === 'qual' ? ['tests-qualify-phase.js'] : suite === 'finish' ? ['tests-fuel-finish.js', 'tests-fuel-window-e2e.js'] : ['tests-fuel-window-e2e.js'];
+    const scripts = suite === 'unit' ? ['tests-fuel-window.js', 'tests-u2-undercut-forecast.js'] : suite === 'pitcalls' ? ['tests-pit-calls-e2e.js'] : suite === 'router' ? ['tests-fuel-memory-planning.js', 'tests-local-intent-router.js'] : suite === 'conv' ? ['tests-conversation-repair-e2e.js', 'tests-build232-hardening.js'] : suite === 'rules' ? ['tests-race-rules.js', 'tests-race-rules-e2e.js'] : suite === 'qual' ? ['tests-qualify-phase.js'] : suite === 'finish' ? ['tests-fuel-finish.js', 'tests-fuel-window-e2e.js'] : suite === 'repeat' ? ['irsdk-bridge/tests_b314_repeat_stop.py'] : ['tests-fuel-window-e2e.js'];
     let red = [];
-    for (const sc of scripts) { const r = spawnSync(process.execPath, [sc], { cwd: ROOT, encoding: 'utf8', env: process.env, timeout: 400000 }); const out = (r.stdout || '') + (r.stderr || ''); red = red.concat(out.split('\n').filter(l => l.startsWith('❌')).map(l => l.slice(0, 50))); if (!red.length && r.status !== 0) red.push('exit=' + r.status + '（assertで停止）'); }
+    for (const sc of scripts) { const r = spawnSync(sc.endsWith('.py') ? 'python3' : process.execPath, [sc], { cwd: ROOT, encoding: 'utf8', env: process.env, timeout: 400000 }); const out = (r.stdout || '') + (r.stderr || ''); red = red.concat(out.split('\n').filter(l => l.startsWith('❌')).map(l => l.slice(0, 50))); if (!red.length && r.status !== 0) red.push('exit=' + r.status + '（assertで停止）'); }
     console.log((red.length ? 'killed  ' : 'SURVIVED'), id, note, '→', red.slice(0, 3).join(' | '));
     if (!red.length) surv++;
   } finally { fs.writeFileSync(p, orig); }

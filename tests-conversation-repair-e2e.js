@@ -329,16 +329,18 @@ const lastAssistant = h => { const c = JSON.parse(h.ev('JSON.stringify(currentRa
     const nn0 = JSON.stringify(require('./prompts').buildSystem({ character: 'LunaJP', mode: 'race', telemetry: 'live', liveData: {}, raceContext: null, raceContextModern: false, max_chars: 240 }));
     ck('8d 失効後の答え直し（no_numbers=true）だけに「今回は数値を言わない」指示が載り、通常の要求には載らない', /今回は数値を言わない/.test(nn) && !/今回は数値を言わない/.test(nn0), [nn.length, nn0.length]);
     // B314：呼び名必須の撤廃と、相反する旧指示の範囲限定は、実際に組み立てた system で確認する（全キャラのレース）
+    // R-B314-3：文数の制限（数＋sentence/文。間の形容詞・"more than N"・"N-M sentences max" を含む）がある行は、
+    //   自発の無線・回答予算・目標の一言・Debrief・数値なし答え直しのどれかへ範囲限定されている
+    const COUNT = /(?:[0-9０-９一二三]|\b(?:one|two|three)\b)\s*(?:[〜～~\-–]\s*[0-9０-９一二三]\s*)?(?:(?:ultra-short|short|brief|complete)\s+)*(?:sentences?\b|文(?!字))/i;
+    const SCOPE = /自発|self-initiated|ANSWER BUDGET|予算|目標|target|Debrief|デブリーフ|NO NUMBERS|数値を言わない/i;
+    const OLD = ['RADIO MODE: Maximum 1-2 short sentences. Real race radio is fast and sharp. Never waffle.', 'If you catch yourself writing more than 2 sentences in radio mode — cut it.', '"flat out". 2-3 sentences max but packed with substance.', 'RACE MODE: Max 1-2 sentences.', '- Race Mode：1〜2文の短い無線。', '自発の1回は一文で。'.replace('自発の1回は', '')];
+    ck('8f0 検査の自己確認：過去に残っていた表記（short を挟む／more than 2／2-3 sentences max／1〜2文／一文）を全て範囲指定なしとして検出する', OLD.every(l => COUNT.test(l) && !SCOPE.test(l)), OLD.filter(l => !(COUNT.test(l) && !SCOPE.test(l))));
     for (const ch of ['LunaJP', 'Luna', 'Oishi', 'Kanbe', 'HajimeJP', 'James', 'Hajime', 'Matthias', 'Camila']) {   // レースエンジニアの全キャラ
       let built; try { built = require('./prompts').buildSystem({ character: ch, mode: 'race', telemetry: 'live', liveData: {}, raceContext: null, raceContextModern: false, max_chars: 240 }); } catch (e) { built = null; }
       const t = built ? String((built.prefix || '') + (built.suffix || '')) : '';
       ck('8e ' + ch + '：呼び名必須（呼ばれた時だけ応答／Respond ONLY when addressed）が無く、1対1は名前不要で必ず応答', !!t && !/呼ばれた時だけ|呼び名で判別|Respond ONLY when addressed|Addressed-only/.test(t) && /呼び名は不要|no name required/.test(t), ch);
-      // R-B314-3：文数の制限が書かれた行は、すべて「自発の無線」か回答予算・相槌・目標の一言へ範囲限定されている（表記ゆれを問わない）
-      const COUNT = /1\s*[〜～~\-–]\s*2\s*(?:文|sentences?)|one sentence|at most two sentences|最大2文|1文・1|【1文|一文で/i;
-      const SCOPE = /自発|self-initiated|ANSWER BUDGET|予算|目標|target/i;
-      const unscoped = t.split('\n').flatMap(l => l.split(/(?<=。)/)).filter(x => COUNT.test(x) && !SCOPE.test(x));
       const lineUnscoped = t.split('\n').filter(l => COUNT.test(l) && !SCOPE.test(l));
-      ck('8f ' + ch + '：範囲指定のない1〜2文・1文制限がレースの組み立て結果に無く、データ欠損時に代案まで禁じる定型断りも無い', lineUnscoped.length === 0 && !/そのデータ、今は持ってない。ごめん」。それで終わり|don.{1,3}t have that data right now, sorry.{1,6}That/.test(t), { ch, lineUnscoped: lineUnscoped.map(x => x.slice(0, 120)), unscoped: unscoped.length });
+      ck('8f ' + ch + '：範囲指定のない1〜2文・1文制限がレースの組み立て結果に無く、データ欠損時に代案まで禁じる定型断りも無い', lineUnscoped.length === 0 && !/そのデータ、今は持ってない。ごめん」。それで終わり|don.{1,3}t have that data right now, sorry.{1,6}That/.test(t), { ch, lineUnscoped: lineUnscoped.map(x => x.slice(0, 120)) });
     }
     const mid = JSON.stringify(require('./prompts').buildSystem({ character: 'LunaJP', mode: 'race', telemetry: 'live', liveData: {}, raceContext: null, raceContextModern: false, max_chars: 240 }));
     ck('8c 新Desktop(240)：最初の文に結論・相槌だけの文で終えない指示が載る', /最初の文に結論か手順の要点を入れ、「〜だね。」のような相槌だけの文で終えるな/.test(mid), mid.length);

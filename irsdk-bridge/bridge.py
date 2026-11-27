@@ -1767,6 +1767,78 @@ def _consume_strategy_decision_responses():
 
 _pending_strategy_delivery_reports = []
 
+# R-B314-4: 適用中の必須給油回数（Owner設定／Driver訂正）はDesktopが持つ。race/session付きで受け取り、
+#   同じレースの判定にだけ使う。
+_driver_refuel_requirement = None
+
+
+def _set_driver_refuel_requirement(msg):
+    global _driver_refuel_requirement
+    required = msg.get('refuels_required')
+    if required is not None and (not isinstance(required, int) or isinstance(required, bool)
+                                 or not 0 <= required <= 9):
+        return False
+    _driver_refuel_requirement = {'race_instance_id': msg.get('race_instance_id'),
+                                  'session_num': msg.get('session_num'),
+                                  'refuels_required': required}
+    return True
+
+
+def hold_repeat_fuel_stop(*, pit_events_store, requirement, race_instance_id, session_num,
+                          fuel_level_l, avg_fuel_per_lap_l, crossings, crossings_upper,
+                          lap_dist_pct, multi_stop):
+    """R-B314-4: after a refuel, no automatic further stop Plan while saving reaches the flag.
+
+    True: hold. False: the rule does not apply (before any refuel, a multi-stop endurance
+    plan, an unmet required refuel count). 'short': saving cannot cover the shortage on the
+    upper crossing count (the caller confirms it). None: fuel values unknown.
+    """
+    refuels = 0
+    for event in (pit_events_store or {}).values():
+        added = getattr(getattr(event, 'service', None), 'fuel_added_l', None)
+        if isinstance(added, (int, float)) and added >= 0.5:
+            refuels += 1
+    if refuels < 1 or multi_stop is True:
+        return False
+    if (isinstance(requirement, dict)
+            and requirement.get('race_instance_id') == race_instance_id
+            and requirement.get('session_num') == session_num
+            and isinstance(requirement.get('refuels_required'), int)
+            and refuels < requirement['refuels_required']):
+        return False
+    reachable = fuel_strategy_mod.repeat_stop_not_required(
+        fuel_level_l, avg_fuel_per_lap_l, crossings, crossings_upper, lap_dist_pct)
+    return 'short' if reachable is False else reachable
+
+
+# **保留中**の再停止は、'short' がこの秒数（session time）続いて初めて解除する。S/F直後に周内位置だけ先に戻り、
+# 残り通過回数が古い数フレームで、1周分の不足に見えるのを弾く（暫定値）。保留していない時は遅らせない。
+REPEAT_STOP_CONFIRM_S = 2.0
+
+
+def step_repeat_stop_gate(gate, verdict, session_time_s):
+    """Advance the repeat-stop gate by one frame. gate = (held, short_since).
+
+    Returns (gate, block, event); event is 'held' / 'released' / None. 'released' means a
+    held Plan must be rebuilt from current measurements before anything is committed.
+    """
+    held, short_since = gate
+    if verdict == 'short' and held:
+        if not isinstance(session_time_s, (int, float)):
+            return (held, short_since), True, None
+        if short_since is None or session_time_s < short_since:
+            short_since = session_time_s
+        if session_time_s - short_since < REPEAT_STOP_CONFIRM_S:
+            return (held, short_since), True, None
+        return (False, None), True, 'released'
+    if verdict == 'short':
+        return (False, None), False, None
+    if verdict is True:
+        return (True, None), True, (None if held else 'held')
+    if verdict is None:
+        return (held, None), held, None
+    return (False, None), held, ('released' if held else None)
+
 
 def _queue_strategy_delivery_report(decision_id, outcome, session_num=None,
                                     dispatch_id=None, utterance_id=None, text_hash=None):
@@ -3970,6 +4042,7 @@ def poll_iracing():
     strategy_options_dispatch = None
     strategy_options_decision_sent = False
     strategy_options_box_call_sent = False
+    _repeat_stop_gate = (False, None)  # R-B314-4: (給油後の再停止Planを保留中, 不足を確認し始めた時刻)
     latest_endurance_plan = None
     driving_style_aggregator = driving_style_mod.DrivingStyleAggregator()
     pit_entry_announced_stop = False  # SDK接近境界で先行通知済みか（1ストップ1回）
@@ -9083,8 +9156,38 @@ def poll_iracing():
             # Plan Bが燃料上成立しない場合だけ、Plan Aの一周前を境界にする。
             # rejoin for this lap versus one lap later from one live snapshot.
             # Conditional rival pit-cycle position is never used to select B.
+            # R-B314-4: 給油後、節約で届く不足には再停止Planを自動で作らない（Planが無ければBOXも出ない）。
+            #   現在の実測値で毎frame判定し、届かなくなったら停止前の数値を使わず再計算してから決める。
+            _gate_block = False
+            if (isinstance(strategy_options, dict) and strategy_options.get('available')
+                    and not strategy_options_decision_sent):
+                _repeat_stop_gate, _gate_block, _gate_event = step_repeat_stop_gate(
+                    _repeat_stop_gate, hold_repeat_fuel_stop(
+                        pit_events_store=_driver_pit_event_store,
+                        requirement=_driver_refuel_requirement,
+                        race_instance_id=_race_facts_snapshot.get('race_instance_id'),
+                        session_num=cur_snum, fuel_level_l=fuel,
+                        avg_fuel_per_lap_l=(_fuel_strategy_live or {}).get('avg_fuel_per_lap'),
+                        crossings=(_fuel_strategy_live or {}).get('estimated_crossings_to_finish')
+                            or (_fuel_strategy_live or {}).get('provisional_laps_to_time_expiry'),
+                        crossings_upper=((_timed_final_eval or {}).get('crossings_upper')
+                                         if _is_time_race else None),
+                        lap_dist_pct=(_wo008_inputs or {}).get('lap_dist_pct'),
+                        multi_stop=(latest_endurance_plan or {}).get('multi_stop')),
+                    _race_facts_snapshot['source_frame']['session_time_s'])
+                if _gate_event == 'held':
+                    log('REPEAT STOP HELD: saving reaches the finish after refuel snapshot_id=%s'
+                        % strategy_options.get('snapshot_id'))
+                elif _gate_event == 'released':
+                    _pending_recalculations = queue_recalculation(
+                        _pending_recalculations, reason='post_service',
+                        dedupe_key='shortfall:%s:%s' % (driver_pit_sequence, lap))
+                    log('REPEAT STOP RELEASED: recalculate from current fuel')
+            else:
+                _repeat_stop_gate = (False, None)
             if (not _plan_gate_reason and not _driver_target_constraint and not any(fuel_reference_mod.reference_of(r) for r in _race_strategy_state.plan_records.values() if r.phase in ('active','awaiting_driver')) and isinstance(strategy_options, dict)
                     and strategy_options.get('available')
+                    and not _gate_block
                     and not strategy_options_decision_sent
                     # ★2026-09-16 Codex MD#4差戻し：B/Cは提案してDriver応答を待つ。
                     #   応答が届くまで、まだ確定していない同じ提案を毎frame再送しない。
@@ -10463,6 +10566,10 @@ async def handler(websocket):
                         % msg.get('command_id'))
                 elif cmd == 'fuel_reference_request':
                     _queue_fuel_reference(msg)
+                elif cmd == 'refuel_requirement':
+                    if _set_driver_refuel_requirement(msg):
+                        log('REFUEL REQUIREMENT: required=%s session_num=%s'
+                            % (msg.get('refuels_required'), msg.get('session_num')))
                 elif cmd == 'strategy_decision_response':
                     # ★2026-09-16 Codex MD#4差戻し（P1-2）：DesktopのLuna会話（提案→合意
                     #   状態機械）でDriverが戦略提案に応答した結果をBridgeへ送り返す。

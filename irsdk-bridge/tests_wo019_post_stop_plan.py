@@ -4,7 +4,7 @@
 Real poll replay (replay_harness) of the synthetic Road Atlanta early stop (L15) with a given
 fuel amount; values are asserted from the real DECISION/BOX output, never injected.
   - 16.79 L (handoff fact, enough to finish): no further Plan, no BOX
-  - 2.0 L / 7.1 L (synthetic short): one post-stop Plan from `recalc:post_service`, whose
+  - 2.0 L / 4.0 L (synthetic short beyond saving): one post-stop Plan from `recalc:post_service`, whose
     target AND frozen set are accepted by the BOX authority -> a real BOX broadcast
   - 2.0 L then a 0 L black-flag visit: the next Plan is recalculated from the lap-16 state,
     not re-issued from the lap-15 options
@@ -80,8 +80,10 @@ class PostStopPlan(unittest.TestCase):
         r, p = self._fresh_box(2.0)
         self.assertNotEqual(p['add_fuel_l'], 10.1, 'the pre-stop amount is never reused')
 
-    def test_short_7l_frozen_amount_aligned_with_authority(self):
-        r, p = self._fresh_box(7.1)
+    def test_short_4l_frozen_amount_aligned_with_authority(self):
+        # R-B314-4: a 7.1 L stop is short by less than saving covers and no longer gets a Plan
+        # (tests_b314_repeat_stop.py); the alignment contract is exercised with a real shortage.
+        r, p = self._fresh_box(4.0)
         aligned = [json.loads(l.split(': ', 1)[1]) for l in r.logs_containing('POST SERVICE TARGET ALIGNED:')]
         self.assertTrue(aligned)
         self.assertGreater(aligned[0]['set_fuel_l'], aligned[0]['from_set_fuel_l'],

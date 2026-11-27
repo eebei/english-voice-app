@@ -55,6 +55,32 @@ def _result(reason, available=False, required_fuel_l=None, margin_l=None,
     }
 
 
+# R-B314-4: 節約で届くとみなす1周あたりの不足の上限（消費に対する比）。desktop/fuel-finish.js の
+#   SAVE_MAX_RATIO と同じ暫定値（一致はテストで固定）。
+SAVE_MAX_RATIO = 0.07
+
+
+def repeat_stop_not_required(fuel_level_l, avg_fuel_per_lap_l, crossings,
+                             crossings_upper=None, lap_dist_pct=None):
+    """After a refuel: is a further fuel stop unnecessary because saving reaches the flag?
+
+    True only when the worst crossing count (the upper forecast when the checker may come one
+    lap later) is covered, or short by at most SAVE_MAX_RATIO of a lap's fuel per remaining
+    lap. Fuel already burnt in the current lap is not counted twice. Unknown values -> None.
+    """
+    if not (_finite(fuel_level_l) and _finite(avg_fuel_per_lap_l) and avg_fuel_per_lap_l > 0
+            and _finite(crossings) and crossings >= 1):
+        return None
+    worst = (crossings_upper if _finite(crossings_upper) and crossings_upper > crossings
+             else crossings)
+    done = lap_dist_pct if _finite(lap_dist_pct) and 0.0 <= lap_dist_pct <= 1.0 else 0.0
+    left = worst - done
+    if left <= 0:
+        return None
+    deficit_per_lap = (avg_fuel_per_lap_l * left - fuel_level_l) / left
+    return deficit_per_lap <= avg_fuel_per_lap_l * SAVE_MAX_RATIO
+
+
 def evaluate_fuel_to_finish(
         fuel_level_l,
         avg_fuel_per_lap_l,

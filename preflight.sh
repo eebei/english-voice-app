@@ -430,7 +430,7 @@ else
 fi
 if out=$(python3 irsdk-bridge/tests_wo019_road_atlanta_e2e.py --anchors 2>&1); then echo "   ✅ anchors一意"; else echo "   ❌ anchor drift"; echo "$out"|grep "❌"; fail=1; fi
 echo "▶ WO019 post-stop Plan／宣言有効期間／意図pair"
-if python3 irsdk-bridge/tests_wo019_post_stop_plan.py >/dev/null 2>&1 && python3 irsdk-bridge/tests_wo019_declaration_window.py >/dev/null 2>&1 && node tests-wo019-intent-pairs.js >/dev/null 2>&1; then echo "   ✅ 全ケース合格"; else echo "   ❌ 不合格"; python3 irsdk-bridge/tests_wo019_post_stop_plan.py 2>&1|tail -5; python3 irsdk-bridge/tests_wo019_declaration_window.py 2>&1|tail -5; node tests-wo019-intent-pairs.js; fail=1; fi
+if python3 irsdk-bridge/tests_wo019_post_stop_plan.py >/dev/null 2>&1 && python3 irsdk-bridge/tests_wo019_declaration_window.py >/dev/null 2>&1 && python3 irsdk-bridge/tests_b314_repeat_stop.py >/dev/null 2>&1 && node tests-wo019-intent-pairs.js >/dev/null 2>&1; then echo "   ✅ 全ケース合格"; else echo "   ❌ 不合格"; python3 irsdk-bridge/tests_wo019_post_stop_plan.py 2>&1|tail -5; python3 irsdk-bridge/tests_wo019_declaration_window.py 2>&1|tail -5; python3 irsdk-bridge/tests_b314_repeat_stop.py 2>&1|tail -5; node tests-wo019-intent-pairs.js; fail=1; fi
 # WO-020: trace / queue metrics / Support export (E2E W01-W06 run inside the WO019 E2E above)
 # and the runtime coverage contract shared by all three Windows build workflows. Source and
 # synthetic/asar evidence only — a real PyInstaller/Windows artifact is checked in CI.

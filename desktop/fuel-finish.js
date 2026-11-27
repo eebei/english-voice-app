@@ -58,9 +58,9 @@
   }
 
   // 給油を確認した後の「もう一度ピット」の自発案内を抑止してよい条件（理由を返す。null＝抑止しない）。
-  //   抑止しない：給油前／長耐久の複数回停止／**必須給油回数が未達**／節約で届かない(stop_needed)／**チェッカーが1周増える側で不足**。
+  //   抑止しない：給油前／長耐久の複数回停止／**必須給油回数が未達**／節約で届かない(stop_needed。**チェッカーが1周増える側**でも同じ基準：R-B314-5)。
   //   値が揃わない(unknown)時：追越し利益のための能動提案（undercut_proposal）は裏付けが無いので抑止する。
-  //   基準案などのPlanの案内は、判断できないので抑止しない（R-B314-2）。承認済みの決定・箱コールはここを通さない。
+  //   Planの案内は、判断できないので抑止しない（R-B314-2）。基準案とBridgeの自動確定decisionが対象（R-B314-4）。箱コールはここを通さない。
   function repitSuppression(opts) {
     const o = opts || {};
     if (!(Number(o.refuels_done) >= 1)) return null;
@@ -69,7 +69,7 @@
     if (required !== null && Number(o.refuels_done) < required) return null;
     const r = o.result, v = r && r.verdict;
     if (v === 'stop_needed') return null;
-    if (r && r.upper && r.upper.ready && r.upper.margin_l < 0) return null;
+    if (r && r.upper && r.upper.ready && r.upper.verdict === 'stop_needed') return null;
     if (!r || !r.ready) return o.kind === 'undercut_proposal' ? 'refuelled_no_second_stop:unknown' : null;
     return 'refuelled_no_second_stop:' + v;
   }

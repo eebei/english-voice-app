@@ -5830,6 +5830,7 @@ function connectBridge(){
       // （iRacing接続前でもPTTは使われうるため、iracing_connectedを待たない）。
       try{ irBridge.send(JSON.stringify({cmd:'usage_session', session_id:usageSessionId})); }catch(e){}
       try{ sendChiefEngineerSettings(); }catch(e){}
+      refuelRequirementSent=null;   // 再接続（Bridge再起動を含む）後は必須給油回数を送り直す
       // ★2026-09-17 Codex MD#8差戻し（P1）：切断中に確定したDriverの合意／拒否を
       //   接続復帰でここから再送する（Bridgeのackが返るまでoutboxに残る）。
       // Critical resend waits for hello plus fresh committed canonical state.
@@ -7017,9 +7018,10 @@ function injectRadio(data){
   const strategyBinding=strategyRadio?(['initial_strategy_plans','strategy_plan_decision'].includes(data.trigger)
     ?strategyProjection.binding('plan_explanation'):(strategyProjection.binding()||strategyProjection.binding('facts'))):null;
 
-  // ★B314 #2＋R-B314-2：抑止するのは**未承認の基準案**（initial_strategy_plans）だけ。承認済みの決定（strategy_plan_decision）と箱コール
-  //   （strategy_plan_box_call＝唯一の実行指示。配達のaccept／dropを必ず通す）は、燃料の予測だけで黙らせない。取消が要る場合はBridgeがPlanを取り消す。
-  if(data.trigger==='initial_strategy_plans'){
+  // ★B314 #2＋R-B314-2／4：抑止するのは**Driverが承認していない案内**（基準案 initial_strategy_plans と、Bridgeが自動確定した
+  //   strategy_plan_decision）。決定の台帳記録（recordDecisionStage）は発話と独立に残る。箱コール（strategy_plan_box_call＝唯一の実行指示。
+  //   配達のaccept／dropを必ず通す）は黙らせない。節約で届く不足の再停止はBridgeがPlan自体を作らない。
+  if(data.trigger==='initial_strategy_plans'||data.trigger==='strategy_plan_decision'){
     const why=postServiceRepitSuppressed(lastTelemetry,data.trigger);
     if(why){diagnosticLog('REPIT_SUPPRESSED','kind='+data.trigger+' reason='+why);return;}
   }
@@ -11211,6 +11213,18 @@ function postServiceRepitSuppressed(live,kind){
     return F.repitSuppression({kind:kind||'undercut_proposal',refuels_done:refuelsDone(),refuels_required:required,multi_stop:multi,result:fi?F.evaluate(fi):null});
   }catch(e){return null;}
 }
+// ★R-B314-4：適用中の必須給油回数（Owner設定／Driver訂正）をBridgeへ渡す。変わった時と再接続後だけ送る。
+let refuelRequirementSent=null;
+function publishRefuelRequirement(live){
+  try{
+    if(!live||!irBridge||irBridge.readyState!==1||!live.race_instance_id) return;
+    const rr=currentRaceRules(live),required=rr&&rr.applies?rr.refuels_required:null;
+    const key=fuelWindowRaceKey(live)+'|'+required;
+    if(key===refuelRequirementSent) return;
+    irBridge.send(JSON.stringify({cmd:'refuel_requirement',refuels_required:required,race_instance_id:live.race_instance_id,session_num:live.session_num}));
+    refuelRequirementSent=key;
+  }catch(e){}
+}
 function maybePostPitFuelUpdate(live){
   if(postPitFuel.pendingFor===0||postPitFuel.announcedFor===postPitFuel.pendingFor) return;
   if(selMode!=='race'||!live||live.on_pit_road!==false||live.on_track!==true||isSessionEndingLifecycle()||spontaneousMuted()) return;
@@ -11286,6 +11300,7 @@ function maybeForecastFuelWindow(live,newLap){
 }
 function maybeDeliverFuelWindowWatch(live){
   syncRaceScopedState(live);
+  publishRefuelRequirement(live);
   const _newLap=recordFuelLap(live);
   observeOwnPitCompletion(live);
   maybeForecastFuelWindow(live,_newLap);

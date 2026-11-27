@@ -371,10 +371,14 @@ class RecalculationActuallyRecomputes(unittest.TestCase):
         #   即時commit(Plan A)経路と、Driver合意で昇格した後の経路の2箇所に増えた
         #   （B/Cは合意されるまでこのrequeueへ到達しないため）。
         # WO-019: + the post-service site (fresh plan after a refuelling stop).
-        self.assertEqual(src.count('queue_recalculation('), 9,
+        # R-B314-4: + the rebuild after a held repeat stop is released (post_service,
+        #   its own dedupe key).
+        self.assertEqual(src.count('queue_recalculation('), 10,
                          'five trigger sites plus the helper definition plus the '
-                         'post-agreement requeue site plus the post-service site')
+                         'post-agreement requeue site plus the post-service site plus the '
+                         'held repeat-stop release site')
         self.assertIn("reason='post_service'", src)
+        self.assertIn("dedupe_key='shortfall:%s:%s'", src)
         for reason in ("reason='clean_3_laps_established'",
                        "reason='repair_detected_or_opt_not_taken'",
                        "reason='driver_reported_damage'"):
