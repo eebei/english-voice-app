@@ -132,6 +132,7 @@ const M = [
   ['FW149', 'irsdk-bridge/fuel_strategy.py', "    return round(max(base_l, avg_fuel_per_lap_l * (crossings_upper - crossings)), 3)", "    return base_l", 'repeat', "停止量が上側予測の距離を積まない"],
   ['FW159', 'desktop/renderer.html', "  const localIntent = _finishReview ? {", "  const localIntent = false ? {", 'finish', "finish後もライブ値で燃料の質問に答える"],
   ['FW160', 'irsdk-bridge/final_lap.py', "        result.update(crossings=1, crossings_upper=1, basis=BASIS_LEADER_LIMITED)", "        pass", 'repeat', "首位がゴールした後も全周が残る扱い"],
+  ['FW161', 'desktop/renderer.html', "    if(typeof data.prio==='number'&&data.prio<SPEAK_PRIO.P2_PROCEDURE) data={...data,prio:SPEAK_PRIO.P2_PROCEDURE};\n", "", 'finish', "保留中の燃料通知がBOXより高い優先度になる（旧K18）"],
   ['FW150', 'desktop/fuel-finish.js', "lap - prev.lap >= 3", "lap - prev.lap >= 0", 'finish', "節約の進捗を毎周繰り返す"],
   ['FW151', 'desktop/renderer.html', "saveWatch.prev=_progress&&{..._progress,lap:Number(live.lap)};", "saveWatch.prev=null;", 'finish', "給油直後の一言を次の周にもう一度言う"],
   ['FW152', 'desktop/renderer.html', "  if(!F.saveProgressDue(saveWatch.prev,now,lap)||spontaneousMuted()) return;", "  if(!F.saveProgressDue(saveWatch.prev,now,lap)) return;", 'finish', "黙ってと言われても節約の進捗を話す"],

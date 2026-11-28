@@ -2127,9 +2127,9 @@ CUTS += [
     {'id': 'K16_memory_track_identity_both_names', 'file': 'desktop/renderer.html',
      'edits': [("  return [lastTrack,lastTrackId].filter(Boolean);\n", "  return [lastTrack].filter(Boolean);\n")],
      'red': ['M15_next_race_reference'], 'green': ['M14_save_readback']},
-    {'id': 'K18_held_fuel_fact_never_preempts_box', 'file': 'desktop/renderer.html',
-     'edits': [("    if(typeof data.prio==='number'&&data.prio<SPEAK_PRIO.P2_PROCEDURE) data={...data,prio:SPEAK_PRIO.P2_PROCEDURE};\n", "")],
-     'red': ['N13_short_fuel_7l_box_heard_over_held_fact'], 'green': ['N09_sufficient_fuel_dense_no_box_control']},
+    # K18 (a held fuel fact never pre-empts the BOX) moved to a direct priority check that every
+    # preflight runs (tests-fuel-finish.js E12, mutant FW161): since the B314 lap count, no replay
+    # amount makes the held fact arrive while the BOX is playing. N13 stays as the positive case.
     {'id': 'K17_reason_ack_echoes_event_id', 'file': 'irsdk-bridge/bridge.py',
      'edits': [("               'reason_event_id': command.get('reason_event_id'),\n", "")],
      'red': ['M04_reason_linked_by_handler'], 'green': ['M03_declaration_real_command_ack_readback']},

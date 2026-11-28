@@ -205,6 +205,16 @@ const settle = async h => { for (let i = 0; i < 4; i++) { await h.sleep(60); for
     const past = await ask('前回のレースの燃料は？');
     ck('E11d 過去レースの質問は今回の保存結果で置き換えない', !/finish_fuel_review/.test(past.route), past);
   }
+  // WO-019（変異K18の代わりに優先度を直接固定）：指示を持たない保留中の燃料通知は、BOX(P1)を押しのけない
+  {
+    h.ev("window.__sp=[]; window.__os=speak; speak=function(t,o){window.__sp.push({kind:o&&o.kind,prio:o&&o.prio,text:t}); return window.__os.apply(this,arguments);};");
+    const s = await tel(h, { lap: 13, fuel: 4.9, pct: 0.2, crossings: 3 });
+    for (const trigger of ['fuel_strategy_warning', 'fuel_warning']) h.ev('injectRadio(' + JSON.stringify({ trigger, fact_only: true, fuel: 4.9, margin_l: -6, set_fuel_l: null, pit_required: false, safety_override: null, prio: 1, execution_hold: 'held', message: 'Fuel 4.9. Execution held.', bridge_process_epoch: s.bridge_process_epoch, canonical_snapshot_id: s.snapshot_id, canonical_snapshot_sequence: s.snapshot_sequence, race_instance_id: RID, session_num: 2, source_frame_sequence: s.source_frame.sequence }) + ')');
+    await settle(h);
+    const sp = h.ev('JSON.stringify(window.__sp)'), rows = JSON.parse(sp).filter(r => /燃料残り4\.9/.test(r.text));
+    ck('E12 保留中の燃料通知は手続き優先度より上げない（BOXの再生を切らない）', rows.length >= 1 && rows.every(r => r.prio >= h.ev('SPEAK_PRIO.P2_PROCEDURE')), sp);
+    h.ev('speak=window.__os;');
+  }
   h.ev('ownPitObserver.completions=0');
   ck('E7 給油前（給油未確認）は抑止しない', h.ev('postServiceRepitSuppressed(lastTelemetry)') === null);
   ck('E8 実行中に例外なし', h.state.errors.length === 0, h.state.errors.slice(0, 3));
