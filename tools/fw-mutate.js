@@ -6,7 +6,7 @@ const ROOT = path.resolve(__dirname, '..');
 const M = [
   ['FW1', 'desktop/renderer.html', "if(outcome==='spoken'){cur.state='spoken';w.announced=true;w.armed=false;", "if(true){cur.state='spoken';w.announced=true;w.armed=false;", 'e2e', '再生確定を待たず(破棄でも)通知済みにする'],
   ['FW2', 'desktop/renderer.html', ["if(fuelWindowWatch.armed) releaseFuelWindowWatch('pit_completed');", "if(w.pitCompletions!==undefined&&w.pitCompletions!==ownPitObserver.completions){releaseFuelWindowWatch('pit_completed');return;}"], ["", ""], 'e2e', 'ピット完了で監視を解除しない（解除は2経路の冗長防御：両方外した時に検出）'],
-  ['FW3', 'desktop/renderer.html', "const dropped=invalidateQueuedSpeech(['pit_undercut_proposal','fuel_window_watch','pit_post_stop_fuel','fuel_window_forecast','pit_rival_update'],'own_pit_completed');", "const dropped=0;", 'e2e', 'ピット完了で待機中の旧提案を失効させない'],
+  ['FW3', 'desktop/renderer.html', "const dropped=invalidateQueuedSpeech(['pit_undercut_proposal','fuel_window_watch','pit_post_stop_fuel','pit_save_progress','fuel_window_forecast','pit_rival_update'],'own_pit_completed');", "const dropped=0;", 'e2e', 'ピット完了で待機中の旧提案を失効させない'],
   ['FW4', 'desktop/undercut-forecast.js', "if (ownStops >= 1 && fuelNow", "if (false && fuelNow", 'unit', '給油後も停止の比較を出し続ける'],
   ['FW5', 'desktop/renderer.html', "} else if(_res&&_res.state==='open'){\n        fuelWindowWatch={armed:false", "} else if(false){\n        fuelWindowWatch={armed:false", 'e2e', '既に開いていてもその場で答えず監視を登録する'],
   ['FW7', 'desktop/renderer.html', "  if(w.pitCompletions!==ownPitObserver.completions) return false;\n  const r=currentFuelWindowResult(lastTelemetry);", "  const r=currentFuelWindowResult(lastTelemetry);", 'e2e', '再生直前の確認でピット完了を見ない'],
