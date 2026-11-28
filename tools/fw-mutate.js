@@ -133,6 +133,12 @@ const M = [
   ['FW159', 'desktop/renderer.html', "  const localIntent = _finishReview ? {", "  const localIntent = false ? {", 'finish', "finish後もライブ値で燃料の質問に答える"],
   ['FW160', 'irsdk-bridge/final_lap.py', "        result.update(crossings=1, crossings_upper=1, basis=BASIS_LEADER_LIMITED)", "        pass", 'repeat', "首位がゴールした後も全周が残る扱い"],
   ['FW161', 'desktop/renderer.html', "    if(typeof data.prio==='number'&&data.prio<SPEAK_PRIO.P2_PROCEDURE) data={...data,prio:SPEAK_PRIO.P2_PROCEDURE};\n", "", 'finish', "保留中の燃料通知がBOXより高い優先度になる（旧K18）"],
+  ['FW162', 'desktop/renderer.html', "  maybeSaveProgress(live,_newLap);\n", "", 'finish', "節約の進捗の本番呼出しを外す（R-B314-8）"],
+  ['FW163', 'desktop/session-memory.js', " || !FINISH_FACT.test(raw) || FINISH_CONSULT.test(raw)) return null;", ") return null;", 'finreview', "finish後の燃料相談を全部定型にする（R-B314-7）"],
+  ['FW164', 'desktop/renderer.html', "    : _finishFuelTalk ? null\n", "", 'finreview', "finish後の燃料相談を走行中のローカル回答へ渡す"],
+  ['FW165', 'server.js', "    const _postFinish = req.body.postFinishReview === true;", "    const _postFinish = false;", 'finreview', "serverがfinish後も走行中の燃料定型回答を返す"],
+  ['FW166', 'desktop/renderer.html', "      chatBody.postFinishReview=true;\n", "", 'finreview', "finish後であることをserverへ伝えない"],
+  ['FW167', 'desktop/renderer.html', "      chatBody.profileNote+=window.PitwallSessionMemory.currentRaceFinishNote(_finishedRecord,isJapaneseEngineer()?'ja':'en');\n", "", 'finreview', "会話に保存結果の根拠を渡さない"],
   ['FW150', 'desktop/fuel-finish.js', "lap - prev.lap >= 3", "lap - prev.lap >= 0", 'finish', "節約の進捗を毎周繰り返す"],
   ['FW151', 'desktop/renderer.html', "saveWatch.prev=_progress&&{..._progress,lap:Number(live.lap)};", "saveWatch.prev=null;", 'finish', "給油直後の一言を次の周にもう一度言う"],
   ['FW152', 'desktop/renderer.html', "  if(!F.saveProgressDue(saveWatch.prev,now,lap)||spontaneousMuted()) return;", "  if(!F.saveProgressDue(saveWatch.prev,now,lap)) return;", 'finish', "黙ってと言われても節約の進捗を話す"],
@@ -161,7 +167,7 @@ for (const [id, file, from, to, suite, note] of M) {
   try {
     let mut = orig; froms.forEach((f, k) => { mut = mut.replace(f, tos[k]); });
     fs.writeFileSync(p, mut);
-    const scripts = suite === 'unit' ? ['tests-fuel-window.js', 'tests-u2-undercut-forecast.js'] : suite === 'pitcalls' ? ['tests-pit-calls-e2e.js'] : suite === 'router' ? ['tests-fuel-memory-planning.js', 'tests-local-intent-router.js'] : suite === 'conv' ? ['tests-conversation-repair-e2e.js', 'tests-build232-hardening.js'] : suite === 'rules' ? ['tests-race-rules.js', 'tests-race-rules-e2e.js'] : suite === 'qual' ? ['tests-qualify-phase.js'] : suite === 'finish' ? ['tests-fuel-finish.js', 'tests-fuel-window-e2e.js'] : suite === 'repeat' ? ['irsdk-bridge/tests_b314_repeat_stop.py'] : ['tests-fuel-window-e2e.js'];
+    const scripts = suite === 'unit' ? ['tests-fuel-window.js', 'tests-u2-undercut-forecast.js'] : suite === 'pitcalls' ? ['tests-pit-calls-e2e.js'] : suite === 'router' ? ['tests-fuel-memory-planning.js', 'tests-local-intent-router.js'] : suite === 'conv' ? ['tests-conversation-repair-e2e.js', 'tests-build232-hardening.js'] : suite === 'rules' ? ['tests-race-rules.js', 'tests-race-rules-e2e.js'] : suite === 'qual' ? ['tests-qualify-phase.js'] : suite === 'finish' ? ['tests-fuel-finish.js', 'tests-fuel-window-e2e.js'] : suite === 'repeat' ? ['irsdk-bridge/tests_b314_repeat_stop.py'] : suite === 'finreview' ? ['tests-b314-finish-review-e2e.js'] : ['tests-fuel-window-e2e.js'];
     let red = [];
     for (const sc of scripts) { const r = spawnSync(sc.endsWith('.py') ? 'python3' : process.execPath, [sc], { cwd: ROOT, encoding: 'utf8', env: process.env, timeout: 400000 }); const out = (r.stdout || '') + (r.stderr || ''); red = red.concat(out.split('\n').filter(l => l.startsWith('❌')).map(l => l.slice(0, 50))); if (!red.length && r.status !== 0) red.push('exit=' + r.status + '（assertで停止）'); }
     console.log((red.length ? 'killed  ' : 'SURVIVED'), id, note, '→', red.slice(0, 3).join(' | '));

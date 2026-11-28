@@ -3158,10 +3158,14 @@ async function sendMsg(inputSource, entry){
   const localRouterAvailable=!!(window.PitwallLocalIntentRouter
     && typeof window.PitwallLocalIntentRouter.route==='function');
   const _strategyState = (typeof ensureStrategyState==='function') ? ensureStrategyState() : null;
-  // 監督 2026-11-27：本人finish後の燃料の振り返りは、このレースの保存結果で答える（レース画面でも振り返り画面でも）。
-  const _finishReview=lastTelemetry&&window.PitwallSessionMemory?.currentRaceFinishAnswer?.(loadRaceHistory(),currentMemoryIdentity(),
+  // 監督 2026-11-27・R-B314-7：本人finish後の燃料の話は保存結果が根拠。事実確認（残量・消費・給油量）だけ定型で答え、
+  //   改善・理由・方法・次の相談は会話経路（LLM）へ。走行中の燃料を前提にするローカル回答には渡さない。
+  const _finishRecord=currentRaceFinishRecord();
+  const _finishReview=_finishRecord&&window.PitwallSessionMemory.currentRaceFinishAnswer(loadRaceHistory(),currentMemoryIdentity(),
     Number(lastTelemetry.session_num),text,isJapaneseEngineer()?'ja':'en');
+  const _finishFuelTalk=!!(_finishRecord&&!_finishReview&&window.PitwallSessionMemory.isCurrentRaceFuelTalk(text));
   const localIntent = _finishReview ? {handled:true,intent:'finish_fuel_review',source:'local_authority',reply:_finishReview,confidence:'confirmed'}
+    : _finishFuelTalk ? null
     : (selMode==='race' && iracingLive && lastTelemetry
     && localRouterAvailable && !(typeof effectiveRaceFormat==='function' && effectiveRaceFormat(lastTelemetry)?.corrected && !window.PitwallPitStrategyCompare.isRetrospectivePitQuestion(text) && /ピット|給油|燃料|残り.*周|あと.*周/.test(text)))
     ? window.PitwallLocalIntentRouter.route({
@@ -4145,9 +4149,10 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
       .map(m => ({ role:m.role, content:m.content }));
     // STR-001：このrequestに載せた計算パケットを凍結する（返答の数値検査も同じパケットに対して行う）。
     //   戦略相談（質問・Driverの意見・その直後の2発話）の時だけ載せる。それ以外のchatには載せない（費用・キャッシュ・Truth Gateの範囲を相談に限る）。
-    let _pitAnswer = window.pitCalculatedQuestion?.(latestUserText)===true;
-    const _pitFollowUp = window.pitCalculationFollowUp?.(latestUserText)===true;
-    let _pitConsulting=pitCompareConsultingNow(latestUserTextForPitCompare())||_pitAnswer||_pitFollowUp;
+    const _raceIsOver=!!currentRaceFinishRecord();   // 本人finish後はピット計算の回答を作らない
+    let _pitAnswer = !_raceIsOver&&window.pitCalculatedQuestion?.(latestUserText)===true;
+    const _pitFollowUp = !_raceIsOver&&window.pitCalculationFollowUp?.(latestUserText)===true;
+    let _pitConsulting=!_raceIsOver&&(pitCompareConsultingNow(latestUserTextForPitCompare())||_pitAnswer||_pitFollowUp);
     // 初版の暫定上限：戦略相談は1 Driverターンにつきwith-packetのLLM実行1回。同じターンの2回目以降はパケットを載せない（従来経路）。周回更新はローカル計算でLLMを呼ばない。
     if(_pitConsulting){
       const L=pitCompareState.llm;
@@ -4193,6 +4198,14 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
         usageSessionId
     };
     if(inputSource==='ptt'||inputSource==='typed') chatBody.inputSource = inputSource;
+    // R-B314-7：本人finish後は、走行中の燃料・Planを前提にした値を送らず、保存結果を根拠として渡す。
+    const _finishedRecord=currentRaceFinishRecord();
+    if(_finishedRecord){
+      chatBody.postFinishReview=true;
+      chatBody.pitStrategyCompare=null;
+      chatBody.liveData=withoutRacingFuel(chatBody.liveData);
+      chatBody.profileNote+=window.PitwallSessionMemory.currentRaceFinishNote(_finishedRecord,isJapaneseEngineer()?'ja':'en');
+    }
     if(_judgeTransportV1){
       chatBody.judgeTransport='v1';
       chatBody.pendingJudgment={decision_id:_judgePendingAtRequest.decision_id, request_id:_judgeRequestId};
@@ -11490,6 +11503,19 @@ function buildRaceHistoryContext(){
 // （strategyProjection.current().pitEvents／buildCurrentRaceContext().
 // last_pit_event）だけが権威。この note は常に「前回完走セッション」の
 // 参考事実としてのみ提示する。
+// このレースを本人がゴールした保存結果（無ければnull）。本人finishでBridgeの完走summaryが保存される。
+function currentRaceFinishRecord(){
+  try{
+    if(!lastTelemetry||!window.PitwallSessionMemory?.currentRaceFinish) return null;
+    return window.PitwallSessionMemory.currentRaceFinish(loadRaceHistory(),currentMemoryIdentity(),Number(lastTelemetry.session_num));
+  }catch(e){return null;}
+}
+function withoutRacingFuel(live){
+  if(!live||typeof live!=='object') return live;
+  const out={...live};
+  for(const k of ['fuel_strategy','strategy_options','strategy_plan','endurance_fuel_plan']) out[k]=null;
+  return out;
+}
 function buildCurrentSessionFactNote(isJP){
   // WO018：今の本人が受けたsummaryだけ（本人切替後は前の本人のpit・結果を出さない）。
   const _owned=ownedSessionSummary();

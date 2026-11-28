@@ -169,13 +169,14 @@ const settle = async h => { for (let i = 0; i < 4; i++) { await h.sleep(60); for
   }
   // 節約の進捗：給油後の一言の後、周ごとに変化があれば短く伝える（実のtelemetry→実の発話）
   {
-    const lapTel = async (lap, fuel, crossings) => { await tel(h, { lap, fuel, pct: 0.01, crossings }); h.ev('maybeSaveProgress(lastTelemetry,true)'); await settle(h); };
+    // R-B314-8：telemetryを流すだけ（製品の本番呼出しを通す。直接呼ばない）
+    const lapTel = async (lap, fuel, crossings) => { await tel(h, { lap, fuel, pct: 0.01, crossings }); await settle(h); };
     const spoken = () => h.diag(/SAVE_PROGRESS\]/);
     h.ev('ownPitObserver.completions=0; saveWatch.key=""; saveWatch.prev=null;');
     await lapTel(5, 40.0, 11);
     ck('E10a 給油前は節約の進捗を話さない', spoken().length === 0, spoken());
     h.ev('ownPitObserver.completions=5; postPitFuel.pendingFor=5; postPitFuel.announcedFor=0;');
-    await tel(h, { lap: 6, fuel: 37.4, pct: 0.01, crossings: 10 }); h.ev('maybePostPitFuelUpdate(lastTelemetry)'); await settle(h);   // 必要37.96L＝0.56L不足
+    await lapTel(6, 37.4, 10);   // 必要37.96L＝0.56L不足（給油後の一言も本番の経路から）
     const first = finals(h).slice(-3).join('');
     await lapTel(7, 33.6, 9);                       // 必要34.16L＝0.56L不足（目標ほぼ同じ）→ 直後は繰り返さない
     ck('E10b 給油直後の一言で節約を伝え、次の周は同じことを繰り返さない', /節約で届く/.test(first) && spoken().length === 0, { first, s: spoken() });
@@ -198,10 +199,10 @@ const settle = async h => { for (let i = 0; i < 4; i++) { await h.sleep(60); for
     ck('E11a finish前（保存結果が無い）は振り返り回答にしない', !/finish_fuel_review/.test(before.route), before);
     await h.bridge({ type: 'session_summary', is_race: true, session_type: 'Race', event_type: 'Race', race_instance_id: RID, session_num: 2, cust_id: 7, track: 'Sebring International Raceway', car_model: 'GT3', checker_fuel_l: 0.68, avg_fuel_per_lap: 3.78, strict_clean_avg_fuel_per_lap: 3.78, strict_clean_laps_sampled: 8, completed_laps: 23, total_laps: 23, pit_events: [{ fuel_added_l: 36.83, entry_lap: 11, exit_lap: 12 }] });
     await settle(h);
-    for (const [i, q] of ['ゴールの時、燃料どれくらい残ってた？', '今回のレース、燃料の振り返りして'].entries()) {
-      const r = await ask(q);
-      ck('E11' + 'bc'[i] + ' finish後は保存結果（残0.68L・平均3.78L・11周目の給油）で答える', /finish_fuel_review/.test(r.route) && /0\.68L/.test(r.said) && /3\.78L/.test(r.said) && /11周目/.test(r.said) && !/足りない|入る必要/.test(r.said), r);
-    }
+    const fact = await ask('ゴールの時、燃料どれくらい残ってた？');
+    ck('E11b finish後の残量の質問は保存結果（残0.68L・平均3.78L・11周目の給油）で答える', /finish_fuel_review/.test(fact.route) && /0\.68L/.test(fact.said) && /3\.78L/.test(fact.said) && /11周目/.test(fact.said) && !/足りない|入る必要/.test(fact.said), fact);
+    const review = await ask('今回のレース、燃料の振り返りして');
+    ck('E11c 振り返りの相談は定型にもライブの燃料回答にもしない（会話経路：tests-b314-finish-review-e2e）', !/LOCAL_INTENT_ROUTE/.test(review.route) && !/ゴール時の残量は|足りない|入る必要/.test(review.said), review);
     const past = await ask('前回のレースの燃料は？');
     ck('E11d 過去レースの質問は今回の保存結果で置き換えない', !/finish_fuel_review/.test(past.route), past);
   }

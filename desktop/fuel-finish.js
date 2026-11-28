@@ -100,7 +100,8 @@
     const last = u === null || !(u > 0) ? '' : jp ? `前の周は${u.toFixed(2)}L。` : ` Last lap used ${u.toFixed(2)} L.`;
     if (now.kind === 'save') return (jp ? `ゴールまで約${m}L足りない。1周${t}L以内で走れば届く。` : `About ${m} L short to the finish. Keep each lap within ${t} L.`) + last;
     if (now.kind === 'upper_save') return (jp ? `予測どおりなら届く。1周増えると約${m}L足りないから、1周${t}L以内が安全。` : `On the forecast we make it. One extra lap would be about ${m} L short, so ${t} L per lap is safe.`) + last;
-    return (jp ? `予測どおりなら届く。1周増えると約${m}L足りず、節約だけでは届かないかもしれない。周が増えると決まれば入庫を案内する。` : `On the forecast we make it. One extra lap would be about ${m} L short, maybe more than saving covers; I will call a stop if that lap is confirmed.`) + last;
+    // 入庫の案内は約束しない（追加の周が終盤で決まると、入れる時点を過ぎることがある）。
+    return (jp ? `予測どおりなら届く。ただ1周増えると約${m}L足りず、節約だけでは届かないかもしれない。` : `On the forecast we make it, but one extra lap would be about ${m} L short, maybe more than saving covers.`) + last;
   }
 
   const api = { evaluate, lapsLeft, postStopSentence, repitSuppression, saveProgress, saveProgressDue, saveProgressSentence, SAVE_MAX_RATIO };

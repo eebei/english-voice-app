@@ -645,17 +645,27 @@
     }
   }
 
-  // 監督 2026-11-27：本人finishの後は現在のライブ値ではなく、このレースの保存結果で燃料の振り返りに答える。
-  //   保存結果（race summary）は本人finishで作られる。他レース・次戦・設定の依頼は対象外（null）。
-  function currentRaceFinishAnswer(history, identity, sessionNum, text, lang) {
-    const raw = String(text || '');
-    if (!/燃料|ガソリン|ガス欠|残量|fuel/i.test(raw)) return null;
-    if (/前回|昨日|前の?レース|前戦|次(?:の|回)?(?:の)?レース|設定|セットして|last race|previous|yesterday|next race|set /i.test(raw)) return null;
+  // 監督 2026-11-27・検査 R-B314-7：本人finishの後の燃料の話は、現在のライブ値ではなくこのレースの保存結果を根拠にする。
+  //   定型で答えるのは保存値の事実確認（残量・消費・給油量を尋ねる問い）だけ。改善・理由・方法・評価・次の相談は会話経路へ。
+  const FINISH_FUEL = /燃料|ガソリン|ガス欠|残量|燃費|給油|fuel|refuel/i;
+  const FINISH_OTHER_RACE = /前回|昨日|前の?レース|前戦|次(?:の|回)?(?:の)?レース|last race|previous|yesterday|next race/i;
+  const FINISH_FACT = /残量|残って|残った|残り|余っ|余り|何\s*リッ|何\s*[LＬ]|どれ(?:くらい|だけ)|どのくらい|いくつ|いくら|消費|燃費|平均|給油量|how much|\bleft\b|remaining|consum|average|added/i;
+  const FINISH_CONSULT = /改善|どうすれば|どうしたら|どうやって|どう思|どうだった|どうかな|どうなの|なぜ|なんで|理由|原因|せい|方法|走り方|走れ|コツ|戦略|作戦|節約|セーブ|次(?:は|の|回|に|から)|今後|評価|反省|振り返|相談|良かった|よかった|悪かった|怖|不安|心配|順位|速く|タイム|アドバイス|べき|すぎ|過ぎ|少なく|多く|減ら|増や|設定|improve|why|how (?:can|should|do|to|would)|should|could|next time|better|advice|strategy|\bsav|review|think|feel|worr|too (?:much|little)|\bset\b/i;
+  function currentRaceFinish(history, identity, sessionNum) {
     const race = identity && identity.currentRaceInstanceId, cust = finite(identity && identity.custId);
     if (!race || cust === null) return null;
-    const record = (Array.isArray(history) ? history : []).filter(r => r && !r.deleted && !r.disputed && r.race_instance_id === race
+    return (Array.isArray(history) ? history : []).filter(r => r && !r.deleted && !r.disputed && r.race_instance_id === race
       && finite(r.custId ?? r.cust_id) === cust && (!Number.isInteger(r.sessionNum) || r.sessionNum === sessionNum)
-      && norm(r.sessionType ?? r.session_type) === 'race').slice(-1)[0];
+      && norm(r.sessionType ?? r.session_type) === 'race').slice(-1)[0] || null;
+  }
+  function isCurrentRaceFuelTalk(text) {
+    const raw = String(text || '');
+    return FINISH_FUEL.test(raw) && !FINISH_OTHER_RACE.test(raw);
+  }
+  function currentRaceFinishAnswer(history, identity, sessionNum, text, lang) {
+    const raw = String(text || '');
+    if (!isCurrentRaceFuelTalk(raw) || !FINISH_FACT.test(raw) || FINISH_CONSULT.test(raw)) return null;
+    const record = currentRaceFinish(history, identity, sessionNum);
     if (!record) return null;
     const ja = isJP(lang), s = compactRaceRecord(record), left = s.fuel_at_finish_l, avg = finite(record.avgFuelPerLap);
     const adds = s.pits.filter(p => p.fuel_added_l !== null && p.fuel_added_l >= 0.5);
@@ -667,6 +677,15 @@
       : (ja ? '給油の記録はない。' : 'No refuel recorded.'));
     return parts.join('').trim();
   }
-  return { currentRaceFinishAnswer, isCurrentRecallQuestion, debriefFingerprint, historicalRequest, recallRace, compactRaceRecord, personalPastRecord, normalizeTrack:normTrack,matchesIdentity, selectPrevious, answerHistoricalWeather, answerPreviousFuel, briefingFacts, briefingLine, strategyFuelEvidence, fuelPlanningEvidence, fuelPlanningEstimate, strategyLapEvidence, isFreshRecord,
+  // 会話経路へ渡す根拠（保存した事実だけ。無い値は作らない）。
+  function currentRaceFinishNote(record, lang) {
+    if (!record) return '';
+    const ja = isJP(lang), s = compactRaceRecord(record), avg = finite(record.avgFuelPerLap);
+    const pits = s.pits.map(p => `lap=${p.entry_lap ?? 'unknown'} fuel_added_l=${p.fuel_added_l === null ? 'unknown' : p.fuel_added_l.toFixed(1)}`).join('; ') || 'none';
+    const facts = `fuel_at_finish_l=${s.fuel_at_finish_l === null ? 'unknown' : s.fuel_at_finish_l.toFixed(2)}, avg_fuel_per_lap_l=${avg !== null && avg > 0 ? avg.toFixed(2) : 'unknown'}, completed_laps=${s.completed_laps ?? 'unknown'}, finish_class_position=${s.finish_class_position ?? 'unknown'}, stops: ${pits}`;
+    return ja ? `\n\n━━ このレースは本人ゴール済み（保存結果）━━\n${facts}\n走行中の残り周回・必要燃料・不足・ピット指示は、もう成立しない。入庫を勧めない。振り返りと次への相談は、この記録を根拠に答える。記録に無い値は推定と明示し、作らない。`
+      : `\n\n━━ THIS RACE IS FINISHED FOR THE DRIVER (saved result) ━━\n${facts}\nLaps to go, required fuel, shortages and pit instructions no longer apply; do not tell the driver to pit. Answer reviews and next-time questions from this record; mark anything not recorded as an estimate and invent nothing.`;
+  }
+  return { currentRaceFinishAnswer, currentRaceFinish, currentRaceFinishNote, isCurrentRaceFuelTalk, isCurrentRecallQuestion, debriefFingerprint, historicalRequest, recallRace, compactRaceRecord, personalPastRecord, normalizeTrack:normTrack,matchesIdentity, selectPrevious, answerHistoricalWeather, answerPreviousFuel, briefingFacts, briefingLine, strategyFuelEvidence, fuelPlanningEvidence, fuelPlanningEstimate, strategyLapEvidence, isFreshRecord,
     setupComparison, setupComparisonLine, attachSetupDeclaration, mergeRaceRecord, persistRaceRecord };
 }));

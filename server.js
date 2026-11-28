@@ -981,6 +981,12 @@ function canonicalizeLiveData(liveData, raceContext, isModernCaller) {
 // canonicalizeLiveData's fuel_strategy_age_s marker is present (modern
 // caller, fresh reference) -- legacy callers and canonical-Plan-owned
 // replies elsewhere are untouched.
+function withoutRacingFuel(live) {
+  if (!live || typeof live !== 'object') return live;
+  return { ...live, fuel_strategy: null, fuel_strategy_age_s: null, strategy_options: null, strategy_plan: null,
+    endurance_fuel_plan: null, active_plan: null };
+}
+
 function buildFuelReferenceReply(liveData, lang) {
   const live = liveData && typeof liveData === 'object' ? liveData : {};
   const fs = live.fuel_strategy && typeof live.fuel_strategy === 'object' ? live.fuel_strategy : {};
@@ -1271,7 +1277,10 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
     if (_raceContextModern && _rawRaceContext && !_raceContext) {
       console.log('[race_context] rejected: schema_validation_failed');
     }
+    // R-B314-7：本人finish後の会話は振り返り。走行中の燃料・Planの定型回答やpit指示を使わず、会話へ渡す。
+    const _postFinish = req.body.postFinishReview === true;
     const _canonicalLiveData = canonicalizeLiveData(req.body.liveData, _raceContext, _raceContextModern);
+    if (_postFinish) Object.assign(_canonicalLiveData, withoutRacingFuel(_canonicalLiveData));
     const _judgeTransportV1 = req.body.judgeTransport === 'v1'
         && req.body.pendingJudgment && typeof req.body.pendingJudgment === 'object'
         && typeof req.body.pendingJudgment.decision_id === 'string'
@@ -1314,7 +1323,7 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
         ? _lastUser.content : '';
       const _recentUserText = _msgs.slice(0, -1).reverse()
         .find(m => m && m.role === 'user' && typeof m.content === 'string')?.content || '';
-      const _historicalPitReview=isHistoricalRaceRecall(_lastText,_recentUserText)
+      const _historicalPitReview=_postFinish || isHistoricalRaceRecall(_lastText,_recentUserText)
         || (mode==='race' && pitStrategyCompare.isRetrospectivePitQuestion(_lastText));
       // A same-race lookup uses the recorded stop, never the current Plan A
       // target or a lap number inferred from the conversation.
@@ -1513,7 +1522,9 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
       // this handler (ahead of every deterministic guard) -- reuse the same
       // values here so buildSystem() and the guards never disagree about
       // whether this request's raceContext was accepted.
-      const built = buildSystem({ ...req.body, raceContext: _raceContext, raceContextModern: _raceContextModern });
+      const built = buildSystem({ ...req.body, raceContextModern: _raceContextModern,
+        liveData: _postFinish ? withoutRacingFuel(req.body.liveData) : req.body.liveData,
+        raceContext: _postFinish && _raceContext ? { ..._raceContext, calculation_references: {}, active_plan: null } : _raceContext });
       if (built) {
         system = [
           { type: 'text', text: built.prefix, cache_control: { type: 'ephemeral' } }
