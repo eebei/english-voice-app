@@ -3160,7 +3160,7 @@ async function sendMsg(inputSource, entry){
   const _strategyState = (typeof ensureStrategyState==='function') ? ensureStrategyState() : null;
   // 監督 2026-11-27・R-B314-7：本人finish後の燃料の話は保存結果が根拠。事実確認（残量・消費・給油量）だけ定型で答え、
   //   改善・理由・方法・次の相談は会話経路（LLM）へ。走行中の燃料を前提にするローカル回答には渡さない。
-  const _finishRecord=currentRaceFinishRecord();
+  const _finishRecord=typeof currentRaceFinishRecord==='function'?currentRaceFinishRecord():null;
   const _finishReview=_finishRecord&&window.PitwallSessionMemory.currentRaceFinishAnswer(loadRaceHistory(),currentMemoryIdentity(),
     Number(lastTelemetry.session_num),text,isJapaneseEngineer()?'ja':'en');
   const _finishFuelTalk=!!(_finishRecord&&!_finishReview&&window.PitwallSessionMemory.isCurrentRaceFuelTalk(text));
@@ -4149,7 +4149,7 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
       .map(m => ({ role:m.role, content:m.content }));
     // STR-001：このrequestに載せた計算パケットを凍結する（返答の数値検査も同じパケットに対して行う）。
     //   戦略相談（質問・Driverの意見・その直後の2発話）の時だけ載せる。それ以外のchatには載せない（費用・キャッシュ・Truth Gateの範囲を相談に限る）。
-    const _raceIsOver=!!currentRaceFinishRecord();   // 本人finish後はピット計算の回答を作らない
+    const _raceIsOver=!!(typeof currentRaceFinishRecord==='function'&&currentRaceFinishRecord());   // 本人finish後はピット計算の回答を作らない
     let _pitAnswer = !_raceIsOver&&window.pitCalculatedQuestion?.(latestUserText)===true;
     const _pitFollowUp = !_raceIsOver&&window.pitCalculationFollowUp?.(latestUserText)===true;
     let _pitConsulting=!_raceIsOver&&(pitCompareConsultingNow(latestUserTextForPitCompare())||_pitAnswer||_pitFollowUp);
@@ -4199,7 +4199,7 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
     };
     if(inputSource==='ptt'||inputSource==='typed') chatBody.inputSource = inputSource;
     // R-B314-7：本人finish後は、走行中の燃料・Planを前提にした値を送らず、保存結果を根拠として渡す。
-    const _finishedRecord=currentRaceFinishRecord();
+    const _finishedRecord=typeof currentRaceFinishRecord==='function'?currentRaceFinishRecord():null;
     if(_finishedRecord){
       chatBody.postFinishReview=true;
       chatBody.pitStrategyCompare=null;
