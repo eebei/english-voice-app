@@ -128,7 +128,7 @@ def _selected_plan(strategy_options):
 
 def evaluate(fuel_eval, strategy_options, *, current_lap, fuel_level_l,
              avg_fuel_per_lap_l, effective_capacity_l, safety_override=False,
-             endurance_plan=None):
+             endurance_plan=None, lap_dist_pct=None):
     """Return a verdict on whether the bridge may broadcast fuel_strategy_warning.
 
     Inputs are the exact objects the bridge already holds at the dispatch site.
@@ -274,7 +274,10 @@ def evaluate(fuel_eval, strategy_options, *, current_lap, fuel_level_l,
                 'override_reason': 'planned_pit_lap_but_strategy_proof_incomplete'}
 
     laps_to_pit = pit_lap - lap_int
-    reach_margin = float(fuel_level_l) - float(avg_fuel_per_lap_l) * laps_to_pit - RESERVE_L
+    # 周内位置が分かる時は、対象周を走り終えてピット入口へ着けるかで判定する。
+    to_pit = (laps_to_pit + 1 - float(lap_dist_pct)
+              if _finite(lap_dist_pct) and 0.0 <= lap_dist_pct <= 1.0 else laps_to_pit)
+    reach_margin = float(fuel_level_l) - float(avg_fuel_per_lap_l) * to_pit - RESERVE_L
     if reach_margin < 0:
         return {**base, 'plan_id': plan_id, 'next_pit_lap': pit_lap,
                 'laps_to_pit': laps_to_pit,

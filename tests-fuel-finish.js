@@ -29,9 +29,24 @@ const E = (o) => F.evaluate(o);
   const pl = (extra) => F.repitSuppression({ refuels_done: 1, kind: 'initial_strategy_plans', result: { ready: true, verdict: 'marginal', margin_l: 1 }, ...extra });
   ck('U10b R-B314-2：必須給油回数が未達（Driver訂正で2回・1回済）は抑止しない。達していれば抑止', pl({ refuels_required: 2 }) === null && !!pl({ refuels_required: 1 }) && F.repitSuppression({ refuels_done: 1, refuels_required: 2, kind: 'undercut_proposal', result: { ready: true, verdict: 'enough' } }) === null);
   const up = (verdict, margin_l, v = 'enough', m0 = 3.52) => ({ result: { ready: true, verdict: v, margin_l: m0, upper: { ready: true, verdict, margin_l } } });
-  ck('U10c R-B314-5：1周増える側の不足が節約で届くなら抑止（予測+3.52・上側−0.29の追越し提案、上側−3.15の基準案）。節約でも届かない(stop_needed)なら通す',
-    !!pl(up('save', -0.29)) && !!F.repitSuppression({ refuels_done: 1, kind: 'undercut_proposal', ...up('save', -0.29) }) && !!pl(up('save', -3.15, 'marginal', 0.6)) && pl(up('stop_needed', -2.9, 'marginal', 0.1)) === null && F.repitSuppression({ refuels_done: 1, kind: 'undercut_proposal', ...up('stop_needed', -2.9) }) === null);
+  ck('U10c 監督11/27：停止の要否は中心予測。上側だけの不足（節約で届く／届かないの両方）は再ピット案内にせず抑止。中心予測が stop_needed なら通す',
+    !!pl(up('save', -0.29)) && !!F.repitSuppression({ refuels_done: 1, kind: 'undercut_proposal', ...up('save', -0.29) }) && !!pl(up('stop_needed', -2.9, 'marginal', 0.1)) && !!F.repitSuppression({ refuels_done: 1, kind: 'undercut_proposal', ...up('stop_needed', -2.9) }) && pl(up('stop_needed', -6.0, 'stop_needed', -2.9)) === null);
   ck('U10d R-B314-2：燃費不明(unknown)は、基準案などPlanの案内を抑止しない', pl({ result: null }) === null && pl({ result: { ready: false, verdict: 'unknown' } }) === null);
+}
+
+// ── unit：節約中の目標と進み具合（監督11/27：停止を出さず保留している不足を黙らせない） ──
+{
+  // 残14.4L・通過4・周内0：必要15.2L＝0.8L不足 → 1周あたり0.2L節約 → 目標3.60L/周（手計算）
+  const p = F.saveProgress(E({ fuel_l: 14.4, burn_l: 3.8, crossings: 4 }));
+  ck('S1 中心予測の節約：不足0.8Lと目標3.60L/周を出す', p.kind === 'save' && Math.abs(p.short_l - 0.8) < 1e-9 && Math.abs(p.target_l - 3.6) < 1e-9, p);
+  // 残15.5L・通過4：中心は+0.3L。上側5回なら19.0L必要＝3.5L不足（7%超）
+  const u = F.saveProgress(E({ fuel_l: 15.5, burn_l: 3.8, crossings: 4, crossings_upper: 5 }));
+  ck('S2 予測どおりなら届き、1周増だけ不足：上側の不足と目標3.10L/周（節約で届かない側）', u.kind === 'upper_over' && Math.abs(u.short_l - 3.5) < 1e-9 && Math.abs(u.target_l - 3.1) < 1e-9, u);
+  ck('S3 不足なし＝clear／中心で節約でも届かない＝null（停止の案内が受け持つ）', F.saveProgress(E({ fuel_l: 20, burn_l: 3.8, crossings: 4 })).kind === 'clear' && F.saveProgress(E({ fuel_l: 12, burn_l: 3.8, crossings: 4 })) === null);
+  const due = F.saveProgressDue, base = { kind: 'save', target_l: 3.6, lap: 10 };
+  ck('S4 同じ目標は繰り返さない：次の周は黙り、3周後・目標0.05以上の変化・種類の変化で言う', !due(base, { kind: 'save', target_l: 3.62 }, 11) && due(base, { kind: 'save', target_l: 3.6 }, 13) && due(base, { kind: 'save', target_l: 3.54 }, 11) && due(base, { kind: 'clear' }, 11) && !due({ kind: 'clear', lap: 10 }, { kind: 'clear' }, 20) && !due(null, { kind: 'clear' }, 1));
+  const t = F.saveProgressSentence(p, 3.75, 'jp'), en = F.saveProgressSentence(p, null, 'en');
+  ck('S5 文言：不足・目標・前の周の実績。実績不明なら数値を作らない', /約0\.8L足りない/.test(t) && /3\.60L以内/.test(t) && /前の周は3\.75L/.test(t) && /3\.60 L/.test(en) && !/Last lap/.test(en), { t, en });
 }
 
 // ── unit：境界で1周増える可能性（Sebring 20:28:38：予測通過10、実際11） ──
@@ -123,8 +138,7 @@ const settle = async h => { for (let i = 0; i < 4; i++) { await h.sleep(60); for
     ck('E2i (b) 上側の不足が節約で届く：基準案・自動確定decision・追越し提案を抑止', JSON.parse(snapS).upper.verdict === 'save' && ['initial_strategy_plans', 'strategy_plan_decision', 'undercut_proposal'].every(k => !!h.ev('postServiceRepitSuppressed(lastTelemetry,"' + k + '")')), snapS);
     Object.assign(snap, await tel(h, { lap: 13, fuel: 38.0, pct: 0.023, crossings: 10, upper: 11 }));
     const snapB = h.ev('JSON.stringify(window.PitwallFuelFinish.evaluate(fuelWindowInputs(lastTelemetry)))');
-    const rb = await passes();
-    ck('E2d (b) 上側では節約でも届かない：抑止しない（能動提案の判定も抑止しない）', JSON.parse(snapB).verdict !== 'stop_needed' && JSON.parse(snapB).upper.verdict === 'stop_needed' && rb.ok && h.ev('postServiceRepitSuppressed(lastTelemetry,"undercut_proposal")') === null, { snapB, rb });
+    ck('E2d 監督11/27：中心は届き上側だけ節約でも届かない → 再ピット案内は出さない（注意は節約の進捗で伝える）', JSON.parse(snapB).verdict !== 'stop_needed' && JSON.parse(snapB).upper.verdict === 'stop_needed' && ['initial_strategy_plans', 'strategy_plan_decision', 'undercut_proposal'].every(k => !!h.ev('postServiceRepitSuppressed(lastTelemetry,"' + k + '")')), snapB);
     // (c) 燃費不明
     h.ev('window.__ob=observedBurnPerLap; observedBurnPerLap=function(){return null};');
     Object.assign(snap, await tel(h, { lap: 13, fuel: 40.0, pct: 0.023, crossings: 10 }));
@@ -152,6 +166,44 @@ const settle = async h => { for (let i = 0; i < 4; i++) { await h.sleep(60); for
     h.ev('ownPitObserver.completions=4; postPitFuel.pendingFor=4; postPitFuel.announcedFor=0; maybePostPitFuelUpdate(lastTelemetry)'); await settle(h);
     const t7 = finals(h).slice(-3).join('');
     ck('E9 実のBridge入口の上側予測（通過10→11の可能性）が、給油完了の一言へ反映される', /1周増える可能性/.test(t7) && h.ev('fuelWindowInputs(lastTelemetry).crossings_upper') === 11, { t7, fi: h.ev('JSON.stringify(fuelWindowInputs(lastTelemetry))') });
+  }
+  // 節約の進捗：給油後の一言の後、周ごとに変化があれば短く伝える（実のtelemetry→実の発話）
+  {
+    const lapTel = async (lap, fuel, crossings) => { await tel(h, { lap, fuel, pct: 0.01, crossings }); h.ev('maybeSaveProgress(lastTelemetry,true)'); await settle(h); };
+    const spoken = () => h.diag(/SAVE_PROGRESS\]/);
+    h.ev('ownPitObserver.completions=0; saveWatch.key=""; saveWatch.prev=null;');
+    await lapTel(5, 40.0, 11);
+    ck('E10a 給油前は節約の進捗を話さない', spoken().length === 0, spoken());
+    h.ev('ownPitObserver.completions=5; postPitFuel.pendingFor=5; postPitFuel.announcedFor=0;');
+    await tel(h, { lap: 6, fuel: 37.4, pct: 0.01, crossings: 10 }); h.ev('maybePostPitFuelUpdate(lastTelemetry)'); await settle(h);   // 必要37.96L＝0.56L不足
+    const first = finals(h).slice(-3).join('');
+    await lapTel(7, 33.6, 9);                       // 必要34.16L＝0.56L不足（目標ほぼ同じ）→ 直後は繰り返さない
+    ck('E10b 給油直後の一言で節約を伝え、次の周は同じことを繰り返さない', /節約で届く/.test(first) && spoken().length === 0, { first, s: spoken() });
+    await lapTel(8, 29.2, 8);                       // 必要30.36L＝1.16L不足（目標3.65：3.74から0.05以上厳しい）
+    const s8 = finals(h).slice(-4).join('');
+    ck('E10c 目標が厳しくなった周は、不足・目標・前の周の実績を話す', spoken().length === 1 && /約1\.2L足りない/.test(s8) && /3\.65L以内/.test(s8) && /前の周は4\.40L/.test(s8), { s8, s: spoken() });
+    await lapTel(9, 26.9, 7);                       // 必要26.56L＝余り0.34L
+    ck('E10d 節約が足りた周は一度だけ「届く見込み」と伝える', spoken().length === 2 && /節約の分は足りた/.test(finals(h).slice(-3).join('')), finals(h).slice(-3));
+    await lapTel(10, 23.1, 6);
+    ck('E10e 足りた後は繰り返さない', spoken().length === 2, spoken());
+    h.ev('window.__om=spontaneousMuted; spontaneousMuted=function(){return true};');
+    await lapTel(11, 18.0, 5);
+    ck('E10f Driverが黙ってと言った間は進捗を話さない', spoken().length === 2, spoken());
+    h.ev('spontaneousMuted=window.__om;');
+  }
+  // 本人finish後：このレースの燃料の振り返りは保存結果から（ライブ値で「入る必要がある」と言わない）
+  {
+    const ask = async q => { const n = h.diag(/LOCAL_INTENT_ROUTE/).length, m = finals(h).length; await h.say(q); await settle(h); return { route: h.diag(/LOCAL_INTENT_ROUTE/).slice(n).join(' '), said: finals(h).slice(m).join('') }; };
+    const before = await ask('このレースの燃料どうだった？');
+    ck('E11a finish前（保存結果が無い）は振り返り回答にしない', !/finish_fuel_review/.test(before.route), before);
+    await h.bridge({ type: 'session_summary', is_race: true, session_type: 'Race', event_type: 'Race', race_instance_id: RID, session_num: 2, cust_id: 7, track: 'Sebring International Raceway', car_model: 'GT3', checker_fuel_l: 0.68, avg_fuel_per_lap: 3.78, strict_clean_avg_fuel_per_lap: 3.78, strict_clean_laps_sampled: 8, completed_laps: 23, total_laps: 23, pit_events: [{ fuel_added_l: 36.83, entry_lap: 11, exit_lap: 12 }] });
+    await settle(h);
+    for (const [i, q] of ['ゴールの時、燃料どれくらい残ってた？', '今回のレース、燃料の振り返りして'].entries()) {
+      const r = await ask(q);
+      ck('E11' + 'bc'[i] + ' finish後は保存結果（残0.68L・平均3.78L・11周目の給油）で答える', /finish_fuel_review/.test(r.route) && /0\.68L/.test(r.said) && /3\.78L/.test(r.said) && /11周目/.test(r.said) && !/足りない|入る必要/.test(r.said), r);
+    }
+    const past = await ask('前回のレースの燃料は？');
+    ck('E11d 過去レースの質問は今回の保存結果で置き換えない', !/finish_fuel_review/.test(past.route), past);
   }
   h.ev('ownPitObserver.completions=0');
   ck('E7 給油前（給油未確認）は抑止しない', h.ev('postServiceRepitSuppressed(lastTelemetry)') === null);

@@ -58,7 +58,9 @@
   }
 
   // 給油を確認した後の「もう一度ピット」の自発案内を抑止してよい条件（理由を返す。null＝抑止しない）。
-  //   抑止しない：給油前／長耐久の複数回停止／**必須給油回数が未達**／節約で届かない(stop_needed。**チェッカーが1周増える側**でも同じ基準：R-B314-5)。
+  //   抑止しない：給油前／長耐久の複数回停止／**必須給油回数が未達**／中心予測で節約しても届かない(stop_needed)。
+  //   停止が要るかは中心予測で決める（監督 2026-11-27）。チェッカーが1周増える側だけの不足は停止の案内にせず、
+  //   給油後の一言と節約の進捗(saveProgress)で注意として伝える。
   //   値が揃わない(unknown)時：追越し利益のための能動提案（undercut_proposal）は裏付けが無いので抑止する。
   //   Planの案内は、判断できないので抑止しない（R-B314-2）。基準案とBridgeの自動確定decisionが対象（R-B314-4）。箱コールはここを通さない。
   function repitSuppression(opts) {
@@ -69,12 +71,39 @@
     if (required !== null && Number(o.refuels_done) < required) return null;
     const r = o.result, v = r && r.verdict;
     if (v === 'stop_needed') return null;
-    if (r && r.upper && r.upper.ready && r.upper.verdict === 'stop_needed') return null;
     if (!r || !r.ready) return o.kind === 'undercut_proposal' ? 'refuelled_no_second_stop:unknown' : null;
     return 'refuelled_no_second_stop:' + v;
   }
 
-  const api = { evaluate, lapsLeft, postStopSentence, repitSuppression, SAVE_MAX_RATIO };
+  // 給油後、停止を出さずに保留している不足の目標と進み具合（監督 2026-11-27）。
+  //   save：中心予測で節約が要る／upper_save・upper_over：予測どおりなら届くが1周増えると足りない／clear：不足なし。
+  //   stop_needed は停止の案内（Plan）が受け持つので null。
+  function saveProgress(res) {
+    if (!res || !res.ready || res.verdict === 'stop_needed') return null;
+    const U = res.upper;
+    if (res.verdict === 'save') return { kind: 'save', short_l: -res.margin_l, target_l: res.burn_l - res.save_per_lap_l };
+    if (U && U.ready && U.margin_l < 0) return { kind: U.verdict === 'save' ? 'upper_save' : 'upper_over', short_l: -U.margin_l, target_l: res.burn_l + U.margin_l / U.laps_left };
+    return { kind: 'clear', short_l: null, target_l: null };
+  }
+  // 状況が変わった時（種類の変化・目標が0.05L/周以上動いた）か、同じ不足が3周続いた時だけ言う。
+  function saveProgressDue(prev, now, lap) {
+    if (!now) return false;
+    if (!prev) return now.kind !== 'clear';
+    if (now.kind !== prev.kind) return true;
+    return now.kind !== 'clear' && (lap - prev.lap >= 3 || Math.abs(now.target_l - prev.target_l) >= 0.05);
+  }
+  function saveProgressSentence(now, lastLapUsedL, lang) {
+    if (!now) return null;
+    const jp = lang !== 'en', u = num(lastLapUsedL);
+    if (now.kind === 'clear') return jp ? '節約の分は足りた。このまま完走できる見込み。' : 'The saving is done. We should reach the finish from here.';
+    const m = now.short_l.toFixed(1), t = now.target_l.toFixed(2);
+    const last = u === null || !(u > 0) ? '' : jp ? `前の周は${u.toFixed(2)}L。` : ` Last lap used ${u.toFixed(2)} L.`;
+    if (now.kind === 'save') return (jp ? `ゴールまで約${m}L足りない。1周${t}L以内で走れば届く。` : `About ${m} L short to the finish. Keep each lap within ${t} L.`) + last;
+    if (now.kind === 'upper_save') return (jp ? `予測どおりなら届く。1周増えると約${m}L足りないから、1周${t}L以内が安全。` : `On the forecast we make it. One extra lap would be about ${m} L short, so ${t} L per lap is safe.`) + last;
+    return (jp ? `予測どおりなら届く。1周増えると約${m}L足りず、節約だけでは届かないかもしれない。周が増えると決まれば入庫を案内する。` : `On the forecast we make it. One extra lap would be about ${m} L short, maybe more than saving covers; I will call a stop if that lap is confirmed.`) + last;
+  }
+
+  const api = { evaluate, lapsLeft, postStopSentence, repitSuppression, saveProgress, saveProgressDue, saveProgressSentence, SAVE_MAX_RATIO };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.PitwallFuelFinish = api;
 })(typeof window !== 'undefined' ? window : globalThis);

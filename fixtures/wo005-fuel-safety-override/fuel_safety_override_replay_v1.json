@@ -2,9 +2,9 @@
   "box_call_broadcasts": [],
   "fuel_strategy_warning_broadcasts": [
     {
-      "add_fuel_l": 43.54,
-      "bridge_process_epoch": "c947fb6f93f54b2a8980be9d486d8103",
-      "canonical_snapshot_id": "c947fb6f93f54b2a8980be9d486d8103:28",
+      "add_fuel_l": 47.16,
+      "bridge_process_epoch": "aa9117bbef9a4f4cabdb783d5df2b5fc",
+      "canonical_snapshot_id": "aa9117bbef9a4f4cabdb783d5df2b5fc:28",
       "canonical_snapshot_sequence": 28,
       "effective_capacity_l": 60.0,
       "endurance_plan": {
@@ -24,29 +24,29 @@
           "avoid_splash_save_fraction": 0.0,
           "avoid_splash_save_l_per_lap": 0.0,
           "final_stint_capacity_laps": 16,
-          "final_stint_window_in_laps": 6,
+          "final_stint_window_in_laps": 7,
           "final_stint_window_open": false,
           "final_stint_window_reachable": true,
           "planning_available": true,
-          "projected_final_service_l": 44.04,
+          "projected_final_service_l": 47.66,
           "reason": "race_not_halfway",
           "splash_candidate": false,
           "traffic_rejoin_check_required": false
         },
-        "total_fuel_to_add_l": 44.04,
-        "total_fuel_to_finish_l": 80.14
+        "total_fuel_to_add_l": 47.66,
+        "total_fuel_to_finish_l": 83.76
       },
-      "estimated_crossings_to_finish": 22,
+      "estimated_crossings_to_finish": 23,
       "execution_hold": "box_verdict:cannot_reach_requested_target",
       "fact_only": true,
       "fuel": 36.1,
       "fuel_band": "critical",
-      "margin_l": -43.54,
+      "margin_l": -47.16,
       "message": "Fuel 36.1. Execution held.",
       "one_stop_shortfall_l": 0.0,
       "origin_record_ref": {
-        "bridge_process_epoch": "c947fb6f93f54b2a8980be9d486d8103",
-        "decision_id": "sub:992009999:initial:0:115.0:initial:sig-3cb0aec20641",
+        "bridge_process_epoch": "aa9117bbef9a4f4cabdb783d5df2b5fc",
+        "decision_id": "sub:992009999:initial:0:115.0:initial:sig-987c8f4fe356",
         "race_instance_id": "sub:992009999",
         "revision": 0,
         "session_num": 0
@@ -61,10 +61,10 @@
         "available": false,
         "reason": "not_timed_race"
       },
-      "required_fuel_l": 79.64,
+      "required_fuel_l": 83.26,
       "safety_override": {
         "activated_source_frame_sequence": 16,
-        "decision_id": "sub:992009999:initial:0:115.0:initial:sig-3cb0aec20641",
+        "decision_id": "sub:992009999:initial:0:115.0:initial:sig-987c8f4fe356",
         "diagnostic": "authority_requires_new_decision",
         "override_reason": "cannot_reach_selected_pit_window",
         "revision": 0
@@ -103,32 +103,32 @@
     },
     {
       "active_plan_activated_source_frame_sequence": 16,
-      "active_plan_decision_id": "sub:992009999:initial:0:115.0:initial:sig-3cb0aec20641",
+      "active_plan_decision_id": "sub:992009999:initial:0:115.0:initial:sig-987c8f4fe356",
       "active_plan_revision": 0
     },
     {
       "active_plan_activated_source_frame_sequence": 16,
-      "active_plan_decision_id": "sub:992009999:initial:0:115.0:initial:sig-3cb0aec20641",
+      "active_plan_decision_id": "sub:992009999:initial:0:115.0:initial:sig-987c8f4fe356",
       "active_plan_revision": 0
     },
     {
       "active_plan_activated_source_frame_sequence": 16,
-      "active_plan_decision_id": "sub:992009999:initial:0:115.0:initial:sig-3cb0aec20641",
+      "active_plan_decision_id": "sub:992009999:initial:0:115.0:initial:sig-987c8f4fe356",
       "active_plan_revision": 0
     },
     {
       "active_plan_activated_source_frame_sequence": 16,
-      "active_plan_decision_id": "sub:992009999:initial:0:115.0:initial:sig-3cb0aec20641",
+      "active_plan_decision_id": "sub:992009999:initial:0:115.0:initial:sig-987c8f4fe356",
       "active_plan_revision": 0
     },
     {
       "active_plan_activated_source_frame_sequence": 16,
-      "active_plan_decision_id": "sub:992009999:initial:0:115.0:initial:sig-3cb0aec20641",
+      "active_plan_decision_id": "sub:992009999:initial:0:115.0:initial:sig-987c8f4fe356",
       "active_plan_revision": 0
     },
     {
       "active_plan_activated_source_frame_sequence": 16,
-      "active_plan_decision_id": "sub:992009999:initial:0:115.0:initial:sig-3cb0aec20641",
+      "active_plan_decision_id": "sub:992009999:initial:0:115.0:initial:sig-987c8f4fe356",
       "active_plan_revision": 0
     }
   ]

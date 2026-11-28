@@ -1004,8 +1004,10 @@ def scn_proposal(product_root, mode):
     bridge.PIT_LOSS_PATH = _seeded_pit_loss(tmp)
     t = Thread(product_root, steps=steps, pre_steps=pre)
     try:
-        # The 38 L session tank delays the genuine fuel window until after
-        # opening speech. Hold the same valid lap long enough to observe all
+        # The 40 L session tank delays the genuine fuel window until after
+        # opening speech (B314: 24 crossings remain on lap 5, the running lap included, so
+        # 40 L opens the window at lap 10: 2.0 x 19 + 0.5 = 38.5 L). Hold the same valid lap
+        # long enough to observe all
         # delivery terminals; no trace-volume budget is changed.
         frames=bc._plan_bc_accept_clean_laps(8,start_fuel=26.)
         tail,_=bc._plan_bc_accept_hold_frames(64,lap=9,fuel=10.,start_time=132.)
@@ -1014,8 +1016,11 @@ def scn_proposal(product_root, mode):
         for frame in frames:
             frame['SessionLapsTotal']=28
             frame['SessionLapsRemain']=28-frame['Lap']
-        info=bc.PLAN_BC_ACCEPT_SESSION_INFO.replace('SessionLaps: %s' % bc.PLAN_BC_ACCEPT_LAPS_TOTAL,'SessionLaps: 28').replace('DriverCarFuelMaxLtr: 60.000','DriverCarFuelMaxLtr: 38.000')
-        with synthetic_positive_b_forecast(evidence=forecast_evidence,capacity_l=38.):
+            # This fixture's fuel steps once per lap; the lap position stays fixed with it, so
+            # the reachable target does not drift inside a lap.
+            frame['LapDistPct']=0.2
+        info=bc.PLAN_BC_ACCEPT_SESSION_INFO.replace('SessionLaps: %s' % bc.PLAN_BC_ACCEPT_LAPS_TOTAL,'SessionLaps: 28').replace('DriverCarFuelMaxLtr: 60.000','DriverCarFuelMaxLtr: 40.000')
+        with synthetic_positive_b_forecast(evidence=forecast_evidence,capacity_l=40.):
             t.run(frames,info)
         completed=(t.notes.get('heard_completion_before_consent') or {}).get('delivery') or {}
         t.notes['heard_matching_owner_ack']=[b for b in t.result.broadcasts
@@ -1023,7 +1028,7 @@ def scn_proposal(product_root, mode):
             and b.get('dispatch_id')==completed.get('dispatch_id') and b.get('outcome')=='accepted']
         t.notes['synthetic_prediction_fixture']={'purpose':'delivery_consent_only_not_forecast_skill',
             'checked_targets':assert_synthetic_b_targets(t.result.broadcasts,forecast_evidence),
-            'frames':len(forecast_evidence),'sdk_capacity_l':38.,'raw_frames':len(frames)}
+            'frames':len(forecast_evidence),'sdk_capacity_l':40.,'raw_frames':len(frames)}
         return collect(t)
     finally:
         bridge.PIT_LOSS_PATH = original
@@ -1151,12 +1156,12 @@ def c_plan_a_real(R):
     m = R['main']
     a = _plan_a(m)
     spoken = [u for u in _utts(m, 'strategy_plan_decision') if (u.get('source') or {}).get('decision_id') == a.get('decision_id')]
-    # WO-020 P0: the opening target/amount is the one the BOX authority accepted in the same frame
-    # (logged alignment), not the builder's raw lap; never a constant.
+    # WO-020 P0 / B314: the opening target/amount is the one that really reaches the pit entry.
+    # Lap 5, 48.4 L, 2.9 L/lap, 1 % into the lap, 25 laps: the end of lap 20 keeps 2.0 L (lap 21
+    # would not be reachable); the flag needs 2.9 x 20.99 + 0.5 - 48.4 = 12.97 L -> set 13.
     al = (m.get('opening_aligned') or [{}])[0]
-    return _ok(a.get('selected_plan') == 'A' and isinstance(a.get('target_lap'), int)
-               and str(al.get('snapshot_id', '')).startswith('initial:')
-               and (a.get('target_lap'), a.get('set_fuel_l')) == (al.get('target_lap'), al.get('set_fuel_l'))
+    return _ok(a.get('selected_plan') == 'A' and (a.get('target_lap'), a.get('set_fuel_l')) == (20, 13)
+               and str(a.get('decision_id', '')).find(':initial:') > 0
                and spoken and _spoken(spoken[0]),
                {'decision': {k: a.get(k) for k in ('decision_id', 'target_lap', 'add_fuel_l', 'set_fuel_l')},
                 'opening_aligned': al, 'spoken': len(spoken)})
@@ -1169,7 +1174,9 @@ def c_window_answer(R):
     a = _plan_a(m)
     u = [x for x in n.get('utterances') or [] if x.get('kind') == 'local_fuel_window_status']
     chat = [b for b in m['chat_bodies'] if b.get('messages') and b['messages'][-1].get('content') == 'ピットウィンド湧いてる？']
-    return _ok('5周目から窓が開いている' in txt and ('合意中はPlan A、%s周目ピット' % a.get('target_lap')) in txt
+    # B314: 21 crossings remain on lap 5 (the running lap included); the tank covers the authority's
+    # need after a stop from lap 6 (2.9 x 20 + 0.5 = 58.5 L <= 60 L).
+    return _ok('6周目から窓が開いている' in txt and ('合意中はPlan A、%s周目ピット' % a.get('target_lap')) in txt
                and not re.search(r'あと\d+周|今周ピット|今周入れる', txt)
                and u and (u[0].get('source') or {}).get('decision_id') == a.get('decision_id') and not chat,
                {'reply': txt, 'utterance_source': u and u[0].get('source'), 'llm_requests': len(chat)})
@@ -1548,15 +1555,20 @@ def c_opening_box_spoken(R):
     lap_of = {c: lap for c, _n, lap, _pit in r['marks']}
     want = 'ボックス、ボックス。%sリットル追加。' % a.get('set_fuel_l')
     held = [u.get('text') for u in r['desktop']['utterances'] or [] if '保留' in (u.get('text') or '')]
+    # A Driver who stays out past the BOX lap is warned about the fuel then (B314: the true shortage
+    # is spoken); no held pit instruction may come before or with the BOX.
+    warned = [b['frame'] for b in r['broadcasts'] if b['trigger'] == 'fuel_strategy_warning']
+    held_early = held and (not warned or not box or min(warned) <= box[0]['frame'])
+    # B314: the builder already counts to the pit entry; an alignment, when one happens, must agree.
     return _ok(len(r['decisions']) == 1 and ':initial:' in a.get('decision_id', '')
-               and str(al.get('snapshot_id', '')).startswith('initial:')
-               and (a.get('target_lap'), a.get('set_fuel_l')) == (al.get('target_lap'), al.get('set_fuel_l'))
+               and (a.get('target_lap'), a.get('set_fuel_l')) == (20, 13)
+               and (not al or (a.get('target_lap'), a.get('set_fuel_l')) == (al.get('target_lap'), al.get('set_fuel_l')))
                and box and all(b['decision_id'] == a['decision_id'] for b in box)
                and lap_of.get(box[0]['frame']) == a.get('target_lap')
                and ('Set %s liters' % a.get('set_fuel_l')) in (box[0].get('message') or '')
                and spoken and spoken[0].get('text') == want and 'completed' in spoken[0]['states']
                and (spoken[0].get('source') or {}).get('decision_id') == a['decision_id']
-               and not held,
+               and not held_early,
                {'plan_a': (a.get('decision_id', '')[-50:], a.get('target_lap'), a.get('set_fuel_l')),
                 'opening_aligned': al, 'box': [(b['frame'], lap_of.get(b['frame']), b.get('message')) for b in box],
                 'spoken': [(u.get('text'), u['states'][-1]) for u in spoken], 'held_utterances': held,
@@ -2122,9 +2134,13 @@ CUTS += [
      'edits': [("               'reason_event_id': command.get('reason_event_id'),\n", "")],
      'red': ['M04_reason_linked_by_handler'], 'green': ['M03_declaration_real_command_ack_readback']},
     # WO-020 P0: only the opening registration call is cut; post-service alignment stays.
+    # B314: two guards give the opening Plan a reachable target (the builder's lap position and the
+    # authority alignment); the case only turns red when both are cut.
     {'id': 'K19_opening_plan_authority_aligned', 'file': 'irsdk-bridge/bridge.py',
      'edits': [("                    _candidate_options, _opening_clamp = align_post_service_target(\n",
-                "                    _opening_clamp = None and align_post_service_target(\n")],
+                "                    _opening_clamp = None and align_post_service_target(\n"),
+               ("                    lap_dist_pct=reader.read_float('LapDistPct'),\n                    amount_reserve_l=_fuel_strategy_live.get('amount_reserve_l'))",
+                "                    amount_reserve_l=_fuel_strategy_live.get('amount_reserve_l'))")],
      'red': ['O01_opening_plan_authority_aligned_box_spoken'],
      'green': ['N12_short_fuel_frozen_amount_aligned_box_spoken', 'N09_sufficient_fuel_dense_no_box_control',
                'N11_amend_then_partial_refuel_fresh_next_stop']},

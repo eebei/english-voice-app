@@ -3158,7 +3158,11 @@ async function sendMsg(inputSource, entry){
   const localRouterAvailable=!!(window.PitwallLocalIntentRouter
     && typeof window.PitwallLocalIntentRouter.route==='function');
   const _strategyState = (typeof ensureStrategyState==='function') ? ensureStrategyState() : null;
-  const localIntent = (selMode==='race' && iracingLive && lastTelemetry
+  // 監督 2026-11-27：本人finish後の燃料の振り返りは、このレースの保存結果で答える（レース画面でも振り返り画面でも）。
+  const _finishReview=lastTelemetry&&window.PitwallSessionMemory?.currentRaceFinishAnswer?.(loadRaceHistory(),currentMemoryIdentity(),
+    Number(lastTelemetry.session_num),text,isJapaneseEngineer()?'ja':'en');
+  const localIntent = _finishReview ? {handled:true,intent:'finish_fuel_review',source:'local_authority',reply:_finishReview,confidence:'confirmed'}
+    : (selMode==='race' && iracingLive && lastTelemetry
     && localRouterAvailable && !(typeof effectiveRaceFormat==='function' && effectiveRaceFormat(lastTelemetry)?.corrected && !window.PitwallPitStrategyCompare.isRetrospectivePitQuestion(text) && /ピット|給油|燃料|残り.*周|あと.*周/.test(text)))
     ? window.PitwallLocalIntentRouter.route({
       text,driverIntent,
@@ -6678,7 +6682,7 @@ function noteDriverMute(text){
   if(!DRIVER_MUTE_RE.test(t)) return {muted:false,closeTurn:false};
   const was=driverMute.active;
   driverMute.active=true;driverMute.raceKey=lastTelemetry?fuelWindowRaceKey(lastTelemetry):'';driverMute.since=Date.now();driverMute.phrase=t.slice(0,40);
-  const n=invalidateQueuedSpeech(['pit_undercut_proposal','fuel_window_forecast','pit_post_stop_fuel','pit_rival_update'],'driver_mute');
+  const n=invalidateQueuedSpeech(['pit_undercut_proposal','fuel_window_forecast','pit_post_stop_fuel','pit_save_progress','pit_rival_update'],'driver_mute');
   const hasQuestion=DRIVER_QUESTION_RE.test(t.replace(DRIVER_MUTE_RE,''));
   diagnosticLog('DRIVER_MUTE','set phrase='+JSON.stringify(driverMute.phrase)+' queued_dropped='+n+' question='+hasQuestion);
   // 止まった事実を短く返す（再開の案内つき）。
@@ -10998,7 +11002,7 @@ function effectiveStrategyLive(live){
 function changeRaceFormat(format){
   raceRulesState.formatOverride=format;raceRulesState.revision++;
   // Queued and in-flight responses were computed under a different finish contract.
-  invalidateQueuedSpeech(['pit_undercut_proposal','fuel_window_watch','pit_post_stop_fuel','fuel_window_forecast','pit_rival_update','operational_followup','race_rules_reply','bridge_strategy_proposal','canonical_strategy_briefing','strategy_plan_box_call'],'race_format_changed');
+  invalidateQueuedSpeech(['pit_undercut_proposal','fuel_window_watch','pit_post_stop_fuel','pit_save_progress','fuel_window_forecast','pit_rival_update','operational_followup','race_rules_reply','bridge_strategy_proposal','canonical_strategy_briefing','strategy_plan_box_call'],'race_format_changed');
   pendingOperationalFollowUp=null;
   strategyProjection.api.invalidatePendingProposal(strategyProjection.state(),{reason:'race_format_changed'});
   fuelForecast.prev=null;fuelForecast.inflight=null;fuelForecast.lastEvalLap=null;
@@ -11191,7 +11195,7 @@ function observeOwnPitCompletion(live){
   return true;
 }
 function onOwnPitCompleted(live,gained){
-  const dropped=invalidateQueuedSpeech(['pit_undercut_proposal','fuel_window_watch','pit_post_stop_fuel','fuel_window_forecast','pit_rival_update'],'own_pit_completed');
+  const dropped=invalidateQueuedSpeech(['pit_undercut_proposal','fuel_window_watch','pit_post_stop_fuel','pit_save_progress','fuel_window_forecast','pit_rival_update'],'own_pit_completed');
   diagnosticLog('OWN_PIT_COMPLETED','n='+ownPitObserver.completions+' lap='+ownPitObserver.lastCompletedLap+' refuel_l='+(Number.isFinite(gained)?gained.toFixed(1):'-')+' fuel='+(Number.isFinite(Number(live.fuel))?Number(live.fuel).toFixed(1):'-')+' queued_dropped='+dropped);
   if(fuelWindowWatch.armed) releaseFuelWindowWatch('pit_completed');
   // 旧い比較・提案を失効：次のLapまで古い「入る周」の提案を出さない。新しい計算は次のtelemetryで残量から出す。
@@ -11225,6 +11229,30 @@ function publishRefuelRequirement(live){
     refuelRequirementSent=key;
   }catch(e){}
 }
+// 監督 2026-11-27：給油後に停止を出さず保留している不足は、周ごとに目標と進み具合を確かめ、変化があれば短く伝える。
+const saveWatch={key:'',prev:null,lap:null,fuel:null};
+function maybeSaveProgress(live,newLap){
+  const F=window.PitwallFuelFinish;
+  if(!F||!newLap||selMode!=='race'||!live||live.on_pit_road!==false||live.on_track!==true||isSessionEndingLifecycle()||refuelsDone()<1) return;
+  const fi=fuelWindowInputs(live),lap=Number(live.lap);
+  if(!fi||!Number.isFinite(fi.fuel_l)) return;
+  const key=fuelWindowRaceKey(live)+'|'+ownPitObserver.completions;
+  const used=saveWatch.key===key&&saveWatch.lap===lap-1&&saveWatch.fuel!==null?saveWatch.fuel-fi.fuel_l:null;
+  if(saveWatch.key!==key){saveWatch.key=key;saveWatch.prev=null;}
+  saveWatch.lap=lap;saveWatch.fuel=fi.fuel_l;
+  if(postPitFuel.announcedFor!==postPitFuel.pendingFor) return;   // 給油直後の一言が先
+  const rr=currentRaceRules(live),required=rr&&rr.applies?rr.refuels_required:null;
+  if(required!==null&&refuelsDone()<required) return;   // 必須給油が残る間は停止の案内が受け持つ
+  const c=currentCanonicalStrategyLive(live);
+  if(c&&c.endurance_fuel_plan&&c.endurance_fuel_plan.multi_stop===true) return;
+  const now=F.saveProgress(F.evaluate(fi));
+  if(!F.saveProgressDue(saveWatch.prev,now,lap)||spontaneousMuted()) return;
+  const text=F.saveProgressSentence(now,used,isJapaneseEngineer()?'jp':'en');
+  saveWatch.prev={...now,lap};
+  addMsg('ai',text);pushMsg({role:'assistant',content:text});
+  speak(text,{prio:SPEAK_PRIO.P3_STRATEGY,kind:'pit_save_progress',dedupeKey:'save_progress|'+key+'|'+lap,precheck:()=>!!lastTelemetry&&Number(lastTelemetry.lap)===lap&&lastTelemetry.on_pit_road===false});
+  diagnosticLog('SAVE_PROGRESS','kind='+now.kind+' short_l='+(now.short_l===null?'-':now.short_l.toFixed(2))+' target_l='+(now.target_l===null?'-':now.target_l.toFixed(2))+' last_used_l='+(used===null?'-':used.toFixed(2))+' lap='+lap);
+}
 function maybePostPitFuelUpdate(live){
   if(postPitFuel.pendingFor===0||postPitFuel.announcedFor===postPitFuel.pendingFor) return;
   if(selMode!=='race'||!live||live.on_pit_road!==false||live.on_track!==true||isSessionEndingLifecycle()||spontaneousMuted()) return;
@@ -11241,6 +11269,9 @@ function maybePostPitFuelUpdate(live){
   const text=window.PitwallFuelFinish.postStopSentence(res,jp?'jp':'en',conflict?req:null);
   const key=ownPitObserver.completions+'|'+res.verdict;
   postPitFuel.announcedFor=postPitFuel.pendingFor;   // 完了ごとに一度だけ（同じ完了では繰り返さない）
+  // いま伝えた内容を節約の進捗の起点にする（直後の周に同じことを繰り返さない）。
+  const _progress=window.PitwallFuelFinish.saveProgress(res);
+  saveWatch.key=fuelWindowRaceKey(live)+'|'+ownPitObserver.completions;saveWatch.prev=_progress&&{..._progress,lap:Number(live.lap)};
   addMsg('ai',text);pushMsg({role:'assistant',content:text});
   speak(text,{prio:SPEAK_PRIO.P3_STRATEGY,kind:'pit_post_stop_fuel',dedupeKey:'post_pit_fuel|'+key,precheck:()=>ownPitObserver.completions===postPitFuel.pendingFor&&lastTelemetry&&lastTelemetry.on_pit_road===false});
   diagnosticLog('POST_PIT_FUEL','spoken margin='+margin.toFixed(2)+' need='+need.toFixed(2)+' fuel='+fuel.toFixed(2)+' key='+key);
@@ -11305,6 +11336,7 @@ function maybeDeliverFuelWindowWatch(live){
   observeOwnPitCompletion(live);
   maybeForecastFuelWindow(live,_newLap);
   maybePostPitFuelUpdate(live);
+  maybeSaveProgress(live,_newLap);
   const selfFuelGuard=currentStrategyPlaybook()?.evidence?.luna_self_memory_tags?.includes('fuel_window_proactive')===true;
   if(selfFuelGuard&&!fuelWindowWatch.armed&&!fuelWindowWatch.announced&&!fuelWindowWatch.cancelled&&live&&live.race_instance_id){
     fuelWindowWatch={armed:true,sessionKey:String(lastSessionNum??''),raceKey:fuelWindowRaceKey(live),pitCompletions:ownPitObserver.completions,armedAt:Date.now(),announced:false,delivery:{state:'idle',attempts:0}};

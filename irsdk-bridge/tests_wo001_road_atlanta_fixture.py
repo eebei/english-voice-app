@@ -616,20 +616,10 @@ class Characterization(unittest.TestCase):
         with HANDOFF's qualitative claim (a positive, i.e. safe, margin).
         """
         decision = self.scenario['decision']
-        # WO-020 P0: lap 21 is the real opening builder's raw target (the incident's lap);
-        # the committed Plan is the lap/frozen set the BOX authority accepted in the same
-        # frame (logged by the Bridge), never a constant.
-        aligned = [json.loads(l.split(': ', 1)[1]) for l in
-                   self.scenario['result'].logs_containing('OPENING TARGET ALIGNED: ')]
-        self.assertEqual(len(aligned), 1, 'opening Plan must be aligned to the authority once')
-        self.assertEqual(aligned[0]['from_target_lap'], 21,
-                          'this fixture\'s synthetic fuel inputs must make the '
-                          'real opening builder propose lap 21, '
-                          'matching HANDOFF\'s record of the real incident')
-        self.assertEqual((decision.get('target_lap'), decision.get('set_fuel_l')),
-                         (aligned[0]['target_lap'], aligned[0]['set_fuel_l']),
-                         'committed Plan A is the authority-aligned target/frozen set')
-        self.assertLessEqual(decision.get('target_lap'), aligned[0]['from_target_lap'])
+        # B314: the committed opening Plan is a lap whose pit entry the fuel reaches. Lap 5,
+        # 48.4 L, 2.9 L/lap, 1 % into the lap: the end of lap 20 keeps 2.0 L, lap 21 (the
+        # incident's recorded target, handoff_only) would end about 0.9 L short.
+        self.assertEqual((decision.get('target_lap'), decision.get('set_fuel_l')), (20, 13))
         live = find_telemetry_live_at_lap(self.scenario['result'], 21)
         self.assertIsNotNone(live, 'no real telemetry_live broadcast observed at lap 21')
         fs = live.get('fuel_strategy') or {}

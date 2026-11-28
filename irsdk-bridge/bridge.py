@@ -840,6 +840,8 @@ def execute_recalculation(state, item, *, inputs, srs_mod, options_mod):
         crossings_to_finish=inputs.get('crossings_to_finish'),
         reserve_l=inputs.get('reserve_l', 0.5),
         effective_capacity_l=inputs.get('effective_capacity_l'),
+        lap_dist_pct=inputs.get('lap_dist_pct'),
+        amount_reserve_l=inputs.get('amount_reserve_l'),
         recent_pace_s=inputs.get('recent_pace_s'),
         baseline_pace_s=state.get('baseline_pace_s'),
         pit_now_forecast=inputs.get('pit_now_forecast'),
@@ -1791,33 +1793,49 @@ def count_refuels(pit_events_store):
     return sum(1 for litres in added if isinstance(litres, (int, float)) and litres >= 0.5)
 
 
-def repeat_stop_crossings(*, is_time_race, legacy_laps_remaining, fuel_strategy,
+def repeat_stop_crossings(*, is_time_race, lap_crossings, fuel_strategy,
                           timed_evaluation, current_lap):
-    """R-B314-6: (predicted, upper) S/F crossings still to be made from THIS frame.
+    """(central, upper) own S/F crossings still to be made from THIS frame, including this lap.
 
-    Both include the lap being run. Lap-count races: live N-L+1. Timed races: the counts
-    evaluated at the last completed lap, less the laps started since then (the lap counter
-    moves before the new lap time arrives). Unknown or used-up counts -> None.
+    The single reading every fuel consumer shares (contract: final_lap.py). Lap-count races:
+    `lap_crossings` from final_lap.lap_race_crossings_now. Timed races: the counts evaluated at
+    the last completed lap, less the laps started since then (the lap counter moves before the
+    new lap time arrives). Unknown or used-up counts -> None.
     """
     if not is_time_race:
-        return final_lap.fuel_crossings(False, legacy_laps_remaining), None
+        return tuple(lap_crossings)
     live = fuel_strategy if isinstance(fuel_strategy, dict) else {}
-    predicted = live.get('estimated_crossings_to_finish')
+    timed = timed_evaluation if isinstance(timed_evaluation, dict) else {}
+    predicted, evaluated = live.get('estimated_crossings_to_finish'), live.get('evaluated_lap')
+    upper = timed.get('crossings_upper')
+    # 中心と上側は評価した周がずれることがあるので、それぞれ自分の評価周から数え直す。
+    upper_evaluated = timed.get('evaluated_lap', evaluated)
     if not isinstance(predicted, int):
-        predicted = live.get('provisional_laps_to_time_expiry')
-    upper = (timed_evaluation or {}).get('crossings_upper')
-    evaluated = live.get('evaluated_lap')
-    passed = (max(0, int(current_lap) - evaluated)
-              if isinstance(current_lap, (int, float)) and isinstance(evaluated, int) else 0)
-    return tuple(count - passed if isinstance(count, int) and count - passed >= 1 else None
-                 for count in (predicted, upper))
+        predicted, upper = live.get('provisional_laps_to_time_expiry'), None
+
+    def now(count, at):
+        passed = (max(0, int(current_lap) - at)
+                  if isinstance(current_lap, (int, float)) and isinstance(at, int) else 0)
+        return count - passed if isinstance(count, int) and count - passed >= 1 else None
+
+    central, upper = now(predicted, evaluated), now(upper, upper_evaluated)
+    if central is not None:
+        upper = max(central, upper) if upper is not None else central
+    return central, upper
 
 
-def worst_crossings(predicted, upper):
-    """The count that decides both whether a stop is needed and how much it adds."""
-    if isinstance(predicted, int) and isinstance(upper, int):
-        return max(predicted, upper)
-    return predicted
+def finish_authority_geometry(total_laps, current_lap, crossings, crossings_upper, avg_fuel_per_lap_l):
+    """(total_laps, reserve_l) for the BOX authority, whose distance is total - lap + 1.
+
+    A car that will complete fewer laps than the race total (lapped) gets its own finishing
+    lap number; the upper forecast is carried as reserve (see stop_reserve_l).
+    """
+    reserve = fuel_strategy_mod.stop_reserve_l(
+        avg_fuel_per_lap_l, crossings, crossings_upper, endurance_fuel_mod.DEFAULT_RESERVE_L)
+    if (isinstance(total_laps, int) and isinstance(current_lap, int) and isinstance(crossings, int)
+            and 1 <= current_lap <= total_laps and 1 <= crossings < total_laps - current_lap + 1):
+        total_laps = current_lap + crossings - 1
+    return total_laps, reserve
 
 
 def hold_repeat_fuel_stop(*, pit_events_store, requirement, race_instance_id, session_num,
@@ -2003,6 +2021,7 @@ def _session_scoped_reset_values():
         'final_lap_notice_sent': {5: False, 3: False, 1: False},
         '_timed_final_eval': {'reason': 'awaiting_completed_lap'},
         '_milestone_laps': None,
+        '_lap_finish_eval': None,
         '_last_valid_timed_finish': None,
         'fuel_strategy_warned': False,
         'fuel_per_lap_hist': [],
@@ -3890,6 +3909,8 @@ def poll_iracing():
     _legacy_laps_remaining = None
     _timed_final_eval = {'reason': 'awaiting_completed_lap'}
     _milestone_laps = None
+    _lap_finish_eval = None          # 周回レース：自車S/F通過時に評価した自車finish（首位による短縮）
+    _lap_finish_upper = None
     # A fresh timed model is evaluated at completed laps.  Keep its checker
     # clock only long enough to bridge a real pit transition; never retain it
     # across a session and never use it to auto-announce Final Lap.
@@ -4491,6 +4512,7 @@ def poll_iracing():
                         final_lap_notice_sent = _sig_reset['final_lap_notice_sent']
                         _timed_final_eval = _sig_reset['_timed_final_eval']
                         _milestone_laps = _sig_reset['_milestone_laps']
+                        _lap_finish_eval = _sig_reset['_lap_finish_eval']
                         _last_valid_timed_finish = _sig_reset['_last_valid_timed_finish']
                         fuel_strategy_warned = _sig_reset['fuel_strategy_warned']
                         fuel_warning_band = _sig_reset['fuel_warning_band']
@@ -4747,6 +4769,7 @@ def poll_iracing():
             final_lap_notice_sent = _reset['final_lap_notice_sent']
             _timed_final_eval = _reset['_timed_final_eval']
             _milestone_laps = _reset['_milestone_laps']
+            _lap_finish_eval = _reset['_lap_finish_eval']
             _last_valid_timed_finish = _reset['_last_valid_timed_finish']
             fuel_strategy_warned = _reset['fuel_strategy_warned']
             fuel_warning_band = _reset['fuel_warning_band']
@@ -5156,7 +5179,10 @@ def poll_iracing():
         _configured_duration_s = _race_plan['configured_duration_s']
         if not _is_time_race:
             _timed_final_eval = {'reason': 'not_time_race'}
-            _milestone_laps = _legacy_laps_remaining
+            # B314：走行中の周を含む自車の残り通過回数（燃料・節目発話・BOX・Desktopが同じ値を読む）。
+            _milestone_laps, _lap_finish_upper = final_lap.lap_race_crossings_now(
+                _lap_finish_eval, max(1, int(lap)) if isinstance(lap, (int, float)) else None,
+                lapsTot) if _laps_total_ok else (None, None)
 
         # SessionState: 3=ParadeLaps(formation/rolling), 4=Racing
         if cur_ss == 4 and prev_session_state != 4:
@@ -6188,8 +6214,25 @@ def poll_iracing():
                         % (lap, _timed_final_eval.get(
                             'estimated_crossings_to_finish')))
 
+            if _is_time_race:
+                _timed_final_eval = dict(_timed_final_eval, evaluated_lap=int(lap)
+                                         if isinstance(lap, (int, float)) else None)
+            elif _laps_total_ok and isinstance(lap, (int, float)):
+                _lap_finish_eval = final_lap.evaluate_lap_race_finish(
+                    total_laps=lapsTot, current_lap=max(1, int(lap)),
+                    own_lap_dist_pct=_driver_dist, own_pace_s=_driver_avg_lap,
+                    leader_lap=(car_laps_all[overall_leader_idx]
+                                if car_laps_all and overall_leader_idx is not None
+                                and overall_leader_idx < len(car_laps_all) else None),
+                    leader_lap_dist_pct=None if _leader_on_pit else _leader_dist,
+                    leader_pace_s=(_leader_avg_lap
+                                   if len(leader_lap_time_hist) >= final_lap.MIN_PACE_SAMPLES else None),
+                    is_driver_overall_leader=(
+                        None if overall_leader_idx is None else overall_leader_idx == player_car_idx))
+                _milestone_laps, _lap_finish_upper = final_lap.lap_race_crossings_now(
+                    _lap_finish_eval, max(1, int(lap)), lapsTot)
             _milestone_laps = final_lap.select_milestone_laps(
-                _is_time_race, _timed_final_eval, _legacy_laps_remaining)
+                _is_time_race, _timed_final_eval, _milestone_laps)
             _milestone, _crossed = final_lap.select_milestone(
                 _milestone_laps, lifecycle_state, final_lap_notice_sent)
             if _milestone is not None:
@@ -6314,6 +6357,15 @@ def poll_iracing():
                             'add_fuel_l': round(max(0.0, -_provisional['margin_l']), 3),
                         })
 
+                # B314：停止する時に残す量＝運用予備と「上側予測の追加距離」の大きい方（足し合わせない）。
+                _eval_central, _eval_upper = repeat_stop_crossings(
+                    is_time_race=_is_time_race, lap_crossings=(_milestone_laps, _lap_finish_upper),
+                    fuel_strategy=fuel_strategy, timed_evaluation=_timed_final_eval, current_lap=lap)
+                if _eval_central is not None:
+                    fuel_strategy['crossings_upper'] = _eval_upper
+                    fuel_strategy['amount_reserve_l'] = fuel_strategy_mod.stop_reserve_l(
+                        fuel_strategy.get('avg_fuel_per_lap'), _eval_central, _eval_upper)
+
                 # Build 272: translate the whole-race fuel total into a
                 # current-stint horizon before any pit-now authority runs.
                 # A 12-hour race can correctly require 400+ litres overall;
@@ -6353,16 +6405,20 @@ def poll_iracing():
                             _endurance_plan.get('total_fuel_to_add_l'))
 
                 # Validate fixed authority before ANY intermediate fuel consumer.
+                _authority_total, _authority_reserve = finish_authority_geometry(
+                    lapsTot, max(1, int(lap)) if isinstance(lap, (int, float)) else None,
+                    _milestone_laps if not _is_time_race else None, _lap_finish_upper,
+                    session_race_state_mod.recent_median(clean_fuel_per_lap_hist))
                 _early_target_inputs = fixed_target_authority_mod.build_inputs(
                     race_instance_id=_race_facts_snapshot['race_instance_id'],session_num=cur_snum,
                     source_frame_sequence=_source_frame_sequence,
                     session_time_s=_race_facts_snapshot['source_frame']['session_time_s'],
                     current_lap=(int(_wo008_raw_lap) if fixed_target_authority_mod.finite(_wo008_raw_lap) and _wo008_raw_lap==int(_wo008_raw_lap) else None),
-                    total_laps=lapsTot,lap_dist_pct=reader.read_float('LapDistPct'),fuel_level_l=fuel,
+                    total_laps=_authority_total,lap_dist_pct=reader.read_float('LapDistPct'),fuel_level_l=fuel,
                     avg_fuel_per_lap_l=session_race_state_mod.recent_median(clean_fuel_per_lap_hist),
                     clean_laps_sampled=len(clean_fuel_per_lap_hist),effective_capacity_l=session_effective_fuel_capacity_l,
                     driver_pit_sequence=driver_pit_sequence,is_lap_race=is_race_session and not _is_time_race,
-                    reserve_l=endurance_fuel_mod.DEFAULT_RESERVE_L, multi_stop=None)
+                    reserve_l=_authority_reserve, multi_stop=None)
                 if _driver_target_constraint and not _plan_gate_reason:
                     _early_target_record = plan_lifecycle_mod.active_plan_view(_race_strategy_state)
                     _early_target_verdict = fixed_target_authority_mod.evaluate(_early_target_inputs, _early_target_record.target_lap, frozen_set=_early_target_record.set_fuel_l)
@@ -6398,7 +6454,9 @@ def poll_iracing():
                         clean_laps_sampled=fuel_strategy.get('measured_laps_sampled',fuel_strategy.get('clean_laps_sampled')),
                         crossings_to_finish=_authority_crossings,
                         reserve_l=fuel_strategy.get('reserve_l', 0.5),
-                        effective_capacity_l=session_effective_fuel_capacity_l)
+                        effective_capacity_l=session_effective_fuel_capacity_l,
+                        lap_dist_pct=reader.read_float('LapDistPct'),
+                        amount_reserve_l=fuel_strategy.get('amount_reserve_l'))
                     if _authority_candidate.get('available'):
                         _plan_options_for_authority = _authority_candidate
                 # ★Build 266 Phase E フィックス③：それでも None なら、Session Race State に
@@ -6433,7 +6491,8 @@ def poll_iracing():
                         avg_fuel_per_lap_l=avg_fuel_lap,
                         effective_capacity_l=session_effective_fuel_capacity_l,
                         safety_override=False,
-                        endurance_plan=_endurance_plan)
+                        endurance_plan=_endurance_plan,
+                        lap_dist_pct=reader.read_float('LapDistPct'))
                     # A small post-stop miss is corrected at the selected
                     # service, not converted into an early P0.  Persist that
                     # correction into every live copy of the selected plan so
@@ -7699,16 +7758,20 @@ def poll_iracing():
             pending_strategy_proposal = None
             strategy_options_proposal_sent = False
             strategy_proposal_delivery_state = None
+        _authority_total, _authority_reserve = finish_authority_geometry(
+            lapsTot, max(1, int(lap)) if isinstance(lap, (int, float)) else None,
+            _milestone_laps if not _is_time_race else None, _lap_finish_upper,
+            session_race_state_mod.recent_median(clean_fuel_per_lap_hist))
         _wo008_inputs = fixed_target_authority_mod.build_inputs(
             race_instance_id=_race_facts_snapshot['race_instance_id'],session_num=cur_snum,
             source_frame_sequence=_source_frame_sequence,
             session_time_s=_race_facts_snapshot['source_frame']['session_time_s'],
             current_lap=(int(_wo008_raw_lap) if fixed_target_authority_mod.finite(_wo008_raw_lap) and _wo008_raw_lap==int(_wo008_raw_lap) else None),
-            total_laps=lapsTot,lap_dist_pct=reader.read_float('LapDistPct'),fuel_level_l=fuel,
+            total_laps=_authority_total,lap_dist_pct=reader.read_float('LapDistPct'),fuel_level_l=fuel,
             avg_fuel_per_lap_l=session_race_state_mod.recent_median(clean_fuel_per_lap_hist),
             clean_laps_sampled=len(clean_fuel_per_lap_hist),effective_capacity_l=session_effective_fuel_capacity_l,
             driver_pit_sequence=driver_pit_sequence,is_lap_race=is_race_session and not _is_time_race,
-            reserve_l=endurance_fuel_mod.DEFAULT_RESERVE_L, multi_stop=None)
+            reserve_l=_authority_reserve, multi_stop=None)
         _reference_flag=_race_facts_snapshot.get('black_flag') or {}
         _reference_source=_race_facts_snapshot['source_frame']
         _reference_flag_fresh=(_reference_flag.get('freshness')=='fresh'
@@ -8942,17 +9005,31 @@ def poll_iracing():
                 _evaluated_fuel = _fuel_strategy_live.get('evaluated_fuel_l')
                 if (isinstance(_evaluated_fuel, (int, float))
                         and fuel > _evaluated_fuel + 0.2):
+                    # B314：周の途中の再評価は、いまの通過回数と周内位置で測る（走り終えた分を二重に数えない）。
+                    _post_central, _post_upper = repeat_stop_crossings(
+                        is_time_race=_is_time_race,
+                        lap_crossings=(_milestone_laps, _lap_finish_upper),
+                        fuel_strategy=_fuel_strategy_live, timed_evaluation=_timed_final_eval,
+                        current_lap=lap)
+                    if not isinstance(_fuel_strategy_live.get('estimated_crossings_to_finish'), int):
+                        _post_central = None    # 暫定（時間制でモデル未成立）の値は確定表示に使わない
                     _post_pit_eval = fuel_strategy_mod.evaluate_fuel_to_finish(
                         fuel_level_l=fuel,
                         avg_fuel_per_lap_l=_fuel_strategy_live.get(
                             'avg_fuel_per_lap'),
-                        estimated_crossings_to_finish=_fuel_strategy_live.get(
-                            'estimated_crossings_to_finish'),
+                        estimated_crossings_to_finish=_post_central,
                         clean_laps_sampled=_fuel_strategy_live.get(
                             'measured_laps_sampled',_fuel_strategy_live.get('clean_laps_sampled')),
                         lifecycle_state=lifecycle_state,
-                        previous_band=_fuel_strategy_live.get('fuel_band'))
+                        previous_band=_fuel_strategy_live.get('fuel_band'),
+                        lap_done_pct=reader.read_float('LapDistPct'))
                     if _post_pit_eval.get('available'):
+                        _fuel_strategy_live.update({
+                            'estimated_crossings_to_finish': _post_central,
+                            'laps_remaining_est': _post_central, 'crossings_upper': _post_upper,
+                            'amount_reserve_l': fuel_strategy_mod.stop_reserve_l(
+                                _fuel_strategy_live.get('avg_fuel_per_lap'), _post_central, _post_upper),
+                            'evaluated_lap': int(lap)})
                         _recommendation_sources['fuel_strategy']={'source_frame_sequence':_source_frame_sequence,'session_time_s':_race_facts_snapshot['source_frame']['session_time_s']}
                         _fuel_strategy_live.update({
                             'awaiting_post_pit_s_f': False,
@@ -9048,7 +9125,9 @@ def poll_iracing():
                     clean_laps_sampled=_fuel_strategy_live.get('measured_laps_sampled',_fuel_strategy_live.get('clean_laps_sampled')),
                     crossings_to_finish=_option_crossings,
                     reserve_l=_fuel_strategy_live.get('reserve_l', 0.5),
-                    effective_capacity_l=session_effective_fuel_capacity_l)
+                    effective_capacity_l=session_effective_fuel_capacity_l,
+                    lap_dist_pct=reader.read_float('LapDistPct'),
+                    amount_reserve_l=_fuel_strategy_live.get('amount_reserve_l'))
                 # Plan A is useful from the first three clean laps.  Plan B
                 # remains unavailable until its fuel window opens, but do not
                 # withhold the team baseline / future splash horizon until
@@ -9193,8 +9272,9 @@ def poll_iracing():
             _gate_block = False
             if (isinstance(strategy_options, dict) and strategy_options.get('available')
                     and not strategy_options_decision_sent):
+                # B314：停止が必要かは中心予測で判断する。上側は注意と給油量（予備）に使う。
                 _gate_crossings, _gate_upper = repeat_stop_crossings(
-                    is_time_race=_is_time_race, legacy_laps_remaining=_legacy_laps_remaining,
+                    is_time_race=_is_time_race, lap_crossings=(_milestone_laps, _lap_finish_upper),
                     fuel_strategy=_fuel_strategy_live, timed_evaluation=_timed_final_eval,
                     current_lap=lap)
                 _repeat_stop_gate, _gate_block, _gate_event = step_repeat_stop_gate(
@@ -9205,7 +9285,7 @@ def poll_iracing():
                         session_num=cur_snum, fuel_level_l=fuel,
                         avg_fuel_per_lap_l=(_fuel_strategy_live or {}).get('avg_fuel_per_lap'),
                         crossings=_gate_crossings,
-                        crossings_upper=_gate_upper,
+                        crossings_upper=None,
                         lap_dist_pct=(_wo008_inputs or {}).get('lap_dist_pct'),
                         multi_stop=(latest_endurance_plan or {}).get('multi_stop')),
                     _race_facts_snapshot['source_frame']['session_time_s'])
@@ -9727,15 +9807,15 @@ def poll_iracing():
                     if not isinstance(_recalc_crossings, int):
                         _recalc_crossings = _fuel_strategy_live.get(
                             'provisional_laps_to_time_expiry')
-                # R-B314-6：給油後の再計算は、停止要否を決めるのと同じ通過回数（時間制は上側）で量を作る。
-                if (count_refuels(_driver_pit_event_store) >= 1
-                        and (latest_endurance_plan or {}).get('multi_stop') is not True):
-                    _after_refuel_count = worst_crossings(*repeat_stop_crossings(
-                        is_time_race=_is_time_race, legacy_laps_remaining=_legacy_laps_remaining,
-                        fuel_strategy=_fuel_strategy_live, timed_evaluation=_timed_final_eval,
-                        current_lap=lap))
-                    if _after_refuel_count is not None:
-                        _recalc_crossings = _after_refuel_count
+                # B314：再計算もいまの通過回数を使い、量の予備は停止要否と同じ根拠（中心＋上側）にする。
+                _recalc_central, _recalc_upper = repeat_stop_crossings(
+                    is_time_race=_is_time_race, lap_crossings=(_milestone_laps, _lap_finish_upper),
+                    fuel_strategy=_fuel_strategy_live, timed_evaluation=_timed_final_eval,
+                    current_lap=lap)
+                if _recalc_central is not None:
+                    _recalc_crossings = _recalc_central
+                _recalc_reserve = fuel_strategy_mod.stop_reserve_l(
+                    (_fuel_strategy_live or {}).get('avg_fuel_per_lap'), _recalc_central, _recalc_upper)
                 _recalc_inputs = {
                     'session_num': cur_snum,
                     'current_lap': int(lap) if isinstance(lap, (int, float)) else None,
@@ -9752,6 +9832,8 @@ def poll_iracing():
                     'crossings_to_finish': _recalc_crossings,
                     'reserve_l': (_fuel_strategy_live.get('reserve_l', 0.5)
                                   if isinstance(_fuel_strategy_live, dict) else 0.5),
+                    'amount_reserve_l': _recalc_reserve,
+                    'lap_dist_pct': reader.read_float('LapDistPct'),
                     'effective_capacity_l': session_effective_fuel_capacity_l,
                     'pit_now_forecast': _pit_now_forecast,
                     'pit_next_lap_forecast': _pit_next_forecast,
@@ -10049,7 +10131,10 @@ def poll_iracing():
                 if _driver_pace_median is not None else None,
                 'driver_pace_sample_count': len(_driver_pace_samples),
                 'finish_crossings_authority': (
-                    _milestone_laps if _milestone_laps is not None else None),
+                    None if _milestone_laps is None else _milestone_laps if not _is_time_race
+                    else max(1, _milestone_laps - max(0, int(lap) - _timed_final_eval['evaluated_lap']))
+                    if isinstance(_timed_final_eval.get('evaluated_lap'), int)
+                    and isinstance(lap, (int, float)) else _milestone_laps),
                 'finish_crossings_status': (
                     'valid' if _milestone_laps is not None
                     else str(_timed_final_eval.get('reason') or 'unavailable')

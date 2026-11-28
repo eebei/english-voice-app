@@ -55,11 +55,12 @@ def _upper_crossings(driver_next_sf_s, driver_avg_lap_s, leader_checkered_s,
                      leader_avg_lap_s=None, session_time_remain_s=None):
     """首位車の予測誤差を見込んだ上側の通過回数（燃料の安全側）。"""
     margin = LEADER_CLOCK_UNCERTAINTY * leader_checkered_s
-    upper = leader_checkered_s + margin
-    # 首位車が時間切れの直後に通過する予測なら、実際は直前に通過してもう1周走る可能性がある。
+    upper = leader_checkered_s + margin                      # 場合1：首位車が予測より遅い
+    # 場合2：首位車が時間切れの直後に通過する予測なら、実際は直前に通過してもう1周走る。
+    #   2つは別の場合なので足し合わせない（誤差を二重に数えると上側が2周多くなる）。
     if (_finite_number(leader_avg_lap_s) and _finite_number(session_time_remain_s)
             and 0 <= leader_checkered_s - session_time_remain_s < margin):
-        upper = leader_checkered_s + leader_avg_lap_s + margin
+        upper = max(upper, leader_checkered_s + leader_avg_lap_s)
     return _driver_crossings(driver_next_sf_s, driver_avg_lap_s, upper)
 
 
@@ -254,16 +255,73 @@ def select_milestone_laps(is_time_race, timed_evaluation,
     return legacy_laps_remaining
 
 
-def fuel_crossings(is_time_race, milestone_laps):
-    """S/F crossings still to be made INCLUDING the lap being run -- the fuel basis (R-B314-6).
+# ── 自車の「チェッカーを受けるまでのS/F通過回数」の共通契約（B314 監督指示 2026-11-27）────────
+#   crossings＝いま走っている周を含む、自車がこれから通過する回数（中心予測）。残り距離＝crossings−周内位置。
+#   crossings_upper＝妥当な上限（crossings 以上）。停止が必要かは中心予測で判断し、上限は注意と給油量に使う。
+#   レースは全車とも「総合首位がゴールした後、自分が最初にS/Fを通過した時」に終わる
+#   （11/25 Sebring 全車記録：首位25周、自車は次の通過で23周で終了。他クラス・周回遅れも同じ）。
+#   走行中の周番号 Lap は「完了周+1」（同記録の走行中の全標本）。
+#   周回レースの実走記録は無い＝周回レースでの首位による短縮は実走で未確認。
 
-    A timed evaluation already counts the running lap. In a lap-count race the milestone value
-    (SessionLapsTotal - Lap) counts only the laps AFTER the running one, so one is added: the
-    same N-L+1 contract as the canonical finish and fixed_target_authority.
+BASIS_LAPS_TOTAL = 'laps_total'
+BASIS_LEADER_LIMITED = 'laps_total_leader_limited'
+
+
+def _positive_int(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def evaluate_lap_race_finish(*, total_laps, current_lap, own_lap_dist_pct, own_pace_s,
+                             leader_lap, leader_lap_dist_pct, leader_pace_s,
+                             is_driver_overall_leader):
+    """Own crossings in a lap-count race, evaluated at one of the driver's S/F crossings.
+
+    N-L+1 holds when the driver completes all N laps. A car that is already at least one lap
+    down finishes at its first crossing after the leader completes N, so it completes fewer.
+    Anything unproven keeps N-L+1 (never less fuel than the full distance).
     """
-    if not isinstance(milestone_laps, int) or isinstance(milestone_laps, bool):
+    if not (_positive_int(total_laps) and _positive_int(current_lap) and current_lap <= total_laps):
         return None
-    return milestone_laps if is_time_race else milestone_laps + 1
+    full = total_laps - current_lap + 1
+    result = {'crossings': full, 'crossings_upper': full, 'basis': BASIS_LAPS_TOTAL,
+              'evaluated_lap': current_lap, 'total_laps': total_laps}
+    if is_driver_overall_leader is not False:
+        return result
+    if _positive_int(leader_lap) and leader_lap > total_laps:
+        # 首位は全周を走り終えた：自車は次にS/Fを通過した時に終わる。
+        result.update(crossings=1, crossings_upper=1, basis=BASIS_LEADER_LIMITED)
+        return result
+    if not (_positive_int(leader_lap) and leader_lap <= total_laps
+            and all(_finite_number(v) and 0.0 <= v <= 1.0
+                    for v in (own_lap_dist_pct, leader_lap_dist_pct))
+            and all(_finite_number(v) and MIN_AVG_LAP_S <= v <= MAX_AVG_LAP_S
+                    for v in (own_pace_s, leader_pace_s))):
+        return result
+    if (leader_lap + leader_lap_dist_pct) - (current_lap + own_lap_dist_pct) < 1.0:
+        return result
+    leader_checkered_s = (total_laps - leader_lap + 1 - leader_lap_dist_pct) * leader_pace_s
+    own_next_sf_s = (1.0 - own_lap_dist_pct) * own_pace_s
+    central = min(full, _driver_crossings(own_next_sf_s, own_pace_s, leader_checkered_s))
+    upper = min(full, _driver_crossings(
+        own_next_sf_s, own_pace_s, leader_checkered_s * (1.0 + LEADER_CLOCK_UNCERTAINTY)))
+    result.update(crossings=central, crossings_upper=max(central, upper),
+                  basis=BASIS_LEADER_LIMITED)
+    return result
+
+
+def lap_race_crossings_now(evaluation, current_lap, total_laps):
+    """(crossings, upper) from THIS frame in a lap-count race; (None, None) when unknown."""
+    if not (_positive_int(total_laps) and _positive_int(current_lap) and current_lap <= total_laps):
+        return None, None
+    full = total_laps - current_lap + 1
+    if not (isinstance(evaluation, dict) and evaluation.get('basis') == BASIS_LEADER_LIMITED
+            and evaluation.get('total_laps') == total_laps):
+        return full, full
+    passed = current_lap - evaluation['evaluated_lap']
+    if passed < 0:
+        return full, full
+    central = min(full, max(1, evaluation['crossings'] - passed))
+    return central, min(full, max(central, evaluation['crossings_upper'] - passed))
 
 
 def leader_is_inactive(*, on_pit_road, track_surface, lap,

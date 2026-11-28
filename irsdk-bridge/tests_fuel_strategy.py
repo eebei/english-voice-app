@@ -242,9 +242,8 @@ def test_mutations():
           (original, changed))
 
     mutated2 = source.replace(
-        'required = avg_fuel_per_lap_l * estimated_crossings_to_finish',
-        'required = avg_fuel_per_lap_l * '
-        '(estimated_crossings_to_finish + 1)', 1)
+        'required = avg_fuel_per_lap_l * (estimated_crossings_to_finish - done)',
+        'required = avg_fuel_per_lap_l * (estimated_crossings_to_finish - done + 1)', 1)
     ns2 = {}
     exec(mutated2, ns2)
     changed2 = ns2['evaluate_fuel_to_finish'](**args)

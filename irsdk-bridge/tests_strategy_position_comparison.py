@@ -271,13 +271,20 @@ def synthetic_positive_b_forecast(*, evidence, capacity_l=60.):
         envelope=original(**kwargs)
         if not envelope:return envelope
         current=kwargs['source']['current_lap']
-        # This legacy proposal fixture feeds SessionLapsRemain directly to
-        # the real fuel recommendation. Do not substitute FA's +1 geometry.
+        # Same inputs as the production builder: the shared crossing count (lap races: total - lap
+        # + 1; otherwise this fixture's SessionLapsRemain), and the lap position makes A the latest
+        # lap whose END (pit entry) is reachable
+        # with the reserve (e.g. lap 1, 26 L, 2 L/lap, 20 % done: end of 12 keeps 2.4 L, end of 13
+        # only 0.4 L).
         remaining=bridge.reader.read_int('SessionLapsRemain')
+        total=bridge.reader.read_int('SessionLapsTotal')
+        if isinstance(total,int) and 0<current<=total<3000:
+            remaining=total-current+1      # lap race: own crossings, the running lap included
         fuel=bridge.reader.read_float('FuelLevel')
         options=so.build_initial_plans(snapshot_id='test_prediction_boundary',current_lap=current,
             fuel_level_l=fuel,avg_fuel_per_lap_l=2.,clean_laps_sampled=3,
-            crossings_to_finish=remaining,reserve_l=.5,effective_capacity_l=capacity_l)
+            crossings_to_finish=remaining,reserve_l=.5,effective_capacity_l=capacity_l,
+            lap_dist_pct=bridge.reader.read_float('LapDistPct'))
         if not options.get('available'):return envelope
         a,b=(options.get('plan_'+label) or {} for label in ('a','b'))
         if not b.get('fuel_window_open'):return envelope

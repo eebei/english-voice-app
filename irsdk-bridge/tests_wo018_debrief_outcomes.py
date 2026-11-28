@@ -163,11 +163,9 @@ class RealProducer(unittest.TestCase):
         early = [x for x in po['records'] if x['reason'] == 'driver_early_pit']
         self.assertEqual(len(early), 1)
         self.assertEqual(early[0]['phase'], 'invalidated')
-        # WO-020 P0: the opening Plan A is the authority-aligned target, not a constant.
-        opening = [json.loads(l.split(': ', 1)[1]) for l in r.logs_containing('OPENING TARGET ALIGNED:')]
-        self.assertEqual(len(opening), 1)
-        self.assertEqual((early[0]['target_lap'], early[0]['add_fuel_l']),
-                         (opening[0]['target_lap'], opening[0]['add_fuel_l']))
+        # WO-020 P0 / B314: the invalidated record is the opening Plan A that reaches its pit entry
+        # (lap 5, 48.4 L, 2.9 L/lap: end of lap 20; 2.9 x 20.99 + 0.5 - 48.4 = 12.971 L).
+        self.assertEqual((early[0]['target_lap'], round(early[0]['add_fuel_l'], 3)), (20, 12.971))
         self.assertEqual(pits[early[0]['terminal_pit_event_id']]['entry_lap'], 15)
         self.assertEqual(pits[early[0]['terminal_pit_event_id']]['plan_reference']['decision_id'], early[0]['decision_id'])
         return early

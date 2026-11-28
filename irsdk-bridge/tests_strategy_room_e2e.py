@@ -1,5 +1,12 @@
 """Real poll -> canonical comparison -> all Renderer scripts -> completed speech.
 Only SDK/calibration persistence/DOM/audio/provider I/O are fixtures. Ranking is untouched.
+
+The local comparison answer is used while the pit-strategy comparison packet is not usable;
+with a usable packet the question goes to the consultation (provider) route (STR-001). Since
+B314 the recalculated Plan A here is a reachable lap (7; the earlier code said 8, which the
+fuel could not reach), so the packet is usable: the local cases therefore run on an overlay
+that marks the packet unusable, and one more case checks the real product routes to the
+consultation.
 """
 import json,os,re,tempfile,traceback
 from pathlib import Path
@@ -60,8 +67,21 @@ def step(t,cursor,frame,result):
  t.notes.setdefault('answers',[]);t.notes['question_comparison']=comp;t.notes['question_active']=snapshots[-1]['lifecycle']['active'];t.notes['pending']=t.notes['question'][0]
  t.say(t.notes['question'][1],t.notes['question'][0]);return False
 
-def run(calibrated,question,invalid_geometry=False):
+def consult_step(t,cursor,frame,result):
+ if cursor<450:return False
+ if cursor>570:raise AssertionError('bounded strategy-room consultation timeout')
+ if t.notes.get('asked_at') is not None:return cursor>=t.notes['asked_at']+5
+ snapshots=[b for b in result.broadcasts if b.get('type')=='canonical_lifecycle_snapshot']
+ if not (snapshots and ((snapshots[-1].get('recommendations',{}).get('strategy_options') or {}).get('value') or {}).get('position_comparison')):return False
+ t.notes['asked_at']=cursor;t.say(t.notes['question'][1],t.notes['question'][0]);return False
+
+PACKET_USABLE='return {packet:pkt,valid:v.ok&&C.packetUsable(pkt),reasons:v.reasons};'
+def run(calibrated,question,invalid_geometry=False,consult=False):
  with tempfile.TemporaryDirectory(prefix='strategy-room-e2e-') as td:
+  root=ROOT
+  if not consult:
+   root=str(Path(td)/'overlay')
+   h.make_overlay(root,source=ROOT,edits=[('desktop/renderer.html',PACKET_USABLE,PACKET_USABLE.replace('v.ok&&C.packetUsable(pkt)','false'))])
   path=Path(td)/'pit-loss.json'
   if calibrated:calibrate(path)
   if invalid_geometry:
@@ -71,10 +91,14 @@ def run(calibrated,question,invalid_geometry=False):
    summary=PitLossCalibrator(str(path)).get_summary('road atlanta','Mercedes-AMG GT3 2020','green')
    assert summary['prediction_ready'] is True and summary['pit_exit_pct'] is None
   old=bridge.PIT_LOSS_PATH;bridge.PIT_LOSS_PATH=str(path)
-  t=h.Thread(ROOT,steps=[step]);t.notes['question']=question;t.notes['calibrated']=calibrated
+  t=h.Thread(root,steps=[consult_step if consult else step]);t.notes['question']=question;t.notes['calibrated']=calibrated
   try:
    t.run(frames(),road.ROAD_ATLANTA_SESSION_INFO.replace('SessionLaps: 25','SessionLaps: 12'))
    obs=t.observe(observability=True);answers=t.notes.get('answers',[]);numeric=[]
+   if consult:
+    local=[u for u in obs.get('utterances',[]) if u.get('kind')=='local_strategy_position_comparison']
+    checks={'consultation_requested':any(a.get('route')=='/api/chat' for a in obs.get('apiRequests',[])),'no_local_comparison':not local,'no_command_or_consent':not any(json.loads(x['raw']).get('cmd') in ('driver_plan_command','strategy_decision_response','fuel_reference_request') for x in t.to_bridge),'no_timer_errors':not obs.get('timerErrors')}
+    return {'calibrated':calibrated,'invalid_geometry':invalid_geometry,'question':question[0]+'_consult','checks':checks,'desktop':obs}
    for a in answers:
     c=a['comparison'];text=a['utterance']['text'];ids={'normal':['A'],'under':['B'],'over':['C'],'compare':['A','B','C']}[a['question']]
     expected=[r for r in c.get('ranked_candidates',[]) if r['plan_id'] in ids]
@@ -99,6 +123,8 @@ def main():
  for calibrated,question,invalid_geometry in cases:
   result=run(calibrated,question,invalid_geometry);results.append(result)
   print(json.dumps({'calibrated':calibrated,'question':question[0],'checks':result['checks']},ensure_ascii=False),flush=True)
+ result=run(True,QUESTIONS[1],consult=True);results.append(result)
+ print(json.dumps({'calibrated':True,'question':result['question'],'checks':result['checks']},ensure_ascii=False),flush=True)
  dest=Path(os.environ.get('STRATEGY_ROOM_E2E_OUTPUT','/tmp/strategy-room-e2e.json'));dest.parent.mkdir(parents=True,exist_ok=True);dest.write_text(json.dumps(results,ensure_ascii=False,indent=2,default=str))
  print(json.dumps({'checks':[r['checks'] for r in results],'output':str(dest)},indent=2));return 0 if all(all(r['checks'].values()) for r in results) else 1
 if __name__=='__main__':raise SystemExit(main())

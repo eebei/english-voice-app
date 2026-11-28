@@ -79,7 +79,7 @@ def unavailable(reason):
 def build_initial_plans(*, snapshot_id, current_lap, fuel_level_l,
                         avg_fuel_per_lap_l, clean_laps_sampled,
                         crossings_to_finish, reserve_l=DEFAULT_RESERVE_L,
-                        effective_capacity_l=None):
+                        effective_capacity_l=None, lap_dist_pct=None, amount_reserve_l=None):
     """Return the baseline plus its conditional alternatives.
 
     Plan A stops at the latest fuel-safe lap.  Plan B is the undercut from the
@@ -110,8 +110,16 @@ def build_initial_plans(*, snapshot_id, current_lap, fuel_level_l,
     average = float(avg_fuel_per_lap_l)
     fuel = float(fuel_level_l)
     reserve = float(reserve_l)
-    total_required = average * crossings_to_finish + reserve
+    # B314：周内位置が分かる時は、走り終えた分を残り距離から引き、対象周を「ピット入口まで走れて、
+    #   かつ最終周ではない周」に限る（crossings は走行中の周を含む。final_lap.py の共通契約）。
+    done = (float(lap_dist_pct) if _finite(lap_dist_pct) and 0.0 <= lap_dist_pct <= 1.0
+            else None)
+    total_required = average * (crossings_to_finish - (done or 0.0)) + reserve
     shortage = max(0.0, total_required - fuel)
+    # 停止が要るかは中心予測＋運用予備(reserve_l)で決める。停止する時の量は amount_reserve_l
+    #   （運用予備と上側予測の追加距離の大きい方）まで積む。上側だけの不足で停止案は作らない。
+    amount_reserve = (max(reserve, float(amount_reserve_l))
+                      if _finite(amount_reserve_l) else reserve)
     base = {
         'snapshot_id': snapshot_id,
         'current_lap': current_lap,
@@ -123,13 +131,17 @@ def build_initial_plans(*, snapshot_id, current_lap, fuel_level_l,
         'effective_capacity_l': effective_capacity_l,
         'total_required_l': round(total_required, 3),
     }
+    if done is not None:
+        base['lap_dist_pct'] = round(done, 4)
 
-    if shortage <= 0.001:
-        margin = fuel - average * crossings_to_finish
+    final_lap_short = shortage > 0.001 and done is not None and crossings_to_finish < 2
+    if shortage <= 0.001 or final_lap_short:
+        margin = fuel - average * (crossings_to_finish - (done or 0.0))
         return {
             **base,
             'available': True,
-            'reason': 'no_stop_required',
+            # 最終周は入庫しても完走できないので停止案を出さない（不足は節約の案内で伝える）。
+            'reason': 'final_lap_no_stop' if final_lap_short else 'no_stop_required',
             'selected_plan': 'A',
             'plan_a': {
                 'available': True, 'action': 'stay_out',
@@ -147,8 +159,13 @@ def build_initial_plans(*, snapshot_id, current_lap, fuel_level_l,
             'switch_conditions': [],
         }
 
-    latest_safe_in = int(math.floor(max(0.0, fuel - reserve) / average))
-    latest_safe_in = min(latest_safe_in, max(0, crossings_to_finish - 1))
+    if done is None:
+        latest_safe_in = int(math.floor(max(0.0, fuel - reserve) / average))
+        latest_safe_in = min(latest_safe_in, max(0, crossings_to_finish - 1))
+    else:
+        # d周後の周の終わり（ピット入口）まで予備を残して走れる最大の d。届かなければ今周(0)。
+        latest_safe_in = int(math.floor(max(0.0, fuel - reserve) / average + done - 1 + 1e-9))
+        latest_safe_in = max(0, min(latest_safe_in, crossings_to_finish - 2))
     # ★Plan B定義の判断（2026-08-12）：
     #   Plan A は基準＝通常ペースで成立する最後の燃料安全周。
     #   Plan B はそれより「前」の条件付きアンダーカット。
@@ -161,10 +178,15 @@ def build_initial_plans(*, snapshot_id, current_lap, fuel_level_l,
         latest_safe_in=latest_safe_in)
 
     def stop_plan(action, delay):
-        fuel_at_stop = max(0.0, fuel - average * delay)
         remaining = max(1, crossings_to_finish - delay)
-        needed_after = average * remaining + reserve
-        add = max(0.0, needed_after - fuel_at_stop)
+        needed_after = average * remaining + amount_reserve
+        if done is None:
+            fuel_at_stop = max(0.0, fuel - average * delay)
+            add = max(0.0, needed_after - fuel_at_stop)
+        else:
+            # 入庫は対象周の終わり：そこでの残量と、その後に残る周（対象周は走り終えている）。
+            fuel_at_stop = max(0.0, fuel - average * (delay + 1 - done))
+            add = max(0.0, total_required - reserve + amount_reserve - fuel)  # BOX権威と同じ量
         capacity_ok = (not _finite(effective_capacity_l)
                        or needed_after <= float(effective_capacity_l) + 0.001)
         if not capacity_ok:
@@ -182,8 +204,9 @@ def build_initial_plans(*, snapshot_id, current_lap, fuel_level_l,
             'fuel_at_stop_l': round(fuel_at_stop, 3),
             'add_fuel_l': round(add, 3),
             'set_fuel_l': int(math.ceil(add)),
-            'remaining_crossings_after_stop': remaining,
-            'projected_finish_margin_l': round(reserve, 3),
+            'remaining_crossings_after_stop': (
+                remaining if done is None else max(0, crossings_to_finish - delay - 1)),
+            'projected_finish_margin_l': round(amount_reserve, 3),
         }
 
     plan_a = stop_plan('baseline_stop', plan_a_in)
@@ -193,7 +216,7 @@ def build_initial_plans(*, snapshot_id, current_lap, fuel_level_l,
     plan_c = _build_plan_c(
         current_lap=current_lap, fuel=fuel, average=average, reserve=reserve,
         crossings_to_finish=crossings_to_finish, plan_a_in=plan_a_in,
-        effective_capacity_l=effective_capacity_l, stop_plan=stop_plan)
+        effective_capacity_l=effective_capacity_l, stop_plan=stop_plan, done=done)
     return {
         **base,
         'available': bool(plan_a.get('available')),
@@ -303,7 +326,7 @@ def decide_plan_b(options, *, relative_pace_advantage_s=None, rejoin_clear=None)
     return {**evidence, 'available': True, 'reason': 'plan_b_conditions_proven'}
 
 
-def _build_plan_c(*, current_lap, fuel, average, reserve, crossings_to_finish,
+def _build_plan_c(*, current_lap, fuel, average, reserve, crossings_to_finish, done=None,
                   plan_a_in, effective_capacity_l, stop_plan):
     """Fuel-save extension measured from Plan A, the baseline.
 
@@ -317,7 +340,7 @@ def _build_plan_c(*, current_lap, fuel, average, reserve, crossings_to_finish,
     co-equal option.
     """
     target_in = plan_a_in + 1
-    if target_in > max(0, crossings_to_finish - 1):
+    if target_in > max(0, crossings_to_finish - (1 if done is None else 2)):
         return {
             'available': False, 'reason': 'no_room_to_extend',
             'fuel_feasible': False,
@@ -325,7 +348,8 @@ def _build_plan_c(*, current_lap, fuel, average, reserve, crossings_to_finish,
             'conditions_required': list(PLAN_C_CONDITIONS),
         }
     # 目標ラップまで持たせるために必要な1周あたり燃費。
-    required_per_lap = (fuel - reserve) / target_in if target_in > 0 else None
+    laps_to_pit = target_in if done is None else target_in + 1 - done
+    required_per_lap = (fuel - reserve) / laps_to_pit if laps_to_pit > 0 else None
     if not _finite(required_per_lap) or required_per_lap <= 0:
         return {
             'available': False, 'reason': 'fuel_save_target_unreachable',
@@ -717,7 +741,7 @@ def compare_position_strategies(options, *, current_lap, forecasts, source,
 def reevaluate_plans(*, previous, snapshot_id, trigger_reason, current_lap,
                      fuel_level_l, recent_fuel_per_lap_l, clean_laps_sampled,
                      crossings_to_finish, reserve_l=DEFAULT_RESERVE_L,
-                     effective_capacity_l=None, recent_pace_s=None,
+                     effective_capacity_l=None, lap_dist_pct=None, amount_reserve_l=None, recent_pace_s=None,
                      baseline_pace_s=None, pit_now_forecast=None,
                      pit_next_lap_forecast=None, rival_pitted_first=None,
                      clean_air=None, rejoin_not_worse=None,
@@ -740,7 +764,8 @@ def reevaluate_plans(*, previous, snapshot_id, trigger_reason, current_lap,
         fuel_level_l=fuel_level_l, avg_fuel_per_lap_l=recent_fuel_per_lap_l,
         clean_laps_sampled=clean_laps_sampled,
         crossings_to_finish=crossings_to_finish, reserve_l=reserve_l,
-        effective_capacity_l=effective_capacity_l)
+        effective_capacity_l=effective_capacity_l, lap_dist_pct=lap_dist_pct,
+        amount_reserve_l=amount_reserve_l)
     if not rebuilt.get('available'):
         return {
             'available': False,

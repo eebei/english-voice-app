@@ -10,6 +10,7 @@ committed and spoken.
 """
 import asyncio
 import json
+import math
 import os
 import re
 import sys
@@ -19,18 +20,17 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import bridge  # noqa: E402
+import final_lap  # noqa: E402
 import driver_pit_event  # noqa: E402,F401
 import fuel_strategy as fs  # noqa: E402
 import tests_wo019_post_stop_plan as post_stop  # noqa: E402
 
-# Step fixture (it drives lap 15 again after the stop): the finish fuel is about `add - 12.5` L.
-# 12.0 L ends 0.5 L short, which saving covers right after the stop.
-SAVE_REACHABLE_ADD = 12.0
-# Held right after the stop, and later no longer coverable by saving.
+# Step fixture (it drives lap 15 again after the stop): held right after the stop, released later.
 LATE_RELEASE_ADD = 9.0
 # Continuous replays (finish fuel: lap race `add - 9.6`).
 LAP_REACHABLE_ADD = 9.8
-TIMED_REACHABLE_ADD = 12.7
+# Timed 2640/+0.2: 10.0 L ends 0.4 L above empty on the real count, short only against the upper lap.
+TIMED_REACHABLE_ADD = 10.0
 
 
 class Verdict(unittest.TestCase):
@@ -153,23 +153,6 @@ class Gate(unittest.TestCase):
 
 
 class Replay(unittest.TestCase):
-    def test_save_reachable_after_refuel_commits_no_plan_and_no_box(self):
-        r = post_stop.run(SAVE_REACHABLE_ADD)
-        self.assertTrue(r.logs_containing('REPEAT STOP HELD:'),
-                        'premise: the synthetic stop is short but reachable by saving')
-        self.assertEqual(post_stop.post(r), [])
-        self.assertEqual(r.by_trigger('strategy_plan_box_call'), [])
-
-    def test_premise_without_the_gate_the_same_stop_commits_a_plan(self):
-        original = bridge.hold_repeat_fuel_stop
-        bridge.hold_repeat_fuel_stop = lambda **kw: False
-        try:
-            r = post_stop.rh.replay(post_stop.frames(SAVE_REACHABLE_ADD),
-                                    session_info=post_stop.road.ROAD_ATLANTA_SESSION_INFO)
-        finally:
-            bridge.hold_repeat_fuel_stop = original
-        self.assertEqual(len(post_stop.post(r)), 1)
-
     def test_hold_released_when_saving_no_longer_reaches_plans_from_a_fresh_recalculation(self):
         # saving covers it right after the stop; later the per-lap shortage grows past it.
         r = post_stop.run(LATE_RELEASE_ADD)
@@ -188,51 +171,120 @@ class Replay(unittest.TestCase):
         self.assertEqual(len(post_stop.post(r)), 1)
         self.assertEqual(len(r.by_trigger('strategy_plan_box_call')), 1)
 
-    def test_required_second_refuel_is_not_held(self):
-        before = bridge._driver_refuel_requirement
-        try:
-            frames = post_stop.frames(SAVE_REACHABLE_ADD)
-            bridge._driver_refuel_requirement = {'race_instance_id': 'sub:%d' % post_stop.road.ROAD_ATLANTA_SUB_SESSION_ID,
-                                                 'session_num': 0, 'refuels_required': 2}
-            r = post_stop.rh.replay(frames, session_info=post_stop.road.ROAD_ATLANTA_SESSION_INFO)
-        finally:
-            bridge._driver_refuel_requirement = before
-        self.assertEqual(r.logs_containing('REPEAT STOP HELD:'), [])
-        self.assertEqual(len(post_stop.post(r)), 1)
-
-
 class Crossings(unittest.TestCase):
-    def now(self, **kw):
-        args = dict(is_time_race=False, legacy_laps_remaining=9, fuel_strategy=None,
-                    timed_evaluation=None, current_lap=16)
+    """The shared finish contract (final_lap.py): own S/F crossings still to be made, running lap included."""
+
+    def lap(self, **kw):
+        args = dict(total_laps=25, current_lap=20, own_lap_dist_pct=0.5, own_pace_s=110.0,
+                    leader_lap=22, leader_lap_dist_pct=0.6, leader_pace_s=100.0,
+                    is_driver_overall_leader=False)
+        args.update(kw)
+        return final_lap.evaluate_lap_race_finish(**args)
+
+    def test_lapped_car_finishes_at_its_first_crossing_after_the_leader(self):
+        # leader needs (25-22+1-0.6)=3.4 laps = 340 s; own crossings at 55/165/275/385 s -> the 4th ends it.
+        r = self.lap()
+        self.assertEqual((r['crossings'], r['crossings_upper'], r['basis']),
+                         (4, 4, final_lap.BASIS_LEADER_LIMITED))
+
+    def test_everything_unproven_keeps_the_full_distance(self):
+        for kw in (dict(is_driver_overall_leader=True), dict(is_driver_overall_leader=None),
+                   dict(leader_lap=20, leader_lap_dist_pct=0.9), dict(leader_pace_s=None),
+                   dict(leader_lap_dist_pct=None), dict(own_pace_s=None)):
+            with self.subTest(kw=kw):
+                r = self.lap(**kw)
+                self.assertEqual((r['crossings'], r['basis']), (6, final_lap.BASIS_LAPS_TOTAL))
+        self.assertEqual(self.lap(leader_lap=26)['crossings'], 1, 'the leader has finished: next crossing ends it')
+        self.assertIsNone(self.lap(current_lap=26))
+        self.assertIsNone(self.lap(total_laps=0))
+
+    def test_counts_move_with_the_lap_counter(self):
+        now = final_lap.lap_race_crossings_now
+        self.assertEqual(now(None, 16, 25), (10, 10))
+        self.assertEqual(now(None, 25, 25), (1, 1))
+        self.assertEqual(now(self.lap(), 21, 25), (3, 3))
+        self.assertEqual(now(self.lap(), 24, 25), (1, 1))
+        self.assertEqual(now(self.lap(), 21, 30), (10, 10), 'another race distance: not reused')
+        self.assertEqual(now(None, None, 25), (None, None))
+
+    def timed(self, **kw):
+        args = dict(is_time_race=True, lap_crossings=(None, None), current_lap=16,
+                    fuel_strategy={'estimated_crossings_to_finish': 11, 'evaluated_lap': 15},
+                    timed_evaluation={'crossings_upper': 12, 'evaluated_lap': 15})
         args.update(kw)
         return bridge.repeat_stop_crossings(**args)
 
-    def test_lap_race_counts_the_lap_being_run(self):
-        # lap 16 of 25: the same N-L+1 as the BOX authority and the canonical finish.
-        self.assertEqual(self.now(), (10, None))
-        self.assertEqual(self.now(legacy_laps_remaining=0, current_lap=25), (1, None))
+    def test_timed_race_removes_laps_started_since_each_evaluation(self):
+        self.assertEqual(self.timed(current_lap=15), (11, 12))
+        self.assertEqual(self.timed(), (10, 11))
+        self.assertEqual(self.timed(current_lap=40), (None, None))
+        self.assertEqual(self.timed(fuel_strategy={'estimated_crossings_to_finish': 10, 'evaluated_lap': 16}),
+                         (10, 11), 'central re-evaluated mid-lap, upper still from lap 15')
+        self.assertEqual(self.timed(fuel_strategy={'provisional_laps_to_time_expiry': 8, 'evaluated_lap': 16}),
+                         (8, 8))
+        self.assertEqual(bridge.repeat_stop_crossings(
+            is_time_race=False, lap_crossings=(6, 6), fuel_strategy=None, timed_evaluation=None,
+            current_lap=20), (6, 6))
+
+    def test_upper_forecast_does_not_count_one_uncertainty_twice(self):
+        # leader forecast 750 s, 5.7 s after time zero, 2 % clock margin, 107 s leader laps.
+        upper = final_lap._upper_crossings(106.5, 108.0, 750.4, 107.0, 744.8)
+        central = final_lap._driver_crossings(106.5, 108.0, 750.4)
+        self.assertEqual((central, upper), (7, 8))
+
+    def test_reserve_is_the_larger_of_the_two_never_the_sum(self):
+        self.assertEqual(fs.stop_reserve_l(2.9, 10, 10), 0.5)
+        self.assertEqual(fs.stop_reserve_l(2.9, 10, 11), 2.9)
+        self.assertEqual(fs.stop_reserve_l(2.9, 10, None), 0.5)
+        self.assertEqual(fs.stop_reserve_l(None, 10, 11), 0.5)
+
+    def test_box_authority_accepts_a_lapped_finish(self):
+        total, reserve = bridge.finish_authority_geometry(25, 20, 4, 4, 2.9)
+        self.assertEqual((total, reserve), (23, 0.5))
+        self.assertEqual(bridge.finish_authority_geometry(25, 20, 6, 6, 2.9), (25, 0.5))
         inputs = post_stop.fta.build_inputs(
             race_instance_id='sub:1', session_num=0, source_frame_sequence=1, session_time_s=1.0,
-            current_lap=16, total_laps=25, lap_dist_pct=0.5, fuel_level_l=20.0, avg_fuel_per_lap_l=2.9,
-            clean_laps_sampled=5, effective_capacity_l=60.0, driver_pit_sequence=1, is_lap_race=True)
-        self.assertEqual(self.now()[0], inputs['crossings_to_finish'])
-        self.assertEqual(self.now(legacy_laps_remaining=None), (None, None))
+            current_lap=20, total_laps=total, lap_dist_pct=0.5, fuel_level_l=7.0, avg_fuel_per_lap_l=2.9,
+            clean_laps_sampled=5, effective_capacity_l=60.0, driver_pit_sequence=1, is_lap_race=True,
+            reserve_l=reserve)
+        check = post_stop.fta.evaluate(inputs, 21)
+        self.assertTrue(check['available'], check)
+        self.assertAlmostEqual(check['total_need_l'], 2.9 * (4 - 0.5) + 0.5)
 
-    def test_timed_race_removes_laps_started_since_the_evaluation(self):
-        live = {'estimated_crossings_to_finish': 11, 'evaluated_lap': 15}
-        upper = {'crossings_upper': 13}
-        for lap, want in ((15, (11, 13)), (16, (10, 12)), (26, (None, 2)), (40, (None, None))):
-            self.assertEqual(self.now(is_time_race=True, fuel_strategy=live, timed_evaluation=upper,
-                                      current_lap=lap), want)
-        provisional = {'provisional_laps_to_time_expiry': 8, 'evaluated_lap': 16}
-        self.assertEqual(self.now(is_time_race=True, fuel_strategy=provisional), (8, None))
+    def test_stop_plan_target_is_reachable_and_never_the_final_lap(self):
+        def plans(**kw):
+            args = dict(snapshot_id='x', current_lap=20, fuel_level_l=7.0, avg_fuel_per_lap_l=2.9,
+                        clean_laps_sampled=5, crossings_to_finish=6, effective_capacity_l=60.0,
+                        lap_dist_pct=0.5)
+            args.update(kw)
+            return post_stop.so.build_initial_plans(**args)
+        r = plans()
+        # 7.0 L: end of lap 21 is reachable with reserve (7.0 - 2.9*1.5 = 2.65), end of 22 is not.
+        self.assertEqual(r['plan_a']['target_lap'], 21)
+        self.assertAlmostEqual(r['plan_a']['add_fuel_l'], 2.9 * 5.5 + 0.5 - 7.0, places=3)
+        self.assertEqual(plans(fuel_level_l=12.0)['plan_a']['target_lap'], 23)
+        # upper forecast one lap further: no stop for it alone, but a needed stop covers it once.
+        self.assertEqual(plans(fuel_level_l=17.0, amount_reserve_l=2.9)['plan_a']['action'], 'stay_out')
+        self.assertAlmostEqual(plans(amount_reserve_l=2.9)['plan_a']['add_fuel_l'],
+                               2.9 * 5.5 + 2.9 - 7.0, places=3)
+        self.assertEqual(plans(fuel_level_l=16.0, crossings_to_finish=6)['plan_a']['target_lap'], 24,
+                         'the final lap is 25')
+        last = plans(current_lap=25, crossings_to_finish=1, fuel_level_l=0.5)
+        self.assertEqual((last['reason'], last['plan_a']['action']), ('final_lap_no_stop', 'stay_out'))
 
-    def test_worst_count(self):
-        self.assertEqual(bridge.worst_crossings(10, 12), 12)
-        self.assertEqual(bridge.worst_crossings(10, None), 10)
-        self.assertEqual(bridge.worst_crossings(10, 9), 10)
-        self.assertIsNone(bridge.worst_crossings(None, 12))
+    def test_pit_window_reach_counts_the_target_lap(self):
+        # 3 laps to the target, 2.9 L/lap, 20 % done: the end of the target lap needs 2.9 x 3.8 = 11.02 L
+        # plus 0.5 L reserve; 10.0 L reaches only the start of it.
+        import plan_fuel_authority as pfa
+        options = {'available': True, 'selected_plan': 'A', 'plan_a': {
+            'available': True, 'target_lap': 23, 'add_fuel_l': 5.0, 'fuel_at_stop_l': 1.0,
+            'remaining_crossings_after_stop': 2}}
+        args = dict(current_lap=20, avg_fuel_per_lap_l=2.9, effective_capacity_l=60.0, lap_dist_pct=0.2)
+        low = pfa.evaluate({'band': 'critical'}, options, fuel_level_l=10.0, **args)
+        self.assertEqual((low['allow_p0_pit_now'], low['override_reason']),
+                         (True, 'cannot_reach_selected_pit_window'))
+        high = pfa.evaluate({'band': 'critical'}, options, fuel_level_l=11.6, **args)
+        self.assertNotEqual(high['override_reason'], 'cannot_reach_selected_pit_window')
 
     def test_refuel_count(self):
         self.assertEqual(bridge.count_refuels({'a': _Event(30), 'b': _Event(0.0), 'c': _Event(0.5)}), 2)
@@ -370,6 +422,20 @@ class ContinuousLapRace(unittest.TestCase):
         plan = self.assert_plan_and_reachable_box(r)
         self.assertGreater(plan['options_snapshot']['current_lap'], 16)
 
+    def test_an_unmet_required_refuel_is_not_held(self):
+        before = bridge._driver_refuel_requirement
+        try:
+            bridge._driver_refuel_requirement = {
+                'race_instance_id': 'sub:%d' % ROAD.ROAD_ATLANTA_SUB_SESSION_ID,
+                'session_num': 0, 'refuels_required': 2}
+            _CONTINUOUS.pop(('lap', LAP_REACHABLE_ADD, True), None)
+            r = lap_race(LAP_REACHABLE_ADD)
+        finally:
+            bridge._driver_refuel_requirement = before
+            _CONTINUOUS.pop(('lap', LAP_REACHABLE_ADD, True), None)
+        self.assertEqual(r.logs_containing('REPEAT STOP HELD:'), [])
+        self.assertEqual(len(post_stop.post(r)), 1)
+
 
 class ContinuousTimedRace(unittest.TestCase):
     """Timed races have no BOX authority (fixed_target_authority: lap races only), so the Plan and
@@ -386,14 +452,29 @@ class ContinuousTimedRace(unittest.TestCase):
         r, driver_laps = timed_race(7.0, 2640, 0.6)
         plan, snapshot = self.only_plan(r)
         self.assertEqual((snapshot['current_lap'], snapshot['crossings_to_finish']), (16, driver_laps - 16 + 1))
-        self.assertGreaterEqual(snapshot['fuel_level_l'] + plan['set_fuel_l'], BURN * snapshot['crossings_to_finish'])
+        self.assertGreaterEqual(snapshot['fuel_level_l'] + plan['set_fuel_l'],
+                                BURN * (snapshot['crossings_to_finish'] - snapshot['lap_dist_pct']))
 
-    def test_amount_covers_the_upper_count_that_made_the_stop_necessary(self):
-        # forecast 11 crossings (reached with saving to spare), upper 12: f9a6af3 planned "set 1 L".
+    def test_a_shortage_only_on_the_upper_forecast_does_not_command_a_stop(self):
+        # finish +2.4 L on the real count; f9a6af3 planned 1 L, 1d25d43 planned 4 L.
         r, _ = timed_race(12.0, 2680, 0.9)
+        self.assertTrue(r.logs_containing('REPEAT STOP HELD:'))
+        self.assertEqual(post_stop.post(r), [])
+
+    def test_a_necessary_stop_adds_the_upper_distance_once(self):
+        r, driver_laps = timed_race(7.0, 2640, 0.2)
         plan, snapshot = self.only_plan(r)
-        self.assertEqual(snapshot['crossings_to_finish'], 12)
-        self.assertGreaterEqual(snapshot['fuel_level_l'] + plan['set_fuel_l'], BURN * 12)
+        central = driver_laps - 16 + 1
+        self.assertEqual((snapshot['crossings_to_finish'], snapshot['reserve_l']), (central, 0.5))
+        need = BURN * (central - snapshot['lap_dist_pct']) + BURN      # central distance + one upper lap
+        self.assertEqual(plan['set_fuel_l'], math.ceil(need - snapshot['fuel_level_l'] - 1e-9))
+
+    def test_no_stop_is_planned_on_the_final_lap(self):
+        for add, duration, offset in ((12.0, 2640, 0.6), (4.0, 2640, 0.6), (7.0, 2720, 0.9), (12.0, 2720, 0.9)):
+            with self.subTest(add=add, duration=duration):
+                r, driver_laps = timed_race(add, duration, offset)
+                for plan in post_stop.post(r):
+                    self.assertLess(plan['target_lap'], driver_laps)
 
     def test_reachable_shortage_is_held(self):
         r, _ = timed_race(TIMED_REACHABLE_ADD, 2640, 0.2)
@@ -403,6 +484,83 @@ class ContinuousTimedRace(unittest.TestCase):
     def test_premise_the_held_stop_would_be_planned_without_the_gate(self):
         r, _ = timed_race(TIMED_REACHABLE_ADD, 2640, 0.2, gate=False)
         self.assertEqual(len(post_stop.post(r)), 1)
+
+
+def full_distance_race(key, leader_lap_s, leader_offset, laps):
+    """25 laps of 108 s without a stop; the overall leader (other car) at its own pace."""
+    def frame(lap, pct, fuel, last, line, **kw):
+        t = 100.0 + (lap - 1 + pct) * ROAD.LAP_S
+        position = (t - 100.0) / leader_lap_s + leader_offset
+        leader_lap = int(position) + 1
+        return post_stop.rh.make_frame(
+            SessionTime=t, Lap=lap, LapDistPct=pct, FuelLevel=fuel, LapLastLapTime=last,
+            SessionLapsRemain=ROAD.LAPS_TOTAL - lap, SessionLapsTotal=ROAD.LAPS_TOTAL,
+            CarIdxLap=[lap, leader_lap, lap], CarIdxLapDistPct=[pct, position % 1.0, 0.05],
+            CarIdxLastLapTime=[108.0, leader_lap_s + (leader_lap % 5) * 0.01, 109.0], **kw)
+    return _replay(key, continuous_frames(frame, 1, laps, 60.0), ROAD.ROAD_ATLANTA_SESSION_INFO, True)
+
+
+class Acceptance(unittest.TestCase):
+    """Real poll replays: the telemetry authority, the canonical finish, the fuel judgement and the
+    milestone speech read one count (independently computed from the two paces)."""
+
+    def counts(self, r):
+        rows, notices, lap = {}, [], None
+        for b in r.broadcasts:
+            if b.get('type') == 'telemetry_live':
+                lap = b.get('lap')
+                fuel = (b.get('fuel_strategy') or {}).get('estimated_crossings_to_finish')
+                rows.setdefault(lap, set()).add(b.get('finish_crossings_authority'))
+                if fuel is not None:
+                    rows[lap].add(fuel)
+            elif b.get('type') == 'canonical_lifecycle_snapshot':
+                at = (b.get('current_facts') or {}).get('current_lap')
+                rows.setdefault(at, set()).add((b.get('finish') or {}).get('remaining_sf_crossings'))
+            elif b.get('trigger') == 'final_lap_notice':
+                notices.append((b.get('laps_remaining'), lap))
+        return rows, notices
+
+    def test_lead_lap_car_completes_every_lap(self):
+        # leader 107 s, 0.1 lap ahead: never a full lap ahead, so the driver runs all 25 laps.
+        rows, notices = self.counts(full_distance_race(('full', 107.0), 107.0, 0.1, 25))
+        for lap in range(5, 26):
+            self.assertEqual(rows[lap], {25 - lap + 1}, lap)
+        self.assertEqual([n for n, _ in notices], [5, 3, 2, 1])
+        self.assertIn(notices[-1][1], (24, 25), 'the final lap is announced as it starts, not a lap early')
+
+    def test_lapped_car_in_a_lap_race_finishes_after_the_leader(self):
+        # leader 100 s, 0.3 lap ahead: it finishes at 2470 s; the driver (108 s) next crosses at
+        # 23 x 108 = 2484 s, so the driver completes 23 laps. A full lap down from lap 10 on.
+        rows, notices = self.counts(full_distance_race(('lapped', 100.0), 100.0, 0.3, 23))
+        for lap in range(5, 10):
+            self.assertEqual(rows[lap], {25 - lap + 1}, lap)
+        for lap in range(10, 24):
+            self.assertEqual(rows[lap], {23 - lap + 1}, lap)
+        self.assertEqual(notices[-1][0], 1)
+        self.assertIn(notices[-1][1], (22, 23))
+
+    def test_a_shortage_in_the_last_two_laps_is_planned_before_the_final_lap(self):
+        # after the stop there is enough; 3 L disappear as lap 24 starts (about 5.2 L left, 5.8 L needed).
+        original = post_stop.rh.make_frame
+
+        def leaking(**kw):
+            if kw.get('Lap', 0) >= 24:
+                kw['FuelLevel'] = max(0.0, kw['FuelLevel'] - 3.0)
+            return original(**kw)
+        post_stop.rh.make_frame = leaking
+        _CONTINUOUS.pop(('lap', 12.0, True), None)
+        try:
+            r = lap_race(12.0)
+        finally:
+            post_stop.rh.make_frame = original
+            _CONTINUOUS.pop(('lap', 12.0, True), None)
+        plan = post_stop.post(r)[-1]
+        self.assertEqual((plan['decided_at_lap'], plan['target_lap']), (24, 24))
+        boxes = [b for b in r.by_trigger('strategy_plan_box_call') if b['decision_id'] == plan['decision_id']]
+        self.assertEqual(len(boxes), 1)
+        proof = boxes[0]['authority_proof']['fuel_inputs']
+        self.assertGreaterEqual(proof['fuel_level_l'] + plan['set_fuel_l'],
+                                proof['avg_fuel_per_lap_l'] * (2 - proof['lap_dist_pct']))
 
 
 if __name__ == '__main__':

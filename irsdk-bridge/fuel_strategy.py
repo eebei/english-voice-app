@@ -60,6 +60,18 @@ def _result(reason, available=False, required_fuel_l=None, margin_l=None,
 SAVE_MAX_RATIO = 0.07
 
 
+def stop_reserve_l(avg_fuel_per_lap_l, crossings, crossings_upper, base_l=RESERVE_L):
+    """Fuel a stop keeps beyond the central finish distance.
+
+    The larger of the operating reserve and the extra distance of the upper forecast -- never
+    their sum, so one uncertainty is not filled twice.
+    """
+    if not (_finite(avg_fuel_per_lap_l) and avg_fuel_per_lap_l > 0 and _finite(crossings)
+            and _finite(crossings_upper) and crossings_upper > crossings):
+        return base_l
+    return round(max(base_l, avg_fuel_per_lap_l * (crossings_upper - crossings)), 3)
+
+
 def repeat_stop_not_required(fuel_level_l, avg_fuel_per_lap_l, crossings,
                              crossings_upper=None, lap_dist_pct=None):
     """After a refuel: is a further fuel stop unnecessary because saving reaches the flag?
@@ -87,8 +99,12 @@ def evaluate_fuel_to_finish(
         estimated_crossings_to_finish,
         clean_laps_sampled,
         lifecycle_state,
-        previous_band):
+        previous_band,
+        lap_done_pct=None):
     """Evaluate liters-to-finish and a deduplicated warning candidate.
+
+    ``estimated_crossings_to_finish`` includes the lap being run. ``lap_done_pct`` (given when
+    evaluating mid-lap) removes the part of that lap already burnt.
 
     Bands:
       safe     margin >= 0.5 L
@@ -120,7 +136,8 @@ def evaluate_fuel_to_finish(
         return _result(
             'insufficient_clean_laps', previous_band=previous_band)
 
-    required = avg_fuel_per_lap_l * estimated_crossings_to_finish
+    done = lap_done_pct if _finite(lap_done_pct) and 0.0 <= lap_done_pct <= 1.0 else 0.0
+    required = avg_fuel_per_lap_l * (estimated_crossings_to_finish - done)
     margin = fuel_level_l - required
     if margin >= RESERVE_L:
         band = SAFE

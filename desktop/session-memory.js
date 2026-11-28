@@ -645,6 +645,28 @@
     }
   }
 
-  return { isCurrentRecallQuestion, debriefFingerprint, historicalRequest, recallRace, compactRaceRecord, personalPastRecord, normalizeTrack:normTrack,matchesIdentity, selectPrevious, answerHistoricalWeather, answerPreviousFuel, briefingFacts, briefingLine, strategyFuelEvidence, fuelPlanningEvidence, fuelPlanningEstimate, strategyLapEvidence, isFreshRecord,
+  // 監督 2026-11-27：本人finishの後は現在のライブ値ではなく、このレースの保存結果で燃料の振り返りに答える。
+  //   保存結果（race summary）は本人finishで作られる。他レース・次戦・設定の依頼は対象外（null）。
+  function currentRaceFinishAnswer(history, identity, sessionNum, text, lang) {
+    const raw = String(text || '');
+    if (!/燃料|ガソリン|ガス欠|残量|fuel/i.test(raw)) return null;
+    if (/前回|昨日|前の?レース|前戦|次(?:の|回)?(?:の)?レース|設定|セットして|last race|previous|yesterday|next race|set /i.test(raw)) return null;
+    const race = identity && identity.currentRaceInstanceId, cust = finite(identity && identity.custId);
+    if (!race || cust === null) return null;
+    const record = (Array.isArray(history) ? history : []).filter(r => r && !r.deleted && !r.disputed && r.race_instance_id === race
+      && finite(r.custId ?? r.cust_id) === cust && (!Number.isInteger(r.sessionNum) || r.sessionNum === sessionNum)
+      && norm(r.sessionType ?? r.session_type) === 'race').slice(-1)[0];
+    if (!record) return null;
+    const ja = isJP(lang), s = compactRaceRecord(record), left = s.fuel_at_finish_l, avg = finite(record.avgFuelPerLap);
+    const adds = s.pits.filter(p => p.fuel_added_l !== null && p.fuel_added_l >= 0.5);
+    const parts = [left !== null ? (ja ? `このレースのゴール時の残量は${left.toFixed(2)}L。` : `Fuel left at the flag: ${left.toFixed(2)} L. `)
+      : (ja ? 'このレースのゴール時の残量は記録できていない。' : 'Fuel at the flag was not recorded. ')];
+    if (avg !== null && avg > 0) parts.push(ja ? `平均消費は${avg.toFixed(2)}L/周。` : `Average use ${avg.toFixed(2)} L per lap. `);
+    parts.push(adds.length ? (ja ? `給油は${adds.map(p => (Number.isInteger(p.entry_lap) ? `${p.entry_lap}周目の入庫で` : '') + `残量が${p.fuel_added_l.toFixed(1)}L増えた`).join('、')}。`
+      : adds.map(p => `Stop${Number.isInteger(p.entry_lap) ? ` on lap ${p.entry_lap}` : ''} added ${p.fuel_added_l.toFixed(1)} L net.`).join(' '))
+      : (ja ? '給油の記録はない。' : 'No refuel recorded.'));
+    return parts.join('').trim();
+  }
+  return { currentRaceFinishAnswer, isCurrentRecallQuestion, debriefFingerprint, historicalRequest, recallRace, compactRaceRecord, personalPastRecord, normalizeTrack:normTrack,matchesIdentity, selectPrevious, answerHistoricalWeather, answerPreviousFuel, briefingFacts, briefingLine, strategyFuelEvidence, fuelPlanningEvidence, fuelPlanningEstimate, strategyLapEvidence, isFreshRecord,
     setupComparison, setupComparisonLine, attachSetupDeclaration, mergeRaceRecord, persistRaceRecord };
 }));
