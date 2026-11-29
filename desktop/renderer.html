@@ -4445,7 +4445,7 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
       }
       if(_pitAnswer||_referenceJudgeBuffering)continue;
       if(_pitFollowUp)continue; // Inspect the full reply before any sentence reaches an output. // No speculative consent/body reaches speech or UI.
-      if(!_raceIsOver && !truthBlocked && responseAuthority!=='deterministic' && selMode==='race' && iracingLive && (hasTelemetryOwnedVehicleClaim(typeof _toolMask==='function'?_toolMask(full):full, true, _pitCompareNumbers)||(_pitCompareNumbers&&window.PitwallPitStrategyCompare.hasUncoveredPositionClaim(full,_pitCompareNumbers))||(_pitCompareAtRequest&&_pitCompareAtRequest.valid&&window.PitwallPitStrategyCompare.hasUnobservedClearClaim(full,_pitCompareAtRequest.packet)))){
+      if(!_raceIsOver && !truthBlocked && responseAuthority!=='deterministic' && selMode==='race' && iracingLive && (hasTelemetryOwnedVehicleClaim(full, true, _pitCompareNumbers)&&(typeof _toolMask!=='function'||hasTelemetryOwnedVehicleClaim(_toolMask(full), true, _pitCompareNumbers))||(_pitCompareNumbers&&window.PitwallPitStrategyCompare.hasUncoveredPositionClaim(full,_pitCompareNumbers))||(_pitCompareAtRequest&&_pitCompareAtRequest.valid&&window.PitwallPitStrategyCompare.hasUnobservedClearClaim(full,_pitCompareAtRequest.packet)))){
         truthBlocked=true;
         truthFallback=telemetryTruthFallback(lastTelemetry, latestUserText, isJP);
         if(typeof noteFailureReply==='function') noteFailureReply('discarded','llm',{reason:'truth_gate',reply:truthFallback,turn_id:_turn&&_turn.turnId});
