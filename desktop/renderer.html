@@ -11505,15 +11505,23 @@ function buildFuelAuthorityNote(isJ){
     ['session_fuel_limit_ratio',Number(lastFuelCapacityContext?.session_fuel_limit_ratio),v=>v>0&&v<=1],
     ['confirmed_bop_tank_capacity_l',Number(loadConfirmedFuelCapacity()),v=>v>0]
   ];
-  const facts=pairs.filter(([,v,ok])=>Number.isFinite(v)&&ok(v)).map(([k,v])=>`${k}=${v}`);
+  // R-B314-7：本人finishの後は、走行中の燃料量・残り周回・必要量・余裕を渡さない（振り返りの根拠は保存結果）。容量と安全・話し方の契約は残す。
+  const finished=!!(typeof currentRaceFinishRecord==='function'&&currentRaceFinishRecord());
+  const facts=pairs.filter(([k,v,ok])=>Number.isFinite(v)&&ok(v)&&!(finished&&/^(?:current_fuel_l|calculation_reference_|authoritative_laps_to_finish)/.test(k))).map(([k,v])=>`${k}=${v}`);
   // Owner 2026-11-29：今回の許可容量が未取得なら、過去の記録・申告・物理容量を当日の上限にしない。出所を付ける。
   if(!(Number(lastFuelCapacityContext?.effective_fuel_capacity_l)>0)){
     facts.push('effective_session_fuel_capacity=unavailable');
     if(Number(loadConfirmedFuelCapacity())>0) facts.push('confirmed_bop_tank_capacity_source='+(typeof fuelCapacityConfirmedSource!=='undefined'&&Number.isFinite(fuelCapacityConfirmedThisSession)&&fuelCapacityConfirmedSource==='driver_explicit'?'driver_reported_this_session':'previous_record')+'_provisional');
   }
-  const body=(facts.length?facts.join(' / '):'no_authoritative_fuel_solution')+(calc?.source_valid?' / fuel_calculation_role=reference / calculation_age_s='+calc.age_s+' / calculation_source_frame='+calc.calculation_source.source_frame_sequence:'');
+  const body=(facts.length?facts.join(' / '):'no_authoritative_fuel_solution')+(calc?.source_valid&&!finished?' / fuel_calculation_role=reference / calculation_age_s='+calc.age_s+' / calculation_source_frame='+calc.calculation_source.source_frame_sequence:'');
   const sharedSafetyJP='\n全キャラクター共通安全契約：安全問題や車両異常ではタイム回復やプッシュを促さず、まず状態確認と安全な継続可否を尋ねる。見えていない事故やスピンを「把握していた」と言わない。';
   const sharedSafetyEN='\nShared safety contract for every engineer: for safety or vehicle trouble, verify condition and whether continuing is safe before discussing pace recovery. Never claim to have observed an incident or spin that telemetry did not establish.';
+  const tone=isJ&&sel==='LunaJP'
+    ? '\nLunaは女性の自然な標準語を徹底する。' : '';
+  // finish後は走行中の計算の指示（残り周回の権威データ待ち等）を渡さない。
+  if(finished) return isJ
+    ? `\n\n━━ 燃料（このレースは本人ゴール済み）━━\n${body}\n走行中の燃料量・残り周回・必要量・ピット指示は成立しない。燃料の数値は保存結果の記録を根拠にし、記録に無い値は推定と明示する。`+sharedSafetyJP+tone
+    : `\n\n━━ FUEL (this race is finished for the driver) ━━\n${body}\nLive fuel, laps to go, required fuel and pit instructions no longer apply. Quote fuel figures from the saved result and mark anything not recorded as an estimate.`+sharedSafetyEN;
   return isJ
     ? `\n\n━━ 燃料戦略・最優先権威契約 ━━\n${body}\n`
       +'current_fuel_lとauthoritative_laps_to_finishだけが現在観測。calculation_reference_*は元計算の参考値であり、calculation_age_sとsource frameを併記し、現在の必要量・余裕・実行許可へ昇格するな。タンク容量はeffective_session_fuel_capacity_lを最優先する。それが無い時（effective_session_fuel_capacity=unavailable）は、confirmed_bop_tank_capacity_lを出所つきの暫定値としてだけ述べ、今回の上限と断定するな。physical_tank_capacity_lを今回の上限にするな。'

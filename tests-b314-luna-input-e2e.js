@@ -65,8 +65,8 @@ const ASKS = ['燃料を節約したい。どこで抑える？', '残り周回�
     const h = H.boot({ root: ROOT, chatForward: srv.url, localStorage: { pw_auth_user: { id: 'u1' }, pw_auth_token: 'tok-u1' }, user: { id: 'u1', isMember: true, displayName: 'T' } });
     await h.sleep(300);
     h.enterRace({ race: RID, track: 'Sebring International Raceway', car: 'Mercedes-AMG GT3 2020' }); h.set('voiceOn', true);
-    let fuel = 40; const send = () => { h.raceSnap({ race: RID, lap: 10, fuel }); h.bridge({ type: 'telemetry_live', lap: 10, fuel, cust_id: 7, session_type: 'Race', session_num: 2, track: 'Sebring International Raceway', car_model: 'Mercedes-AMG GT3 2020', on_track: true, on_pit_road: false, race_instance_id: RID }); };
-    send(); const feed = setInterval(() => { fuel -= 0.05; try { send(); } catch (e) {} }, 700);
+    let fuel = 40; const send = () => h.live({ lap: 10, fuel, cust_id: 7, session_type: 'Race', track: 'Sebring International Raceway', car_model: 'Mercedes-AMG GT3 2020', on_track: true, on_pit_road: false }, { race: RID, lap: 10, fuel });
+    send(); const feed = setInterval(() => { fuel -= 0.05; send().catch(() => {}); }, 700);
     const ask = async (text, reply) => { await finishAudio(h, 2); srv.queueReply(text, reply); const before = srv.captured().length; await h.say(text); await h.sleep(500); await finishAudio(h, 6);
       const c = srv.captured().slice(before).find(x => lastText(x) === text) || null;
       const spoken = h.diag(/UTTERANCE_FINAL/).filter(t => /outcome=spoken/.test(t)).slice(-3).map(t => (t.match(/tts_text="([^"]*)"/) || [])[1]).join(' | ');

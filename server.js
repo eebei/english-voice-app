@@ -1524,7 +1524,9 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
       // whether this request's raceContext was accepted.
       const built = buildSystem({ ...req.body, raceContextModern: _raceContextModern,
         liveData: _postFinish ? withoutRacingFuel(req.body.liveData) : req.body.liveData,
-        raceContext: _postFinish && _raceContext ? { ..._raceContext, calculation_references: {}, active_plan: null } : _raceContext });
+        raceContext: _postFinish && _raceContext ? { ..._raceContext, calculation_references: {}, active_plan: null,
+          // finish後の燃料量・残り周回は走行中の値。振り返りの根拠は保存結果（profileNoteの記録）。
+          current_facts: { ..._raceContext.current_facts, fuel_level_l: null, finish: { available: false, remaining_sf_crossings: null } } } : _raceContext });
       if (built) {
         system = [
           { type: 'text', text: built.prefix, cache_control: { type: 'ephemeral' } }

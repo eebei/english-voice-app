@@ -149,6 +149,8 @@ const M = [
   ['FW187', 'desktop/renderer.html', "    noteFailureFollowUp(text);\n", "", 'deadend', "後続の発話を結び付けない"],
   ['FW188', 'irsdk-bridge/analyze_debug_corpus.py', "        if isinstance(tagged, dict):", "        if False:", 'deadend', "解析が構造タグを読まない"],
   ['FW189', 'irsdk-bridge/analyze_debug_corpus.py', "        if entry['uid'] in seen or entry['text'] in tagged_replies:", "        if False:", 'deadend', "同じ失敗を二重に数える"],
+  ['FW190', 'desktop/renderer.html', "&&!(finished&&/^(?:current_fuel_l|calculation_reference_|authoritative_laps_to_finish)/.test(k))", "", 'finreview', "finish後も走行中の燃料の値をAIへ渡す"],
+  ['FW191', 'server.js', "          current_facts: { ..._raceContext.current_facts, fuel_level_l: null, finish: { available: false, remaining_sf_crossings: null } } } : _raceContext });", "          } : _raceContext });", 'finreview', "finish後も現在の燃料量と残り周回をAIへ渡す"],
   ['FW169', 'desktop/renderer.html', "      if(!_raceIsOver && !truthBlocked && responseAuthority", "      if(!truthBlocked && responseAuthority", 'finreview', "finish後の振り返りの返答を走行中の事実の検査で差し替える"],
   ['FW170', 'desktop/renderer.html', "    if(typeof _savedReview!=='undefined'&&_savedReview)return _replyScopeBinding;   // 会話の範囲（同じレース・session・時間内）だけを守る\n", "", 'finreview', "finish後の返答を走行中の値に束縛して破棄する"],
   ['FW171', 'desktop/renderer.html', "  if(auxAtRequest&&auxAtRequest.saved_review===true) return true;", "", 'finreview', "finish後の返答を走行中の順位・GAPと照合して破棄する"],

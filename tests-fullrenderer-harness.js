@@ -108,7 +108,7 @@ function boot(opts = {}) {
   };
   // 実wire：Bridgeの 'connected' と 'canonical_lifecycle_snapshot' を、実 irBridge.onmessage へそのまま渡す（cacheの世代もrenderer自身が管理）。
   const seqs = {}; let curEpoch = null;
-  api.raceSnap = ({ race, driver = 7, epoch = 'epoch-a', frame = 10, session = 2, decision = null, lap = 20, fuel = null }) => {
+  api.raceSnap = ({ race, driver = 7, epoch = 'epoch-a', frame = 10, session = 2, decision = null, lap = 20, fuel = null, calc = null }) => {
     const sock = state.sockets[state.sockets.length - 1];
     const send = msg => sock.onmessage({ data: JSON.stringify(msg) });
     const seq = (seqs[epoch] || 0) + 1; seqs[epoch] = seq;
@@ -117,6 +117,7 @@ function boot(opts = {}) {
     s.current_facts.current_lap = lap;
     if (fuel !== null) s.current_facts.fuel_level_l = fuel;
     if (driver !== null) s.continuity.stable_scope = { race_instance_id: race, session_num: session, driver_id: driver };
+    if (calc !== null) s.recommendations.fuel_strategy = { value: calc, calculation_source: { source_frame_sequence: s.source_frame.sequence, session_time_s: s.source_frame.session_time_s } };
     if (curEpoch !== epoch) { send({ type: 'connected', schema_version: 1, bridge_process_epoch: epoch }); curEpoch = epoch; }
     send(s);
     return s;
@@ -132,6 +133,11 @@ function boot(opts = {}) {
   };
   // Bridgeからのwebsocketメッセージを、実 irBridge.onmessage へそのまま渡す。
   api.bridge = async (msg) => { const sock = state.sockets[state.sockets.length - 1]; if (!sock || typeof sock.onmessage !== 'function') throw new Error('no bridge onmessage'); await sock.onmessage({ data: JSON.stringify(msg) }); };
+  // 実Bridgeと同じく、telemetry_live は直前の canonical snapshot と同じ照合番号を持つ（無いと画面側が捨てる）。
+  api.live = async (msg, snap) => { const s = api.raceSnap(snap);
+    await api.bridge({ type: 'telemetry_live', race_instance_id: s.race_instance_id, session_num: s.session_num, bridge_process_epoch: s.bridge_process_epoch,
+      canonical_snapshot_id: s.snapshot_id, canonical_snapshot_sequence: s.snapshot_sequence, source_frame_sequence: s.source_frame.sequence, ...msg });
+    return s; };
   api.say = async (text, source = 'typed') => {
     w.document.getElementById('chat-input').value = text;
     await w.sendMsg(source);

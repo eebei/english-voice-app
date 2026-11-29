@@ -33,8 +33,8 @@ const tags = (h, tag) => h.diag(new RegExp('^\\[' + tag + '\\] ')).map(t => JSON
     const h = H.boot({ root: ROOT, chatForward: srv.url, localStorage: { pw_auth_user: { id: 'u1' }, pw_auth_token: 'tok-u1' }, user: { id: 'u1', isMember: true, displayName: 'T' } });
     await h.sleep(300);
     h.enterRace({ race: RID, track: 'Sebring International Raceway', car: 'Mercedes-AMG GT3 2020' }); h.set('voiceOn', true);
-    let fuel = 40; const send = () => { h.raceSnap({ race: RID, lap: 10, fuel }); h.bridge({ type: 'telemetry_live', lap: 10, fuel, cust_id: 7, session_type: 'Race', session_num: 2, track: 'Sebring International Raceway', car_model: 'Mercedes-AMG GT3 2020', on_track: true, on_pit_road: false, race_instance_id: RID }); };
-    send(); const feed = setInterval(() => { fuel -= 0.01; try { send(); } catch (e) {} }, 700);
+    let fuel = 40; const send = () => h.live({ lap: 10, fuel, cust_id: 7, session_type: 'Race', track: 'Sebring International Raceway', car_model: 'Mercedes-AMG GT3 2020', on_track: true, on_pit_road: false }, { race: RID, lap: 10, fuel });
+    send(); const feed = setInterval(() => { fuel -= 0.01; send().catch(() => {}); }, 700);
     const ask = async (text, reply) => {
       await finishAudio(h, 3); if (reply !== undefined) srv.queueReply(text, reply);
       const s0 = spokenAll(h).length, f0 = tags(h, 'FAILURE_REPLY').length, u0 = tags(h, 'FAILURE_FOLLOWUP').length, c0 = srv.captured().length;

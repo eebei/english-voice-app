@@ -96,8 +96,12 @@ const FACTS = ['ゴールの時、燃料どれくらい残ってた？', '平均
       const h = H.boot({ root: ROOT, chatForward: srv.url, localStorage: { pw_auth_user: { id: 'u1' }, pw_auth_token: 'tok-u1' }, user: { id: 'u1', isMember: true, displayName: 'T' } });
       await h.sleep(300);
       h.enterRace({ race: RID, track: 'Sebring International Raceway', car: 'Mercedes-AMG GT3 2020' }); h.set('voiceOn', true);
-      await h.bridge({ type: 'telemetry_live', lap: 24, fuel: 0.68, cust_id: 7, session_type: 'Race', session_num: 2, track: 'Sebring International Raceway', car_model: 'Mercedes-AMG GT3 2020', on_track: true, on_pit_road: false, race_instance_id: RID,
-        fuel_strategy: { avg_fuel_per_lap: 3.78, required_fuel_l: 15.1, margin_l: -14.4, add_fuel_l: 14.4, estimated_crossings_to_finish: 4, fuel_band: 'critical', pit_required: true } });
+      // 走行中の燃料の計算（本人finish直前の不足の値）を、照合番号つきの実際の受信と canonical の計算として届ける。
+      const calc = { avg_fuel_per_lap: 3.78, strict_clean_avg_fuel_per_lap: 3.78, strict_clean_laps_sampled: 8, clean_laps_sampled: 8, measured_laps_sampled: 8, fuel_sample_basis: 'pit_excluded_measured',
+        required_fuel_l: 15.1, margin_l: -14.4, add_fuel_l: 14.4, estimated_crossings_to_finish: 4, fuel_band: 'critical', pit_required: true };
+      const live = fuel => h.live({ lap: 24, fuel, cust_id: 7, session_type: 'Race', track: 'Sebring International Raceway', car_model: 'Mercedes-AMG GT3 2020', on_track: true, on_pit_road: false, position: 5, gap_ahead: 2.4, gap_behind: 1.1, fuel_strategy: calc }, { race: RID, lap: 24, fuel, calc });
+      await live(0.68);
+      ck(mode + ' R7-0 検査の走行中の値が画面に届いている（空の確認にしない）', h.w.eval('lastTelemetry&&lastTelemetry.fuel_strategy&&lastTelemetry.fuel_strategy.required_fuel_l') === 15.1, h.w.eval('JSON.stringify(lastTelemetry&&lastTelemetry.fuel_strategy)'));
       await h.bridge({ type: 'session_summary', is_race: true, session_type: 'Race', event_type: 'Race', race_instance_id: RID, session_num: 2, cust_id: 7, track: 'Sebring International Raceway', car_model: 'Mercedes-AMG GT3 2020', checker_fuel_l: 0.68, avg_fuel_per_lap: 3.78, strict_clean_avg_fuel_per_lap: 3.78, strict_clean_laps_sampled: 8, completed_laps: 23, total_laps: 23, pit_events: [{ fuel_added_l: 36.83, entry_lap: 11, exit_lap: 12 }] });
       // race＝レース画面のまま（自動の振り返り開始は止める）。debrief＝実際に自動開始する質問票が開いた状態。
       if (mode === 'race') h.set('autoDebriefStarted', true);
@@ -106,8 +110,8 @@ const FACTS = ['ゴールの時、燃料どれくらい残ってた？', '平均
       ck(mode + ' R7-S 画面の状態が想定どおり', h.w.eval('selMode') === mode && h.w.eval('!!(evidenceDebrief&&evidenceDebrief.active)') === (mode === 'debrief'), { m: h.w.eval('selMode'), d: h.w.eval('!!(evidenceDebrief&&evidenceDebrief.active)') });
       // 実機と同じく、ゴール後も走行中の受信が続く（惰性周回で燃料は減り、レース状態は毎秒更新される）。
       let coast = 5.0;
-      h.raceSnap({ race: RID, lap: 24, fuel: coast });
-      const feed = setInterval(() => { coast = Math.max(0.2, coast - 0.07); try { h.raceSnap({ race: RID, lap: 24, fuel: coast }); h.bridge({ type: 'telemetry_live', lap: 24, fuel: coast, cust_id: 7, session_type: 'Race', session_num: 2, track: 'Sebring International Raceway', car_model: 'Mercedes-AMG GT3 2020', on_track: true, on_pit_road: false, race_instance_id: RID, position: 5, gap_ahead: 2.4, gap_behind: 1.1 }); } catch (e) {} }, 700);
+      await live(coast);
+      const feed = setInterval(() => { coast = Math.max(0.2, coast - 0.07); live(coast).catch(() => {}); }, 700);
       for (const [i, q] of CONSULT.entries()) {
         const reply = '相談その' + (i + 1) + '。' + REPLIES[i % REPLIES.length];
         srv.queueReply(q, reply);
@@ -121,7 +125,7 @@ const FACTS = ['ゴールの時、燃料どれくらい残ってた？', '平均
         const system = srv.system().slice(before), live = body.liveData || {};
         ck(mode + ' R7-' + (i + 1) + 'b 根拠は保存結果。走行中の燃料の値と入庫の前提は渡さない',
           body.postFinishReview === true && /fuel_at_finish_l=0\.68/.test(body.profileNote || '') && live.fuel_strategy == null && live.strategy_options == null
-          && /fuel_at_finish_l=0\.68/.test(system) && !/15\.1L|-14\.4|14\.4L/.test(system), { post: body.postFinishReview, live: live.fuel_strategy, hit: (system.match(/.{0,60}(15\.1|14\.4).{0,40}/) || [])[0], note: /fuel_at_finish_l=0\.68/.test(system) });
+          && /fuel_at_finish_l=0\.68/.test(system) && !/15\.1|14\.4|calculation_reference_[a-z_]+=|authoritative_laps_to_finish=|current_fuel_l=|残り周回の権威データ待ち|チェッカーまでの自車S\/F通過 \d|】燃料 [\d.]+L/.test(system), { post: body.postFinishReview, live: live.fuel_strategy, hit: (system.match(/.{0,60}(15\.1|14\.4|calculation_reference_[a-z_]+=|authoritative_laps_to_finish=|current_fuel_l=|残り周回の権威データ待ち|チェッカーまでの自車S\/F通過 \d|】燃料 [\d.]+L).{0,40}/) || [])[0], note: /fuel_at_finish_l=0\.68/.test(system) });
       }
       for (const [i, q] of FACTS.entries()) {
         const r = await ask(h, q);
