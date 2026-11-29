@@ -714,6 +714,7 @@ h2.sec-title{font-size:clamp(28px,4vw,42px);font-weight:800;line-height:1.1;marg
 <script src="qualify-phase.js"></script>
 <script src="fuel-finish.js"></script>
 <script src="failure-reply.js"></script>
+<script src="tool-evidence.js"></script>
 <script src="strategy-playbook.js"></script>
 <script src="fuel-plan-guard.js"></script>
 <script src="fuel-safety-override-guard.js"></script>
@@ -3059,7 +3060,7 @@ async function sendMsg(inputSource, entry){
   pushMsg({role:'user',content:text});
   turns++; sessionMsgCount++;
   try{const _mute=noteDriverMute(text);if(_mute.closeTurn){diagnosticLog('DRIVER_MUTE','turn_closed (ack only)');return;}}catch(e){diagnosticLog('DRIVER_MUTE','error '+String(e&&e.message||e));}   // 戦略の自発コールを止める（安全・依頼した通知・質問への返答は止めない）。停止だけの発話は受領1回でターンを閉じる
-  try{if(noteRaceRulesTurn(text).closeTurn){diagnosticLog('RACE_RULES','turn_closed (deterministic reply)');return;}}catch(e){diagnosticLog('RACE_RULES','error '+String(e&&e.message||e));}
+  try{if(!(typeof window!=='undefined'&&window.PitwallToolEvidence?.needsTool(text))&&noteRaceRulesTurn(text).closeTurn){diagnosticLog('RACE_RULES','turn_closed (deterministic reply)');return;}}catch(e){diagnosticLog('RACE_RULES','error '+String(e&&e.message||e));}
   // Every driver turn enters the same memory search before intent-specific
   // handlers or the LLM. Individual features no longer decide whether Luna
   // remembers; they only decide how the retrieved evidence is consumed.
@@ -3100,6 +3101,9 @@ async function sendMsg(inputSource, entry){
   //   走行中の値・Planを前提にする定型回答へは渡さない（定型は保存値をそのまま尋ねる短い問いだけ。迷ったら会話）。
   const _finishRecord=typeof currentRaceFinishRecord==='function'?currentRaceFinishRecord():null;
   const _afterFinish=!!(_finishRecord&&!window.PitwallSessionMemory.isPastRaceRecall(text));
+  // B314 Tool Use：仮定の燃料比較・番号で指した車のペース・給油設定の案は、現在値の定型回答で終わらせず会話（ツール）へ。
+  //   ピット操作の申告・指示（priority）は従来の経路のまま。
+  const _toolTurn=!_afterFinish&&!priorityDriverIntent&&driverIntent.kind!=='command'&&!!(typeof window!=='undefined'&&window.PitwallToolEvidence?.needsTool(text));
   if(!_afterFinish && !priorityDriverIntent && /(?:運転|走り|ドライビング).{0,8}(?:分析|スタイル|改善|アドバイス)|driving style|analyse my driving|analyze my driving/i.test(text)){
     const result=window.PitwallDrivingStyleV1.compare(lastTelemetry?.driving_style,drivingStyleReferences());
     const reply=window.PitwallDrivingStyleV1.format(result,isJapaneseEngineer()?'ja':'en');
@@ -3136,7 +3140,7 @@ async function sendMsg(inputSource, entry){
     usageCount(inputSource==='ptt'?'ptt':'typed');
     return;
   }
-  if(!_afterFinish && !priorityDriverIntent && typeof handleRelativePaceQuestion==='function' && handleRelativePaceQuestion(text)){
+  if(!_afterFinish && !_toolTurn && !priorityDriverIntent && typeof handleRelativePaceQuestion==='function' && handleRelativePaceQuestion(text)){
     usageCount(inputSource==='ptt'?'ptt':'typed');
     return;
   }
@@ -3201,7 +3205,7 @@ async function sendMsg(inputSource, entry){
     Number(lastTelemetry.session_num),text,isJapaneseEngineer()?'ja':'en');
   // finish後にローカルの経路で処理するのは、保存値の事実確認、受領の返事、記録の削除だけ。
   const _finishLocalOnly=/^(?:了解(?:です)?|わかった|分かった|オーケー|OK|copy|roger|understood)[。.!！\s]*$|(?:記録|記憶|データ|振り返り).{0,12}(?:削除|消して|忘れて)|(?:delete|forget|erase)\b.{0,30}\b(?:record|memory|race|debrief)/i.test(text.trim());
-  const _routedIntent = _finishReview||(_afterFinish&&!_finishLocalOnly) ? null
+  const _routedIntent = _finishReview||_toolTurn||(_afterFinish&&!_finishLocalOnly) ? null
     : (selMode==='race' && iracingLive && lastTelemetry
     && localRouterAvailable && !(typeof effectiveRaceFormat==='function' && effectiveRaceFormat(lastTelemetry)?.corrected && !window.PitwallPitStrategyCompare.isRetrospectivePitQuestion(text) && /ピット|給油|燃料|残り.*周|あと.*周/.test(text)))
     ? window.PitwallLocalIntentRouter.route({
@@ -4035,6 +4039,11 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
   //   （strategy-state-projection.js round6で新設）はこの境界のみを見る。
   //   domain-dependent（Plan/fuel/pit言及あり）の時は、この新kindを使わず
   //   round5のcritical_context AND構成を一切変更しない。
+  // B314 Tool Use：ツールの根拠がある返答は、送信時点の燃料の見積り（短時間の自然な消費は許し、給油・Plan・ピットの変化は破棄）に束縛する。
+  let _toolEvidence=null;
+  const _toolAsk=!!(!_savedReview&&typeof window!=='undefined'&&window.PitwallToolEvidence?.needsTool(_replyInputText));
+  const _toolEstimateBinding=_toolAsk?strategyProjection.binding('fuel_estimate'):null;
+  const _toolMask=t=>_toolEvidence?window.PitwallToolEvidence.mask(t,_toolEvidence):t;
   const _replyMemoryRefAtRequest=typeof activeMemoryBrainTurn!=='undefined'&&activeMemoryBrainTurn?.memoryRef?JSON.parse(JSON.stringify(activeMemoryBrainTurn.memoryRef)):null;
   const _replyCriticalBinding=strategyProjection.binding('critical_context');
   const _conversationSnapshot=canonicalLifecycleCache.current();
@@ -4119,6 +4128,7 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
   };
   const _replyContentBindingFor=(text)=>{
     if(_referenceJudgeBuffering)return strategyProjection.bindAll([_judgeProposalBindingAtRequest,_replyCriticalBinding]);
+    if(typeof _toolEvidence!=='undefined'&&_toolEvidence&&_toolEstimateBinding)return strategyProjection.bindAll([_toolEstimateBinding,_replyCriticalBinding]);
     if(typeof _savedReview!=='undefined'&&_savedReview)return _replyScopeBinding;   // 会話の範囲（同じレース・session・時間内）だけを守る
     const _textIsNonCurrent=_isConcretelyNonCurrentText(text);
     if(_chunkRequiresCriticalFence(String(text))||(_replyDomainBinding&&!_textIsNonCurrent)){
@@ -4203,9 +4213,10 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
     // STR-001：このrequestに載せた計算パケットを凍結する（返答の数値検査も同じパケットに対して行う）。
     //   戦略相談（質問・Driverの意見・その直後の2発話）の時だけ載せる。それ以外のchatには載せない（費用・キャッシュ・Truth Gateの範囲を相談に限る）。
     const _raceIsOver=!!(typeof _savedReview!=='undefined'&&_savedReview);   // 本人finish後はピット計算の回答を作らない
-    let _pitAnswer = !_raceIsOver&&window.pitCalculatedQuestion?.(latestUserText)===true;
-    const _pitFollowUp = !_raceIsOver&&window.pitCalculationFollowUp?.(latestUserText)===true;
-    let _pitConsulting=!_raceIsOver&&(pitCompareConsultingNow(latestUserTextForPitCompare())||_pitAnswer||_pitFollowUp);
+    const _noPitCalc=_raceIsOver||!!(typeof _toolAsk!=='undefined'&&_toolAsk);
+    let _pitAnswer = !_noPitCalc&&window.pitCalculatedQuestion?.(latestUserText)===true;
+    const _pitFollowUp = !_noPitCalc&&window.pitCalculationFollowUp?.(latestUserText)===true;
+    let _pitConsulting=!_noPitCalc&&(pitCompareConsultingNow(latestUserTextForPitCompare())||_pitAnswer||_pitFollowUp);
     // 初版の暫定上限：戦略相談は1 Driverターンにつきwith-packetのLLM実行1回。同じターンの2回目以降はパケットを載せない（従来経路）。周回更新はローカル計算でLLMを呼ばない。
     if(_pitConsulting){
       const L=pitCompareState.llm;
@@ -4259,6 +4270,7 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
       chatBody.liveData=withoutRacingFuel(chatBody.liveData);
       chatBody.profileNote+=window.PitwallSessionMemory.currentRaceFinishNote(_finishedRecord,isJapaneseEngineer()?'ja':'en');
     }
+    if(typeof _toolAsk!=='undefined'&&_toolAsk&&!_judgeTransportV1&&!chatBody.no_numbers){ chatBody.toolUse=true; chatBody.toolData=buildToolData(); }
     if(_judgeTransportV1){
       chatBody.judgeTransport='v1';
       chatBody.pendingJudgment={decision_id:_judgePendingAtRequest.decision_id, request_id:_judgeRequestId};
@@ -4281,6 +4293,11 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
     if(!res.ok){ clearTimeout(fetchTimer); throw new Error('http '+res.status); }
     const responseAuthority = res.headers.get('X-Pitwall-Authority') || 'llm';
     const responseIntent = res.headers.get('X-Pitwall-Intent') || '';
+    if(typeof _toolAsk!=='undefined'&&_toolAsk&&window.PitwallToolEvidence){
+      _toolEvidence=window.PitwallToolEvidence.parse(res.headers.get('X-Pitwall-Tool-Evidence'),
+        {race_instance_id:lastTelemetry&&lastTelemetry.race_instance_id,session_num:Number(lastTelemetry&&lastTelemetry.session_num)},Date.now(),b=>atob(b));
+      diagnosticLog('TOOL_USE',JSON.stringify({asked:true,evidence:!!_toolEvidence,tools:_toolEvidence?_toolEvidence.tools:[]}));
+    }
     // ★2026-10-08 WO013途中レビュー差戻し：opt-inしたのはこちらの意思だが、
     //   実際にNDJSON構造化transportで答えたかどうかはサーバのresponseで
     //   negotiateする（deterministic guardはstream req.body.streamでも常に
@@ -4428,7 +4445,7 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
       }
       if(_pitAnswer||_referenceJudgeBuffering)continue;
       if(_pitFollowUp)continue; // Inspect the full reply before any sentence reaches an output. // No speculative consent/body reaches speech or UI.
-      if(!_raceIsOver && !truthBlocked && responseAuthority!=='deterministic' && selMode==='race' && iracingLive && (hasTelemetryOwnedVehicleClaim(full, true, _pitCompareNumbers)||(_pitCompareNumbers&&window.PitwallPitStrategyCompare.hasUncoveredPositionClaim(full,_pitCompareNumbers))||(_pitCompareAtRequest&&_pitCompareAtRequest.valid&&window.PitwallPitStrategyCompare.hasUnobservedClearClaim(full,_pitCompareAtRequest.packet)))){
+      if(!_raceIsOver && !truthBlocked && responseAuthority!=='deterministic' && selMode==='race' && iracingLive && (hasTelemetryOwnedVehicleClaim(typeof _toolMask==='function'?_toolMask(full):full, true, _pitCompareNumbers)||(_pitCompareNumbers&&window.PitwallPitStrategyCompare.hasUncoveredPositionClaim(full,_pitCompareNumbers))||(_pitCompareAtRequest&&_pitCompareAtRequest.valid&&window.PitwallPitStrategyCompare.hasUnobservedClearClaim(full,_pitCompareAtRequest.packet)))){
         truthBlocked=true;
         truthFallback=telemetryTruthFallback(lastTelemetry, latestUserText, isJP);
         if(typeof noteFailureReply==='function') noteFailureReply('discarded','llm',{reason:'truth_gate',reply:truthFallback,turn_id:_turn&&_turn.turnId});
@@ -6709,6 +6726,20 @@ function currentCanonicalStrategyLive(live,telemetryScope=(typeof lastTelemetryA
 // (sendMessage/followUp/paceCheck/judgeCall/autoBriefing). Connects to the
 // SAME canonicalLifecycleCache/strategyProjection instances currentCanonical
 // StrategyLive uses -- it does not re-derive canonical truth.
+// B314 Tool Use：ツールが読む受信データ。同じrace/sessionに結び、他車の名前は送らない。
+function buildToolData(){
+  try{
+    const live=lastTelemetry;if(!live||!live.race_instance_id)return null;
+    const now=Date.now(),session=Number(live.session_num);
+    const laps=list=>(Array.isArray(list)?list:[]).slice(-5).map(s=>({lap:s.lap,lap_time_s:s.lap_time_s,age_s:Math.max(0,(now-(s.at||0))/1000)}));
+    const store=typeof relativePaceStore!=='undefined'&&relativePaceStore&&String(relativePaceStore.session_key)===String(session)?relativePaceStore:null;
+    const cap=Number(lastFuelCapacityContext?.effective_fuel_capacity_l);
+    return {race_instance_id:live.race_instance_id,session_num:session,effective_fuel_capacity_l:cap>0?cap:null,
+      rivals:store?{race_instance_id:live.race_instance_id,session_num:session,self_class_pos:Number.isInteger(Number(live.class_pos))?Number(live.class_pos):null,
+        self_laps:laps(store.self&&store.self.samples),
+        cars:Object.values(store.cars||{}).slice(0,24).map(c=>({car_idx:c.car_idx,car_number:c.car_number===null||c.car_number===undefined?null:String(c.car_number),class_pos:c.class_pos,gap_s:c.gap_s,seen_age_s:Math.max(0,(now-(c.seen_at||0))/1000),laps:laps(c.samples)}))}:null};
+  }catch(e){ return null; }
+}
 function buildCurrentRaceContext(){
   return globalThis.PitwallRaceContextBuilder.build({
     effectiveFormat:typeof effectiveRaceFormat==='function'?effectiveRaceFormat(lastTelemetry):null,

@@ -10,6 +10,7 @@ const strategyGuard = require('./strategy-guard');
 const engineerCard = require('./engineer-card');
 const { buildSystem } = require('./prompts');
 const raceContextBuilder = require('./desktop/race-context-builder');
+const pitwallTools = require('./pitwall-tools');   // B314 Tool Use：読取り／計算と設定案（操作はしない）
 const pitStrategyCompare = require('./desktop/pit-strategy-compare');   // STR-001：毎Lapの戦略比較パケットの検証・LUNAへの受け渡し
 const auth = require('./auth');
 
@@ -1296,6 +1297,15 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
       && _raceContext.pending_proposal.canonical_awaiting_records?.some(r=>r.decision_id===req.body.pendingJudgment.decision_id));
 
 
+    // ── B314 Tool Use：仮定の燃料比較・番号で指した車のペース・給油設定の案。事実を確認できる時だけ使う ──
+    const _toolText = String([...(Array.isArray(req.body.messages) ? req.body.messages : [])].reverse().find(m => m && m.role === 'user')?.content || '');
+    let _toolContext = null;
+    if (req.body.toolUse === true && req.body.stream === true && !_postFinish && !req.body.paceCheck && !req.body.judgeCall && !req.body.no_numbers
+        && req.body.judgeTransport !== 'v1' && (mode === 'race' || mode === 'debrief') && pitwallTools.needsTool(_toolText)) {
+      const ctx = pitwallTools.buildContext({ raceContext: _raceContext, toolData: req.body.toolData });
+      if (ctx.available) _toolContext = ctx; else console.log('[tool_use] unavailable reason=' + ctx.reason);
+    }
+
     // ── STR-001：戦略比較パケット（クライアントの計算結果）を検証する ──
     //   サーバは再計算しない。canonicalに検証済みのraceContext（race/session/Lap）と一致し、計算版・出所ラベルが正しい時だけ
     //   LUNAのプロンプトへ入れる。一致しない（古い計算版・別race/session・raceContext無し）ものは使わず、固定応答も見送らない。
@@ -1323,7 +1333,8 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
         ? _lastUser.content : '';
       const _recentUserText = _msgs.slice(0, -1).reverse()
         .find(m => m && m.role === 'user' && typeof m.content === 'string')?.content || '';
-      const _historicalPitReview=_postFinish || isHistoricalRaceRecall(_lastText,_recentUserText)
+      // ツールで計算する発話は、現在の値だけを読み上げる定型回答で終わらせない。
+      const _historicalPitReview=_postFinish || !!_toolContext || isHistoricalRaceRecall(_lastText,_recentUserText)
         || (mode==='race' && pitStrategyCompare.isRetrospectivePitQuestion(_lastText));
       // A same-race lookup uses the recorded stop, never the current Plan A
       // target or a lap number inferred from the conversation.
@@ -1816,11 +1827,25 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
       const safeMessages = (Array.isArray(messages) ? messages : [])
         .map(m => ({ role: m && m.role, content: m && m.content }));
       try {
-        const stream = await client.messages.create({
-          model, max_tokens: safeMaxTokens, system, messages: safeMessages, stream: true,
-        }, { signal: providerAbort.signal });
+        const _params = { model, max_tokens: safeMaxTokens, system, messages: safeMessages, stream: true };
+        if (_toolContext) {
+          const _guide = pitwallTools.guidance(/JP$|Kanbe|Oishi/.test(String(character || '')) ? 'ja' : 'en');
+          _params.system = Array.isArray(system) ? [...system, { type: 'text', text: _guide }] : String(system || '') + _guide;
+        }
+        const stream = _toolContext
+          ? pitwallTools.conversation({ create: (p, o) => client.messages.create(p, o), params: _params, context: _toolContext, signal: providerAbort.signal,
+            trace: t => console.log('[tool_use] ' + JSON.stringify(t)) })
+          : await client.messages.create(_params, { signal: providerAbort.signal });
         for await (const event of stream) {
           if (clientClosed) break;
+          if (event.type === 'pitwall_tool_results') {
+            // 本文より前（ヘッダ送出前）に、返答の数値検査で使う根拠を渡す。
+            if (event.results.some(r => r.ok) && !res.headersSent) {
+              res.setHeader('X-Pitwall-Tool-Evidence', Buffer.from(JSON.stringify({ race_instance_id: _toolContext.race.race_instance_id, session_num: _toolContext.race.session_num,
+                valid_until_ms: _toolContext.valid_until_ms, tools: event.results.map(r => r.tool || r.error), numbers: pitwallTools.evidenceNumbers(event.results) })).toString('base64'));
+            }
+            continue;
+          }
           if (event.type === 'content_block_delta' && event.delta && event.delta.type === 'text_delta') {
             if (_judgeTransportV1) {
               jtPending += event.delta.text;

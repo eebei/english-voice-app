@@ -135,16 +135,25 @@ function queuedScenario(messages, req) {
   if (!dir || !req || req.stream !== true) return null;
   const fs = require('fs');
   const path = require('path');
-  let lastUser = '';
+  let lastUser = '', toolRounds = 0;
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
+    // B314 Tool Use：tool_result だけの user はツール往復。元のDriver発話まで戻り、往復数で次の保存応答を選ぶ。
+    if (m && m.role === 'user' && Array.isArray(m.content) && m.content.every(b => b && b.type === 'tool_result')) { toolRounds++; continue; }
     if (m && m.role === 'user') { lastUser = typeof m.content === 'string' ? m.content : JSON.stringify(m.content); break; }
   }
   const next = fs.readdirSync(dir).filter(f => /^\d+-.*\.json$/.test(f)).sort()
     .find(f => { const d = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); return typeof d.forUserText === 'string' && lastUser.includes(d.forUserText); });
   if (!next) return null;
   const file = path.join(dir, next);
-  const decoded = JSON.parse(fs.readFileSync(file, 'utf8'));
+  let decoded = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (Array.isArray(decoded.rounds)) {   // B314 Tool Use：往復ごとの保存応答。最後の往復で消費する。
+    const step = decoded.rounds[toolRounds];
+    if (!step) return null;
+    if (toolRounds === decoded.rounds.length - 1) fs.renameSync(file, file + '.consumed');
+    return { chunks: step.chunks || [], toolUse: step.toolUse || null, stopReason: step.stopReason || (step.toolUse ? 'tool_use' : 'end_turn'), omitMessageStop: false, throwMidStream: false,
+      holdGateDir: step.holdGateDir || null, holdAfterChunk: Number.isInteger(step.holdAfterChunk) ? step.holdAfterChunk : null, holdTimeoutMs: Number.isFinite(step.holdTimeoutMs) ? step.holdTimeoutMs : null };
+  }
   fs.renameSync(file, file + '.consumed');
   if (!Array.isArray(decoded.chunks)) throw new Error('WO019 stub queue: chunks must be an array');
   // WO019: a saved response may hold the real HTTP stream at the same file barrier as the
@@ -157,7 +166,7 @@ function queuedScenario(messages, req) {
 }
 
 function makeStream(scenario, signal) {
-  const { chunks, stopReason, omitMessageStop, throwMidStream, holdGateDir, holdAfterChunk, holdTimeoutMs } = scenario;
+  const { chunks, toolUse, stopReason, omitMessageStop, throwMidStream, holdGateDir, holdAfterChunk, holdTimeoutMs } = scenario;
   const checkAbort = () => { if (signal && signal.aborted) { markProviderAborted(holdGateDir); throw abortError(); } };
   return (async function* gen() {
     yield { type: 'message_start', message: { usage: { input_tokens: 1, output_tokens: 0 } } };
@@ -168,6 +177,13 @@ function makeStream(scenario, signal) {
       checkAbort();
       yield { type: 'content_block_delta', delta: { type: 'text_delta', text: chunks[i] } };
       if (holdGateDir && holdAfterChunk === i) await waitForGateRelease(holdGateDir, signal, holdTimeoutMs);
+    }
+    for (const [n, call] of (toolUse || []).entries()) {   // Anthropic形式の tool_use ブロック（引数は分割して届く）
+      const index = 1 + n, json = typeof call.raw === 'string' ? call.raw : JSON.stringify(call.input || {});
+      yield { type: 'content_block_start', index, content_block: { type: 'tool_use', id: call.id || 'toolu_' + n, name: call.name, input: {} } };
+      yield { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: json.slice(0, 4) } };
+      yield { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: json.slice(4) } };
+      yield { type: 'content_block_stop', index };
     }
     if (throwMidStream) throw new Error('WO001 stub: simulated abnormal mid-stream failure');
     if (holdGateDir && holdAfterChunk === null) await waitForGateRelease(holdGateDir, signal, holdTimeoutMs);
@@ -193,7 +209,7 @@ function captureSystemIfRequested(req) {
   const fs = require('fs');
   // STR-001：ブロックごとのcache_control有無（毎Lap変わる塊がキャッシュ対象のprefixに入っていないことの検査用。追加フィールドのみ）
   const blocks = Array.isArray(sys) ? sys.map(b => ({ cached: !!(b && b.cache_control), text: (b && typeof b.text === 'string') ? b.text : '' })) : [];
-  fs.appendFileSync(file, JSON.stringify({ system: text, system_blocks: blocks, messages: (req && req.messages) || [],
+  fs.appendFileSync(file, JSON.stringify({ system: text, system_blocks: blocks, messages: (req && req.messages) || [], tools: (req && req.tools || []).map(t => t.name), tool_choice: req && req.tool_choice || null,
     stream: !!(req && req.stream), max_tokens: req && req.max_tokens, model: req && req.model }) + '\n');
 }
 

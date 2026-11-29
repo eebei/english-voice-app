@@ -65,7 +65,7 @@ function build(input) {
     const f = view.current_facts;
     currentFacts = immutable({
       available: true, fuel_level_l: f.fuel_level_l ?? null, current_lap: f.current_lap ?? null,
-      on_pit_road: f.on_pit_road ?? null, on_track: f.on_track ?? null,
+      on_pit_road: f.on_pit_road ?? null, on_track: f.on_track ?? null, lap_dist_pct: finite(f.lap_dist_pct) ? f.lap_dist_pct : null,
       finish: view.finish ? { available: !!view.finish.available, remaining_sf_crossings: view.finish.remaining_sf_crossings ?? null } : { available: false, remaining_sf_crossings: null },
     });
   } else {
