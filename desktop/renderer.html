@@ -713,6 +713,7 @@ h2.sec-title{font-size:clamp(28px,4vw,42px);font-weight:800;line-height:1.1;marg
 <script src="race-rules.js"></script>
 <script src="qualify-phase.js"></script>
 <script src="fuel-finish.js"></script>
+<script src="failure-reply.js"></script>
 <script src="strategy-playbook.js"></script>
 <script src="fuel-plan-guard.js"></script>
 <script src="fuel-safety-override-guard.js"></script>
@@ -2535,6 +2536,7 @@ function staleRecoveryOnDiscard(){
         speak(msg,true);
         pushMsg({role:'assistant',content:msg});
         diagnosticLog('STRATEGY_PROJECTION','stale_recovery_notice');
+        if(typeof noteFailureReply==='function') noteFailureReply('discarded','recovery_notice',{reply:msg,utterance_id:typeof lastQueuedSpeakItem!=='undefined'&&lastQueuedSpeakItem?lastQueuedSpeakItem.utteranceId:null});
         return;
       }
       _staleRecovery.tries++;
@@ -2544,10 +2546,37 @@ function staleRecoveryOnDiscard(){
   };
   _staleRecovery.timer=setTimeout(run,400);
 }
+// ── 行き詰まりと失敗した返答の構造タグ（B314 Owner 2026-11-29）──
+//   記録だけ（話す内容は各経路が決める）。解析（analyze_debug_corpus.py）が FAILURE_REPLY / FAILURE_FOLLOWUP を抜き出す。
+let lastFailureReply=null, lastDriverTurnMeta=null;
+function noteFailureReply(cause,route,extra){
+  try{
+    const F=typeof window!=='undefined'&&window.PitwallFailureReply; if(!F) return null;
+    const asked=[...(typeof messages!=='undefined'?messages:[])].reverse().find(m=>m&&m.role==='user');
+    const meta=lastDriverTurnMeta||{};
+    const rec=F.record({cause,route,question:asked&&asked.content,at:Date.now(),input_id:meta.inputId??null,capture_id:meta.captureId??null,
+      race_instance_id:(typeof lastTelemetry!=='undefined'&&lastTelemetry&&lastTelemetry.race_instance_id)||null,
+      session_num:typeof lastSessionNum!=='undefined'?lastSessionNum:null,...(extra||{})});
+    lastFailureReply={...rec,at:Date.now(),followed:false};
+    diagnosticLog('FAILURE_REPLY',JSON.stringify(rec));
+    return rec;
+  }catch(e){ return null; }
+}
+function noteFailureFollowUp(text){
+  try{
+    const F=typeof window!=='undefined'&&window.PitwallFailureReply; if(!F||!lastFailureReply) return;
+    const link=F.followUp(lastFailureReply,{question:text,at:Date.now(),
+      race_instance_id:(typeof lastTelemetry!=='undefined'&&lastTelemetry&&lastTelemetry.race_instance_id)||null,
+      session_num:typeof lastSessionNum!=='undefined'?lastSessionNum:null});
+    lastFailureReply.followed=true;
+    if(link) diagnosticLog('FAILURE_FOLLOWUP',JSON.stringify(link));
+  }catch(e){}
+}
 function diagnosticLog(tag, text){
   try{
     if(tag==='STRATEGY_PROJECTION'&&/^stale_(?:decoded_)?reply(?:_all_exits)?_discarded$/.test(String(text||''))){
       try{ if(irBridge&&irBridge.readyState===1) irBridge.send(JSON.stringify({cmd:'log_line',text:'[STRATEGY_PROJECTION] stale_reason='+String((typeof strategyReplyBindingValid==='function'&&strategyReplyBindingValid.lastWhy)||'unknown')+String((typeof strategyReplyBindingValid==='function'&&strategyReplyBindingValid.lastWhy==='projection_binding'&&strategyReplyBindingValid.lastDetail)||'')}));}catch(e){}
+      if(typeof noteFailureReply==='function') noteFailureReply('discarded','llm',{reason:(typeof strategyReplyBindingValid==='function'&&strategyReplyBindingValid.lastWhy)||String(text)});
       staleRecoveryOnDiscard();
     }
   }catch(e){}
@@ -3019,6 +3048,11 @@ async function sendMsg(inputSource, entry){
     }
   } else if(isBusy) return;
   if(fromEditor){ inp.value=''; inp.style.height='auto'; }
+  if(typeof noteFailureFollowUp==='function'){
+    const _admitted=typeof lastAdmittedDriverInput!=='undefined'?lastAdmittedDriverInput:null;
+    lastDriverTurnMeta={inputId:_admitted&&_admitted.inputId||entry&&entry.inputId||null,captureId:_admitted&&_admitted.captureId||entry&&entry.captureId||null};
+    noteFailureFollowUp(text);
+  }
   addMsg('user',text);
   captureConfirmedFuelCapacity(text);
   maybeQuietMode(text);          // ★「静かにして」を構造で受ける（安全項目には効かない）
@@ -3351,6 +3385,8 @@ async function sendMsg(inputSource, entry){
     const _ansMsgId = _ansIsGap ? null : pushMsg({role:'assistant',content:reply});
     // ★G5：GAP の回答は queue 待ちで陳腐化する。どの方向の・どの車の値を述べたのかを
     //   一緒に queue へ渡し、TTS 開始直前に現在値と照合する（Codex Build 284 P1）。
+    if(typeof noteFailureReply==='function'&&(localIntent.confidence==='unavailable'||window.PitwallFailureReply?.matches(reply)))
+      noteFailureReply('missing_data','local',{reason:localIntent.intent,reply,question:text,utterance_id:_ansUid});
     speak(reply,{prio:localPriority,kind:'local_'+localIntent.intent,
       displayEl:_ansEl, utteranceId:_ansUid, messageId:_ansMsgId,
       deferredRender:_ansIsGap,
@@ -3626,8 +3662,9 @@ function telemetryTruthFallback(live, userText, isJP){
       /順位|ポジション|何番手/i.test(asked) ? '順位' :
       /燃料|給油|リットル/i.test(asked) ? '燃料' :
       /タイヤ|温度|内圧|ダメージ|損傷/i.test(asked) ? '車両の状態' : null;
-    if(!subject) return '今の質問、聞き取れた範囲では答えを持っていない。もう一度短く言って。';
-    return `${subject}は今この瞬間の実測が取れていない。推測では答えない。次の計測で言う。`;
+    // B314 Owner 2026-11-29：聞き取れた発話を聞き取りのせいにしない・実行経路の無い「次で言う」を約束しない。
+    if(!subject) return (typeof globalThis!=='undefined'&&globalThis.PitwallFailureReply)?globalThis.PitwallFailureReply.deadEnd('ja'):'Copy！申し訳ないけど、正直その回答は今は持ち合わせていないの。他の考えはある？';
+    return `${subject}は今の実測が取れていないの。推測の数字は出さないね。ほかに気づいていることはある？`;
   }
   if(live && live.on_pit_road===true && pitIntent) return 'In the pit lane.';
   if(pitIntent) return 'Box prepared.';
@@ -3640,8 +3677,8 @@ function telemetryTruthFallback(live, userText, isJP){
     /fuel|litre|liter/i.test(asked) ? 'fuel' :
     /tyre|tire|temp|pressure|damage/i.test(asked) ? 'the car state' : null;
   return enSubject
-    ? `I do not have a live measurement for ${enSubject} right now, and I will not guess. I will call it at the next measurement.`
-    : 'I do not have an answer for that from what I heard. Say it again in one short phrase.';
+    ? `I don't have a live measurement for ${enSubject} right now, so I won't quote a number. Anything else you're noticing?`
+    : ((typeof globalThis!=='undefined'&&globalThis.PitwallFailureReply)?globalThis.PitwallFailureReply.deadEnd('en'):"Copy! Sorry, I honestly don't have that answer right now. Any other ideas?");
 }
 
 function currentPlanReplyDependsOn(text,pending){
@@ -4394,6 +4431,7 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
       if(!_raceIsOver && !truthBlocked && responseAuthority!=='deterministic' && selMode==='race' && iracingLive && (hasTelemetryOwnedVehicleClaim(full, true, _pitCompareNumbers)||(_pitCompareNumbers&&window.PitwallPitStrategyCompare.hasUncoveredPositionClaim(full,_pitCompareNumbers))||(_pitCompareAtRequest&&_pitCompareAtRequest.valid&&window.PitwallPitStrategyCompare.hasUnobservedClearClaim(full,_pitCompareAtRequest.packet)))){
         truthBlocked=true;
         truthFallback=telemetryTruthFallback(lastTelemetry, latestUserText, isJP);
+        if(typeof noteFailureReply==='function') noteFailureReply('discarded','llm',{reason:'truth_gate',reply:truthFallback,turn_id:_turn&&_turn.turnId});
         if(bubble) bubble.textContent=truthFallback;
         if(!truthFallbackSpoken){
           speak(truthFallback, true);
@@ -4448,6 +4486,7 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
       if(bubble)bubble.textContent=full;
       if(!_raceIsOver&&(!_pitAnswer||_referenceJudgeFinalKind==='unavailable')&&(hasTelemetryOwnedVehicleClaim(full,true,_pitCompareNumbers)||(_pitCompareNumbers&&window.PitwallPitStrategyCompare.hasUncoveredPositionClaim(full,_pitCompareNumbers))||(_pitCompareAtRequest&&_pitCompareAtRequest.valid&&window.PitwallPitStrategyCompare.hasUnobservedClearClaim(full,_pitCompareAtRequest.packet)))&&!['confirm','decline'].includes(_referenceJudgeFinalKind)){
         truthBlocked=true;truthFallback=telemetryTruthFallback(lastTelemetry,latestUserText,isJP);
+        if(typeof noteFailureReply==='function') noteFailureReply('discarded','llm',{reason:'truth_gate_judge',reply:truthFallback,turn_id:_turn&&_turn.turnId});
       }
     }
     if(_pitFollowUp && (pitCompareScopeKey(lastTelemetry)!==_pitAnswerScope
@@ -4458,6 +4497,7 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
       if(responseAuthority!=='deterministic' && (hasTelemetryOwnedVehicleClaim(full,true,_pitCompareNumbers)
           || (_pitCompareNumbers && window.PitwallPitStrategyCompare.hasUncoveredPositionClaim(full,_pitCompareNumbers)))){
         full=telemetryTruthFallback(lastTelemetry,latestUserText,isJP);
+        if(typeof noteFailureReply==='function') noteFailureReply('discarded','llm',{reason:'truth_gate_followup',reply:full,turn_id:_turn&&_turn.turnId});
       }
       if(window.PitwallReflexEvents?.containsReflexClaim(full)) full=window.PitwallReflexEvents.stripReflexClaims(full).text;
     }
@@ -4532,6 +4572,13 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
     //   適用する瞬間」にも再照合させる（計算時点だけの検証では不十分）。
     if(!truthBlocked) applyProposalJudgeTag(_finalJudgment, _judgeRequestRevision, _replyDeliveryItem, _judgeProposalBindingAtRequest);
     diagnosticLog('INTENT_ROUTE',`intent=${responseIntent||'conversation'} authority=${responseAuthority}`);
+    // 返ってきた返答そのものが行き詰まり・断りの形なら記録する（検知であって修復ではない）。
+    if(typeof noteFailureReply==='function'&&!truthBlocked){
+      const _unresolved=responseAuthority==='deterministic'&&responseIntent==='unresolved_operational';
+      if(_unresolved||window.PitwallFailureReply?.matches(display))
+        noteFailureReply(_unresolved?'unresolved_intent':'llm_refusal',responseAuthority==='deterministic'?'server':'llm',
+          {reason:responseIntent||null,reply:display,turn_id:_turn&&_turn.turnId,utterance_id:_replyDeliveryItem&&_replyDeliveryItem.utteranceId||null});
+    }
     // A generic no-data reply has no concrete completion condition.  Arming
     // it caused the same canned sentence to fire again at the next S/F even
     // when no new authority existed.  Supported fuel/lap/position intents
@@ -4609,6 +4656,7 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
                  : isJP2 ? '申し訳ない、接続エラーです。後日アップデートいたします。'
                  : "Connection error. We'll fix it in an update.";
     speak(errMsg, true);
+    if(typeof noteFailureReply==='function') noteFailureReply('transport','chat_api',{reason:(e&&(e.name||e.message))||String(e),reply:errMsg,turn_id:_turn&&_turn.turnId});
     // ★2026-09-03 Codex §10：全 Luna 出力を箱へ。通信エラーの発話も Luna の発話であり、
     //   これが欠けると「接続エラー」の直後にドライバーが訂正した時、
     //   直前発話が空のまま判定することになる。
@@ -4714,7 +4762,7 @@ function normalizeLunaSpeech(text){
     .replace(/お前/g, name)
     .replace(/あんた/g, 'あなた')
     .replace(/申し訳ね[ぇえ]/g, 'ごめんね')
-    .replace(/申し訳ない/g, 'ごめんね')
+    .replace(/申し訳ない(?!けど|んだけど|のだけど)/g, 'ごめんね')   // Owner承認の行き詰まりの言い方（申し訳ないけど…）は残す
     .replace(/その通りだ[。！]?/g, 'その通りね。')
     .replace(/あ、?待てよ[。！]?/g, 'ちょっと待って。')
     .replace(/しようや/g, 'しよう')
@@ -11475,7 +11523,7 @@ function buildFuelAuthorityNote(isJ){
       +'一般的なGT3容量、過去会話、質問に含まれる周回数で確定値を上書きするな。計算器との矛盾は禁止。'
       +sharedSafetyJP
       +(sel==='LunaJP'
-        ? '\nLunaは女性の自然な標準語を徹底する。「正解だ」「無理はするな」「狙おうぜ」「出すぞ」「申し訳ない」「必須だ」「データ受け取った」「ピット済ん」を使わない。ピットロードから退出するまで「全開でいい」と言わず、冷えたタイヤへの注意を優先する。'
+        ? '\nLunaは女性の自然な標準語を徹底する。「正解だ」「無理はするな」「狙おうぜ」「出すぞ」「必須だ」「データ受け取った」「ピット済ん」を使わない。ピットロードから退出するまで「全開でいい」と言わず、冷えたタイヤへの注意を優先する。'
         : '')
     : `\n\n━━ AUTHORITATIVE FUEL CONTRACT ━━\n${body}\n`
       +'Only current_fuel_l and authoritative_laps_to_finish are current observations. calculation_reference_* belongs to the original source frame and age, not current quantities or execution authority. Never infer tank capacity or race distance. When effective_session_fuel_capacity=unavailable, quote confirmed_bop_tank_capacity_l only as a provisional value with its source, never as this session\'s limit, and never use physical_tank_capacity_l as the limit. '

@@ -24,6 +24,51 @@ DATA_RE = re.compile(
     r"Speed:(?P<speed>\S+) OnTrack:(?P<on_track>\S+) OnPit:(?P<on_pit>\S+) "
     r"SessState:(?P<state>-?\d+) DriverState:(?P<driver_state>\S+) Fuel:(?P<fuel>\S+)")
 CLEAN_FUEL_RE = re.compile(r"平均\s*(?P<average>\d+(?:\.\d+)?)\s*L/周、クリーン\s*(?P<samples>\d+)周の実測")
+# B314 Owner 2026-11-29：行き詰まり・断りの返答を解析で抜き出す。構造タグ（FAILURE_REPLY）を優先し、
+# タグの無い古いログは読み上げ文で拾う。desktop/failure-reply.js の TEXT と同じ意味。抽出は調査の入口で、修復ではない。
+FAILURE_TEXT_RE = re.compile(
+    r"答えを持っていない|持ち合わせて(?:い)?ない|回答(?:は|を)?でき(?:ない|ません)|"
+    r"答え(?:られない|られません|を出せ(?:ない|ません|なかった)|を出し切れなかった)|"
+    r"もう一(?:度|回)(?:短く)?(?:聞いて|言って|お願い)|聞き取れた範囲|"
+    r"don'?t have (?:that|an) answer|do not have an answer|can(?:not|'t) answer|(?:say|ask) (?:it|that|me) again", re.IGNORECASE)
+UTTERANCE_FINAL_RE = re.compile(
+    r"\[UTTERANCE_FINAL\] uid=(?P<uid>\S+) outcome=(?P<outcome>\S+).*?kind=(?P<kind>\S+)(?:.*?(?:tts_text|text)=\"(?P<text>[^\"]*)\")?")
+
+
+def extract_failures(lines):
+    """(行番号, 行) の列から、失敗した返答を出た順に返す。再生結果と後続の発話を結び付ける。"""
+    failures, by_id, by_uid, outcomes, texts = [], {}, {}, {}, []
+    for number, line in lines:
+        tagged = _json_after(line, '[FAILURE_REPLY] ')
+        if isinstance(tagged, dict):
+            item = {**tagged, 'source': 'tag', 'line': number, 'time': _line_time(line), 'outcome': None, 'followups': []}
+            failures.append(item)
+            by_id[item.get('failure_id')] = item
+            if item.get('utterance_id'):
+                by_uid[item['utterance_id']] = item
+            continue
+        follow = _json_after(line, '[FAILURE_FOLLOWUP] ')
+        if isinstance(follow, dict) and follow.get('failure_id') in by_id:
+            by_id[follow['failure_id']]['followups'].append({'question': follow.get('question'), 'line': number})
+            continue
+        final = UTTERANCE_FINAL_RE.search(line)
+        if final:
+            uid, outcome, text = final.group('uid'), final.group('outcome'), final.group('text') or ''
+            outcomes[uid] = outcome   # 同じuidは後の行（再生完了・中断）が最終結果
+            if text and FAILURE_TEXT_RE.search(text):
+                texts.append({'uid': uid, 'text': text, 'kind': final.group('kind'), 'line': number, 'time': _line_time(line)})
+    for item in failures:
+        item['outcome'] = outcomes.get(item.get('utterance_id'))
+    seen = {item.get('utterance_id') for item in failures if item.get('utterance_id')}
+    tagged_replies = {item.get('reply') for item in failures if item.get('reply')}
+    for entry in texts:
+        if entry['uid'] in seen or entry['text'] in tagged_replies:
+            continue
+        seen.add(entry['uid'])
+        failures.append({'source': 'text_match', 'cause': 'unclassified', 'reply': entry['text'], 'utterance_id': entry['uid'],
+                         'route': entry['kind'], 'line': entry['line'], 'time': entry['time'],
+                         'outcome': outcomes.get(entry['uid']), 'followups': []})
+    return sorted(failures, key=lambda item: item['line'])
 
 
 def _number(value):
@@ -76,6 +121,7 @@ def parse_log(path):
         'pit_actuals': [],
         'pit_services': [],
         'pit_cycle_outcomes': [],
+        'failure_replies': [],
     }
     current = {}
     header = HEADER_RE.search(text[:300])
@@ -148,6 +194,7 @@ def parse_log(path):
                     'time': _line_time(line),
                     **_context(current),
                 })
+    record['failure_replies'] = extract_failures(enumerate(text.splitlines(), 1))
     return record
 
 
@@ -240,6 +287,8 @@ def build_corpus(paths):
     monza_fuel = [dict(evidence, path=item['path']) for item in monza_files
                   for evidence in item['clean_fuel_evidence']
                   if 'monza' in str(evidence.get('track', '')).lower()]
+    failure_replies = [dict(event, path=item['path']) for item in canonical
+                       for event in item['failure_replies']]
     pit_cycle_outcomes = [dict(event, path=item['path']) for item in canonical
                           for event in item['pit_cycle_outcomes']]
     cycle_payloads = [event['payload'] for event in pit_cycle_outcomes
@@ -274,6 +323,8 @@ def build_corpus(paths):
                 round(sum(valid_errors) / len(valid_errors), 3)
                 if valid_errors else None),
             'monza_clean_fuel_evidence_count': len(monza_fuel),
+            'failure_reply_count': len(failure_replies),
+            'failure_reply_causes': dict(Counter(str(event.get('cause')) for event in failure_replies)),
             'pit_cycle_outcome_count': len(cycle_payloads),
             'pit_cycle_condition_met_count': sum(
                 payload.get('condition_met') is True for payload in cycle_payloads),
@@ -289,6 +340,7 @@ def build_corpus(paths):
         'phase_c_pairs': unique_pairs,
         'monza_clean_fuel_evidence': monza_fuel,
         'pit_cycle_outcomes': pit_cycle_outcomes,
+        'failure_replies': failure_replies,
         'files': canonical,
     }
 

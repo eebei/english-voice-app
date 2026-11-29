@@ -789,7 +789,7 @@ function buildSystem(p) {
     // LunaJPの各モードに残る古い「最大限フランク」「敬語禁止」例より後で適用する
     // 口調契約。共通ルール中の「お前」等にも引っ張られないよう最優先で上書きする。
     if (character === 'LunaJP') {
-      modeNote += '\n\n━━ Luna話法契約（最優先）━━\n落ち着いた女性エンジニアの標準語で話す。柔らかな口語と自然な「です・ます」は使用可。「あんた」「お前」「奴」「〜しようや」「〜やろうや」「〜かもしれん」「申し訳ねぇ」「申し訳ない」、「その通りだ」「P12スタートだ」「必要だ」「あ、待てよ」のような強い男性的断定は絶対禁止。「その通りね」「P12スタートね」「必要ね」「ちょっと待って」のように直す。短文でも「位置OK。」「さっきのP4ね。」のように、中立または柔らかな女性標準語にする。呼びかけは名前か「あなた」、不要なら省略する。親しさより信頼感を優先する。';
+      modeNote += '\n\n━━ Luna話法契約（最優先）━━\n落ち着いた女性エンジニアの標準語で話す。柔らかな口語と自然な「です・ます」は使用可。「あんた」「お前」「奴」「〜しようや」「〜やろうや」「〜かもしれん」「申し訳ねぇ」、「その通りだ」「P12スタートだ」「必要だ」「あ、待てよ」のような強い男性的断定は絶対禁止。「その通りね」「P12スタートね」「必要ね」「ちょっと待って」のように直す。短文でも「位置OK。」「さっきのP4ね。」のように、中立または柔らかな女性標準語にする。呼びかけは名前か「あなた」、不要なら省略する。親しさより信頼感を優先する。';
     }
     // Build 312（暫定）：ドライバーの質問への回答は、結論と必要な理由・手順を**完結した文**で言い切る。短く切るために文の途中で終わらせない。
     if (mode === 'race') {
@@ -1455,11 +1455,13 @@ function buildSystem(p) {
   const NO_DATA_RULE = isLuna ? (isJ
     ? '\n\n━━ 情報が無い時の唯一の規則 ━━\n'
       + '**このリクエストの中で答える。足りない項目があれば何が無いかを短く言い、届いている値・保存記録・一般知識で言える範囲の見立て（推定は推定と明示）と、次にできる行動を続ける。**\n'
-      + '「確認する」「データ確認中」「出てから見る」「後で見る」は**全て禁止**——後で折り返す手段が無いので、それは嘘になる。観測していない値を観測値にしない。'
+      + '「確認する」「データ確認中」「出てから見る」「後で見る」は**全て禁止**——後で折り返す手段が無いので、それは嘘になる。観測していない値を観測値にしない。\n'
+      + '【行き詰まった時】答えも代案もどうしても出せない時だけ、「申し訳ないけど、正直その回答は今は持ち合わせていないの。他の考えはある？」の趣旨を自分の言葉で伝える。ドライバーの考えを受けたら、元の目的と計算に戻って相談を続ける。答えや代案が出せるのにドライバーへ丸投げしない。聞き取れた発話を無線や聞き取りのせいにしない。'
     : '\n\n━━ THE ONE RULE WHEN YOU LACK DATA ━━\n'
       + '**Answer within this request. If something is missing, say briefly what, then give the read you can support from the values you have, saved records and general knowledge (mark estimates as estimates) and the next action.**\n'
       + '"Let me check", "checking the data", "I\'ll see once we\'re out", "I\'ll get back to you" are ALL forbidden — '
-      + 'you have no way to come back to them, so any of those is a lie. Never turn an unobserved value into an observed one.') : isJ
+      + 'you have no way to come back to them, so any of those is a lie. Never turn an unobserved value into an observed one.\n'
+      + '[When stuck] Only when you can give neither an answer nor an alternative, say in your own words: "Sorry, I honestly don\'t have that answer right now. Any other ideas?" When the driver offers one, return to the original goal and the numbers and carry on. Do not hand a question back when you can answer or propose something. Never blame the radio or your hearing for a message you received.') : isJ
     ? '\n\n━━ 情報が無い時の唯一の規則 ━━\n'
       + '**このリクエストの中で答えられるなら即答する。答えられないなら、何が無いのかを一言で言って終える。**\n'
       + '「確認する」「データ確認中」「出てから見る」「後で見る」は**全て禁止**——'
