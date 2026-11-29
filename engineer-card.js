@@ -358,7 +358,8 @@ function fuelPlan(live) {
     ? finite(fs.add_fuel_l) : null;
   const add = authoritativeAdd != null ? authoritativeAdd
     : current != null && required != null ? Math.max(0, required - current) : null;
-  const set = finite(fs.set_fuel_l) != null ? Math.trunc(finite(fs.set_fuel_l))
+  // R-B314-12：許可容量が未取得（capacity_verified:false）の時は設定値を作らない。
+  const set = fs.capacity_verified === false ? null : finite(fs.set_fuel_l) != null ? Math.trunc(finite(fs.set_fuel_l))
     : add != null ? Math.ceil(add) : null;
   return { fs, current, required, add, set };
 }

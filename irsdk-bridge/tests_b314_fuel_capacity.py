@@ -63,9 +63,17 @@ check('C10 上限が未取得：ウィンドウは判定しない（即時に開
       unknown.get('fuel_window_open_in_laps') is None and unknown.get('capacity_verified') is False
       and (unknown.get('plan_b') or {}).get('fuel_window_open') is False
       and (unknown.get('plan_b') or {}).get('reason') == 'capacity_unverified', unknown.get('plan_b'))
-check('C11 未取得でも燃料が届く最後の停止周（Plan A）は残る',
+check('C11 未取得の停止案は確定にしない：届く最後の停止周は参考に残し、給油量・設定値は出さない',
       (unknown.get('plan_a') or {}).get('target_lap') == (full.get('plan_a') or {}).get('target_lap')
-      and (unknown.get('plan_a') or {}).get('available') is True, (unknown.get('plan_a'), full.get('plan_a')))
+      and (unknown.get('plan_a') or {}).get('available') is False and unknown.get('available') is False
+      and (unknown.get('plan_a') or {}).get('reason') == 'capacity_unverified'
+      and 'set_fuel_l' not in unknown['plan_a'] and 'add_fuel_l' not in unknown['plan_a'], unknown.get('plan_a'))
+over = strategy_options.build_initial_plans(snapshot_id='s', current_lap=3, fuel_level_l=14.0, avg_fuel_per_lap_l=3.8, clean_laps_sampled=5,
+                                            crossings_to_finish=34, reserve_l=0.5, effective_capacity_l=None, lap_dist_pct=0.2)
+check('C11b 検査の反例（燃料14L・3.8L/周・通過34）：未取得で115Lの設定を案内しない',
+      over.get('available') is False and not any((over.get(k) or {}).get('set_fuel_l') for k in ('plan_a', 'plan_b', 'plan_c')), over.get('plan_a'))
+check('C11c 設定値：上限が分かれば上限内、分からなければ None（量を作らない）',
+      bridge.refuel_setting_l(114.9, 100) == 100 and bridge.refuel_setting_l(12.2, 50) == 13 and bridge.refuel_setting_l(114.9, None) is None)
 check('C12 上限を超える停止量の案は作らない',
       plans(20.0).get('plan_a', {}).get('available') is False
       and plans(20.0).get('plan_a', {}).get('reason') == 'effective_capacity_insufficient', plans(20.0).get('plan_a'))

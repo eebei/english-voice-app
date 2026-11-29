@@ -323,7 +323,9 @@ function create({canonical,now=()=>Date.now(),fuelEvidenceVersion=()=>null,conve
   let shortfall=null,possible=null;
   if(finite(fuel)&&finite(rate)&&rate>0&&integer(sourceFrame)&&age!==null){possible=Math.round(fuel/rate*10)/10;
    const tag=en?`Using the Bridge calculation of ${rate.toFixed(2)} litres per lap (${age.toFixed(1)} seconds old), `:`Bridgeの燃費計算${rate.toFixed(2)}L/周（${age.toFixed(1)}秒前）を暫定根拠にすると、`;
-   if(integer(laps)&&!dispute){const delta=rate*laps-fuel;shortfall=delta>0?Math.round(delta*10)/10:null;reply+=tag+(en?`for ${laps} finish-line crossings, ${delta>0?`${delta.toFixed(1)} litres short`:'fuel covers that estimate'}.`:`完走まで${laps}回のライン通過に対して${delta>0?`${delta.toFixed(1)}L不足する推定`:'この推定では足りる'}。`);}
+   // 残り通過回数は走行中の周を含むので、いまの周で走り終えた分を引く（desktop/fuel-finish.js と同じ数え方）。
+   const q=s?.current_facts?.lap_dist_pct,done=finite(q)&&q>=0&&q<=1?q:0;
+   if(integer(laps)&&!dispute){const delta=rate*(laps-done)-fuel;shortfall=delta>0?Math.round(delta*10)/10:null;reply+=tag+(en?`for ${laps} finish-line crossings, ${delta>0?`${delta.toFixed(1)} litres short`:'fuel covers that estimate'}.`:`完走まで${laps}回のライン通過に対して${delta>0?`${delta.toFixed(1)}L不足する推定`:'この推定では足りる'}。`);}
    else reply+=tag+(en?`approximately ${Math.floor(possible)} laps are possible; the finish distance is unconfirmed.`:`約${Math.floor(possible)}周走行可能。完走距離は未確定。`);
   }else if(finite(fuel))reply+=en?' The consumption calculation is not available yet, so I cannot give the amount needed to finish.':'消費の計算がまだ無いので、完走までの必要量は出せない。';   // 折り返す手段の無い「確認する」は言わない（B314 旧指示撤去・端末内の回答）
   return {reply,shortfall_l:shortfall,laps_possible:possible,fuel_basis:possible===null?'unavailable':'bridge_calculation_reference',calculation_age_s:age,revision:generation,binding:binding('facts')};

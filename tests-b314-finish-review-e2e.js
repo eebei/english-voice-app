@@ -42,6 +42,13 @@ async function ask(h, text, reply) {
 }
 
 const RID = 'sub:90368840';
+// 走行中の値がAIへの指示に残っていないか。値は単位か項目名つきで判定し、時刻（秒の小数が数字に当たる）は除いてから照合する（R-B314-13）。
+const LIVE = /(?<![\d.])-?(?:15\.1|14\.4)\s*(?:L(?![A-Za-z])|リットル)|(?:required_fuel|fuel_margin|margin|add_fuel|set_fuel)[a-z_]*\\?"?\s*[=:]\s*\\?"?-?(?:15\.1|14\.4)(?!\d)|calculation_reference_[a-z_]+=|authoritative_laps_to_finish=|current_fuel_l=|残り周回の権威データ待ち|チェッカーまでの自車S\/F通過 \d|】燃料 [\d.]+L/;
+const liveLeak = text => (String(text).replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z?/g, '<time>').match(new RegExp('.{0,60}(?:' + LIVE.source + ').{0,40}')) || [null])[0];
+{ const times = 'saved_at 2026-11-29T13:32:14.445Z / evaluation|2026-11-29T21:47:15.157Z|race / "recordedAt":"2026-11-29T23:59:14.400Z" / fuel_at_finish_l=0.68';
+  const leaks = ['calculation_reference_required_fuel_to_finish_l=15.1', '必要量は15.1L', 'あと14.4リットル', '"required_fuel_l":15.1', 'fuel_margin_l=-14.4', 'authoritative_laps_to_finish=4', '【現在のライブテレメトリ】燃料 4.5L / 周回 24'];
+  ck('R7-X0 値の混入判定：時刻の秒が当たる数字でも不合格にしない', liveLeak(times) === null, liveLeak(times));
+  ck('R7-X1 値の混入判定：単位・項目名つきの走行中の値は見つける', leaks.every(l => liveLeak(l) !== null), leaks.filter(l => liveLeak(l) === null)); }
 const CONSULT = [
   '今回の燃料戦略、どこを改善すればもっと速くなった？',
   '燃料を節約しながらタイムを落とさない走り方を教えて',
@@ -125,7 +132,7 @@ const FACTS = ['ゴールの時、燃料どれくらい残ってた？', '平均
         const system = srv.system().slice(before), live = body.liveData || {};
         ck(mode + ' R7-' + (i + 1) + 'b 根拠は保存結果。走行中の燃料の値と入庫の前提は渡さない',
           body.postFinishReview === true && /fuel_at_finish_l=0\.68/.test(body.profileNote || '') && live.fuel_strategy == null && live.strategy_options == null
-          && /fuel_at_finish_l=0\.68/.test(system) && !/15\.1|14\.4|calculation_reference_[a-z_]+=|authoritative_laps_to_finish=|current_fuel_l=|残り周回の権威データ待ち|チェッカーまでの自車S\/F通過 \d|】燃料 [\d.]+L/.test(system), { post: body.postFinishReview, live: live.fuel_strategy, hit: (system.match(/.{0,60}(15\.1|14\.4|calculation_reference_[a-z_]+=|authoritative_laps_to_finish=|current_fuel_l=|残り周回の権威データ待ち|チェッカーまでの自車S\/F通過 \d|】燃料 [\d.]+L).{0,40}/) || [])[0], note: /fuel_at_finish_l=0\.68/.test(system) });
+          && /fuel_at_finish_l=0\.68/.test(system) && !liveLeak(system), { post: body.postFinishReview, live: live.fuel_strategy, hit: liveLeak(system), note: /fuel_at_finish_l=0\.68/.test(system) });
       }
       for (const [i, q] of FACTS.entries()) {
         const r = await ask(h, q);

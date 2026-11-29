@@ -1840,9 +1840,11 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
           if (clientClosed) break;
           if (event.type === 'pitwall_tool_results') {
             // 本文より前（ヘッダ送出前）に、返答の数値検査で使う根拠を渡す。
-            if (event.results.some(r => r.ok) && !res.headersSent) {
+            // 道具を呼ばなかった／失敗した返答でも、観測値と質問の仮定の計算を根拠として渡す（R-B314-9）。
+            if (!res.headersSent) {
+              const _ev = pitwallTools.replyEvidence(_toolContext, event.results, _toolText, /JP$|Kanbe|Oishi/.test(String(character || '')) ? 'ja' : 'en');
               res.setHeader('X-Pitwall-Tool-Evidence', Buffer.from(JSON.stringify({ race_instance_id: _toolContext.race.race_instance_id, session_num: _toolContext.race.session_num,
-                valid_until_ms: _toolContext.valid_until_ms, tools: event.results.map(r => r.tool || r.error), numbers: pitwallTools.evidenceNumbers(event.results) })).toString('base64'));
+                valid_until_ms: _toolContext.valid_until_ms, tools: event.results.map(r => r.tool || r.error), numbers: _ev.numbers, summary: _ev.summary })).toString('base64'));
             }
             continue;
           }

@@ -38,6 +38,23 @@ const base = { track: 'Sebring', player_car_model: 'GT3', player_car_class: 'GT3
   ck('D9 燃料ウィンドウの計算は今回の許可容量だけを使う（過去の値で計算しない）',
     h.w.eval('(()=>{const f=fuelWindowInputs({fuel:20,lap:3});return f?f.capacity_l:"none"})()') === null,
     h.w.eval('JSON.stringify(fuelWindowInputs({fuel:20,lap:3}))'));
+  // R-B314-12：許可容量が未取得の燃料警告と端末内の回答で、設定量（0Lや必要量の全部）を言わない。
+  const spoken = () => h.diag(/UTTERANCE_FINAL/).filter(t => /outcome=spoken/.test(t)).map(t => (t.match(/tts_text="([^"]*)"/) || [])[1]);
+  h.set('voiceOn', true); h.set('sel', 'LunaJP'); const before = spoken().length;
+  await h.live({ lap: 20, fuel: 4, cust_id: 7, session_type: 'Race', on_track: true, on_pit_road: false }, { race: 'sub:2002', lap: 20, fuel: 4 });
+  const snap = h.raceSnap({ race: 'sub:2002', lap: 20, fuel: 4 });
+  await h.bridge({ bridge_process_epoch: snap.bridge_process_epoch, canonical_snapshot_id: snap.snapshot_id, canonical_snapshot_sequence: snap.snapshot_sequence, source_frame_sequence: snap.source_frame.sequence,
+    type: 'radio', trigger: 'fuel_strategy_warning', prio: 0, fuel_band: 'critical', fuel: 4, margin_l: -100.5, add_fuel_l: 114.9, set_fuel_l: null, effective_capacity_l: null,
+    message: 'Fuel short 100.5 liters. Pit this lap. Session fuel limit unknown, no set amount.', race_instance_id: 'sub:2002', session_num: 2 });
+  const warning = () => h.diag(/UTTERANCE_FINAL/).filter(t => /kind=fuel_strategy_warning/.test(t));
+  for (let i = 0; i < 25 && !warning().some(t => /outcome=(?:spoken|dropped)/.test(t)); i++) { await h.sleep(120); for (const a of h.state.audios) { try { a.finish(); } catch (e) {} } }
+  const warned = warning().join(' ');
+  ck('D11 燃料警告：未取得は設定量を言わず、上限が取れていないと伝える（0Lや115Lを言わない）', /上限が取れていない/.test(warned) && !/(?<![\d.])0リットル|115|114|給油設定\d/.test(warned), warned);
+  const card = require('./engineer-card.js');
+  const live = { session_type: 'Race', fuel: 4, lap: 20, on_track: true, fuel_strategy: { pit_required: true, add_fuel_l: 114.9, set_fuel_l: null, capacity_verified: false, avg_fuel_per_lap: 3.8, required_fuel_l: 118.9, evaluated_fuel_l: 4 } };
+  const plan = card.fuelPlan(live), pit = card.build({ topic: card.TOPIC.PIT_DECISION }, live, 'ja');
+  ck('D12 端末内の回答：未取得は設定値を作らない', plan.set === null && !/115L|給油設定(?:は)?\d/.test(String(pit)), { plan: { add: plan.add, set: plan.set }, pit });
+  ck('D13 上限が分かる時は従来どおり設定値を持つ', card.fuelPlan({ ...live, fuel_strategy: { ...live.fuel_strategy, set_fuel_l: 50, capacity_verified: true } }).set === 50);
   ck('D10 実行中に例外なし', h.state.errors.length === 0, h.state.errors.slice(0, 3));
   console.log('\n=== b314 fuel capacity desktop: ' + pass + ' passed, ' + fail + ' failed ===');
   process.exit(fail ? 1 : 0);

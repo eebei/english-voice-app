@@ -76,6 +76,9 @@ function buildContext({ raceContext, toolData, now = Date.now(), deadlineMs = 30
     reference: ef || !refValue ? null : { avg_fuel_per_lap_l: within(refValue.strict_clean_avg_fuel_per_lap, 0.2, 30) ? refValue.strict_clean_avg_fuel_per_lap : (within(refValue.avg_fuel_per_lap, 0.2, 30) ? refValue.avg_fuel_per_lap : null),
       reserve_l: within(refValue.reserve_l, 0, 20) ? refValue.reserve_l : null, add_fuel_l: within(refValue.add_fuel_l, 0, 300) ? refValue.add_fuel_l : null, age_s: ref.age_s },
     capacity_l: capacity,
+    // 走行中の指示に載る観測値（返答がそのまま述べてよい数値）。
+    observed_aux: rc.auxiliary_observations ? { gap_ahead_s: rc.auxiliary_observations.gap_ahead, gap_behind_s: rc.auxiliary_observations.gap_behind,
+      class_position: rc.auxiliary_observations.class_position, overall_class_position: rc.auxiliary_observations.position } : null,
     rivals: cleanRivals(data && data.rivals, race),
   };
 }
@@ -111,7 +114,8 @@ function finishScenario(ctx, input) {
   const r = fuelFinish.evaluate({ fuel_l: ctx.facts.fuel_l + add, burn_l: burn, crossings: ctx.finish.crossings, crossings_upper: ctx.finish.upper, lap_dist_pct: ctx.facts.lap_dist_pct });
   if (!r.ready) return error('not_computable');
   const part = x => ({ fuel_at_finish_l: round(x.margin_l), after_reserve_l: reserve === null ? null : round(x.margin_l - reserve),
-    shortage_l: x.margin_l < 0 ? round(-x.margin_l) : 0, save_per_lap_l: round(x.save_per_lap_l), verdict: x.verdict, laps_left: round(x.laps_left) });
+    shortage_l: x.margin_l < 0 ? round(-x.margin_l) : 0, save_per_lap_l: round(x.save_per_lap_l), verdict: x.verdict, laps_left: round(x.laps_left),
+    shortage_laps: x.margin_l < 0 ? round(-x.margin_l / burn) : 0 });
   const total = ctx.facts.fuel_l + add;
   return { ok: true, ...envelope(ctx, 'finish_fuel_scenario'),
     observed: { fuel_l: round(ctx.facts.fuel_l), current_lap: ctx.facts.current_lap, lap_dist_pct: round(ctx.facts.lap_dist_pct, 3), crossings_to_finish: ctx.finish.crossings, crossings_source: ctx.finish.source, crossings_upper: ctx.finish.upper, session_capacity_l: round(ctx.capacity_l) },
@@ -145,7 +149,7 @@ function rivalPace(ctx, input) {
   const delta = comparable ? round(median(ours) - median(theirs), 3) : null;
   return { ok: true, ...envelope(ctx, 'rival_pace'),
     target: { car_idx: car.car_idx, car_number: car.car_number, class_position: car.class_pos, gap_s: car.gap_s, seen_age_s: car.seen_age_s },
-    observed: { rival_recent_laps: theirs, rival_median_s: round(median(theirs), 3), own_recent_clean_laps: ours, own_median_s: round(median(ours), 3) },
+    observed: { rival_recent_laps: theirs, rival_lap_count: theirs.length, rival_median_s: round(median(theirs), 3), own_recent_clean_laps: ours, own_lap_count: ours.length, own_median_s: round(median(ours), 3) },
     comparison: comparable ? { own_minus_rival_s: delta, meaning: delta > 0.15 ? 'rival_faster' : delta < -0.15 ? 'own_faster' : 'even' } : { status: 'unconfirmed', reason: theirs.length < 2 ? 'not_enough_rival_laps' : 'not_enough_own_laps' },
     unknown: ['rival_fuel', 'rival_tyres', 'rival_pit_plan', 'cars_outside_observed_scope'] };
 }
@@ -155,7 +159,8 @@ function preparePit(ctx, input) {
   if (add === null) return error('missing_data', { missing: ['calculated_add_fuel'] });
   const set = Math.ceil(add - 1e-9);
   return { ok: true, ...envelope(ctx, 'prepare_pit_fuel_setting'),
-    proposal: { add_fuel_l: round(add), set_fuel_l: set, source: input.add_fuel_l === undefined ? 'canonical_calculation_reference' : 'requested_amount' },
+    // 許可容量が未取得なら設定値を作らない（必要量だけを返す）。
+    proposal: { add_fuel_l: round(add), set_fuel_l: ctx.capacity_l === null ? null : set, source: input.add_fuel_l === undefined ? 'canonical_calculation_reference' : 'requested_amount' },
     capacity: ctx.capacity_l === null ? { status: 'unverified' } : set > ctx.capacity_l ? { status: 'exceeds', limit_l: round(ctx.capacity_l) } : { status: 'within_session_limit', limit_l: round(ctx.capacity_l), note: '入庫時の残量と合わせた上限は未確認' },
     execution: { status: 'not_connected', nothing_was_set: true, requires: 'driver_approval_and_sim_readback' } };
 }
@@ -181,12 +186,92 @@ function evidenceNumbers(results) {
     if (object(v)) return Object.entries(v).forEach(([k, x]) => walk(x, k));
     if (!finite(v)) return;
     if (/_l$|_l_per_lap$/.test(key)) add('litre', v);
-    else if (/^(?:current_lap|crossings_to_finish|crossings_upper|laps_left|lap)$/.test(key)) add('lap', v);
+    else if (key === 'shortage_laps') { add('lap', v); add('lap', Math.ceil(v)); add('lap', Math.floor(v)); }
+    else if (/^(?:current_lap|crossings_to_finish|crossings_upper|laps_left|lap|rival_lap_count|own_lap_count)$/.test(key)) add('lap', v);
     else if (/_s$/.test(key) && !/session_time_s|age_s/.test(key)) add('sec', v);
     else if (/class_position|class_pos/.test(key)) add('pos', v);
   };
   for (const r of results) if (r && r.ok) walk(r, '');
   return Object.fromEntries(Object.entries(sets).map(([k, s]) => [k, [...s]]));
+}
+
+// 返答の数値検査で根拠とする値：ツールの結果・質問の仮定を計算した結果・走行中の指示に載る観測値。
+function allowedNumbers(ctx, results) {
+  const current = execute('finish_fuel_scenario', {}, ctx, ctx.built_at_ms);
+  const observed = { ok: true, fuel_l: ctx.facts.fuel_l, current_lap: ctx.facts.current_lap, crossings_to_finish: ctx.finish.crossings, crossings_upper: ctx.finish.upper,
+    avg_fuel_per_lap_l: ctx.reference?.avg_fuel_per_lap_l, reserve_l: ctx.reference?.reserve_l, add_fuel_l: ctx.reference?.add_fuel_l, capacity_l: ctx.capacity_l, ...(ctx.observed_aux || {}) };
+  const sets = evidenceNumbers([observed, current, ...results]);
+  return sets;
+}
+
+// 発話に含まれる仮定を、道具の呼び出しに直す（LLMが道具を呼ばなかった／返答が使えない時の根拠）。読めなければ null。
+function plannedCall(text, ctx) {
+  const t = String(text || '').normalize('NFKC');
+  const car = t.match(/(\d{1,3})\s*番|カーナンバー\s*(\d{1,3})|[#]\s*(\d{1,3})|car\s*(?:number\s*)?#?(\d{1,3})/i);
+  if (car && /ペース|速[いさく]|遅[いさく]|タイム|ラップ|pace|lap|faster|slower|quick/i.test(t)) return { name: 'rival_pace', input: { car_number: car[1] || car[2] || car[3] || car[4] } };
+  const amount = '(\\d+(?:\\.\\d+)?)\\s*(?:L|リットル|リッター|litres?|liters?)?';
+  if (/(?:給油|燃料)[^。]{0,12}案|prepare|propose|draft/i.test(t)) { const m = t.match(/(\d+(?:\.\d+)?)\s*(?:L|リットル|リッター)/i); return { name: 'prepare_pit_fuel_setting', input: m ? { add_fuel_l: Number(m[1]) } : {} }; }
+  const add = t.match(new RegExp(amount + '[^。0-9]{0,4}(?:足し|足せ|入れ|積|追加|給油)', 'i')) || t.match(/\badd(?:ed|ing)?\s+(\d+(?:\.\d+)?)/i);
+  const input = {};
+  if (add) input.add_fuel_l = Number(add[1]);
+  const to = t.match(/(?:燃費|消費)[^0-9。]{0,8}(\d+(?:\.\d+)?)\s*(?:L|リットル)?\s*(?:\/周)?\s*(?:に|で|まで|なら|だと|だった)/);
+  const by = t.match(new RegExp(amount + '[^。0-9]{0,4}(?:節約|落と|下げ|減ら|抑え)', 'i')) || t.match(/\bsav\w*\s+(\d+(?:\.\d+)?)/i);
+  const ref = ctx?.reference?.avg_fuel_per_lap_l;
+  if (to) input.burn_l_per_lap = Number(to[1]);
+  else if (by && finite(ref) && Number(by[1]) < ref * 0.5) input.burn_l_per_lap = round(ref - Number(by[1]), 3);
+  if (!Object.keys(input).length) return null;
+  return { name: 'finish_fuel_scenario', input };
+}
+
+// 返答を話せない時に、ツールの結果から直接伝える短い返答。結果も代案も無ければ null。
+function summarize(result, call, lang) {
+  if (!result) return null;
+  const ja = lang !== 'en';
+  const car = call?.input?.car_number;
+  if (!result.ok) {
+    if (result.error === 'target_not_observed') return ja ? `${car ? car + '番' : 'その車'}はまだ観測できていないの。番号を確かめるか、前か後ろの車なら比べられるよ。` : `I haven't observed ${car ? 'car ' + car : 'that car'} yet. Check the number, or I can compare the car ahead or behind.`;
+    if (result.error === 'target_ambiguous') return ja ? `${car ? car + '番' : 'その番号'}の車が複数いるの。クラス順位で教えて。` : 'More than one car matches. Give me the class position.';
+    if (result.error === 'missing_data') {
+      const names = { current_fuel: ['現在の燃料', 'current fuel'], fuel_per_lap: ['1周の燃費', 'fuel per lap'], laps_to_finish: ['残り周回', 'laps to the finish'], rival_observations: ['他車の観測', 'rival laps'], own_class_position: ['自分のクラス順位', 'your class position'], calculated_add_fuel: ['必要な給油量', 'the amount to add'] };
+      const list = (result.missing || []).map(m => (names[m] || [m, m])[ja ? 0 : 1]).join(ja ? '・' : ', ');
+      return ja ? `${list}がまだ届いていないから計算できないの。仮の数字を言ってくれれば試算するよ。` : `I can't calculate it yet: missing ${list}. Give me an assumed figure and I'll work it out.`;
+    }
+    return null;
+  }
+  if (result.tool === 'finish_fuel_scenario') {
+    const a = result.assumptions, x = result.result, assumed = a.burn_source === 'assumed' || a.add_fuel_l > 0;
+    const head = ja ? (assumed ? `仮定の${a.burn_source === 'assumed' ? `燃費${a.burn_l_per_lap}L` : ''}${a.add_fuel_l > 0 ? `追加${a.add_fuel_l}L` : ''}なら、` : `今の実測${a.burn_l_per_lap}Lだと、`)
+      : (assumed ? `With ${a.burn_source === 'assumed' ? `${a.burn_l_per_lap} litres per lap` : ''}${a.add_fuel_l > 0 ? ` ${a.add_fuel_l} litres added` : ''}, ` : `At the measured ${a.burn_l_per_lap} litres per lap, `);
+    let body = x.shortage_l > 0 ? (ja ? `ゴールで約${x.shortage_l.toFixed(1)}L足りない推定。1周あたりあと${x.save_per_lap_l}Lの節約が必要。` : `about ${x.shortage_l.toFixed(1)} litres short at the flag; save ${x.save_per_lap_l} litres a lap.`)
+      : (ja ? `ゴールで約${x.fuel_at_finish_l.toFixed(1)}L残る推定。` : `about ${x.fuel_at_finish_l.toFixed(1)} litres left at the flag.`);
+    if (x.shortage_l === 0 && x.if_one_more_lap && x.if_one_more_lap.shortage_l > 0) body += ja ? '周が1つ増えると足りない。' : ' One extra lap would leave us short.';
+    if (result.capacity.status === 'exceeds_if_added_now') body += ja ? 'ただし許可容量を超える。' : ' That exceeds the session limit.';
+    return head + body;
+  }
+  if (result.tool === 'rival_pace') {
+    const t = result.target, o = result.observed, who = t.car_number ? (ja ? `${t.car_number}番` : `Car ${t.car_number}`) : (ja ? `クラス${t.class_position}位の車` : `The class P${t.class_position} car`);
+    if (!o.rival_lap_count) return ja ? `${who}の新しいラップはまだ観測できていないの。` : `${who}: no recent laps observed yet.`;
+    const base = ja ? `${who}は直近${o.rival_lap_count}周の中央値${o.rival_median_s}秒。` : `${who}: median ${o.rival_median_s} seconds over the last ${o.rival_lap_count}.`;
+    const d = result.comparison.own_minus_rival_s;
+    return base + (d === undefined ? (ja ? '比較はまだ未確認。' : ' Comparison not confirmed yet.')
+      : Math.abs(d) <= 0.15 ? (ja ? '自分と互角。' : ' About even with you.')
+        : ja ? `相手が${Math.abs(d)}秒${d > 0 ? '速い' : '遅い'}。` : ` They are ${Math.abs(d)} seconds ${d > 0 ? 'faster' : 'slower'}.`);
+  }
+  if (result.tool === 'prepare_pit_fuel_setting') {
+    const p = result.proposal;
+    return p.set_fuel_l === null ? (ja ? `必要な追加は約${p.add_fuel_l}Lだけど、このセッションの給油上限が取れていないので設定値は出せないの。` : `About ${p.add_fuel_l} litres are needed, but the session limit is unknown, so I won't give a setting.`)
+      : (ja ? `給油は${p.set_fuel_l}Lの案。まだ何も設定していないの。` : `Proposal: ${p.set_fuel_l} litres. Nothing has been set.`);
+  }
+  return null;
+}
+
+// 返答の検査へ渡す根拠と、代わりに話す短い返答。results は往復で実行した結果。
+function replyEvidence(ctx, results, text, lang) {
+  const planned = plannedCall(text, ctx);
+  const plannedResult = planned ? execute(planned.name, planned.input, ctx, ctx.built_at_ms) : null;
+  const ok = results.find(r => r.ok);
+  const chosen = ok || (plannedResult && plannedResult.ok ? plannedResult : null) || results[0] || plannedResult;
+  return { numbers: allowedNumbers(ctx, [...results, ...(plannedResult ? [plannedResult] : [])]), summary: summarize(chosen, planned, lang) };
 }
 
 function guidance(lang) {
@@ -259,4 +344,4 @@ async function* conversation({ create, params, context, signal, trace, now = () 
   }
 }
 
-module.exports = { SCHEMA_VERSION, LIMITS, DEFINITIONS, buildContext, execute, evidenceNumbers, guidance, needsTool, conversation };
+module.exports = { SCHEMA_VERSION, LIMITS, DEFINITIONS, buildContext, execute, evidenceNumbers, replyEvidence, plannedCall, summarize, guidance, needsTool, conversation };

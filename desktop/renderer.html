@@ -3136,7 +3136,9 @@ async function sendMsg(inputSource, entry){
   }
   // ★F1/F2：相対ペースの問いは相対ペースの実測で答え、GAP訂正はソースを
   //   保留にする。どちらも燃料経路へ落とさない（RBRの pit now 誤答の再発防止）。
-  if(!_afterFinish && !activeMemoryBrainTurn?.historicalRequest && typeof handleGapDispute==='function' && handleGapDispute(text) && !priorityDriverIntent){
+  // R-B314-11：仮定の相談は、直前の回答への異議にしない（疑問符が無くても）。
+  const _hypothetical=!!(typeof window!=='undefined'&&window.PitwallToolEvidence?.isHypothetical(text));
+  if(!_afterFinish && !_hypothetical && !activeMemoryBrainTurn?.historicalRequest && typeof handleGapDispute==='function' && handleGapDispute(text) && !priorityDriverIntent){
     usageCount(inputSource==='ptt'?'ptt':'typed');
     return;
   }
@@ -3157,7 +3159,7 @@ async function sendMsg(inputSource, entry){
   if(cmBox && typeof window.PitwallConversationMemoryBox!=='undefined'){
     window.PitwallConversationMemoryBox.addTurn(cmBox,{who:'driver',text,at:Date.now()});
   }
-  const disputeHit=(!_afterFinish && !historicalRecallTurn && cmBox && window.PitwallDisputeDetector)
+  const disputeHit=(!_afterFinish && !(typeof _hypothetical!=='undefined'&&_hypothetical) && !historicalRecallTurn && cmBox && window.PitwallDisputeDetector)
     ? window.PitwallDisputeDetector.detect(text,{
         lunaTurns:window.PitwallConversationMemoryBox.turnContext(cmBox,Date.now())
           .filter(t=>t.who==='luna'),
@@ -4295,7 +4297,8 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
     const responseIntent = res.headers.get('X-Pitwall-Intent') || '';
     if(typeof _toolAsk!=='undefined'&&_toolAsk&&window.PitwallToolEvidence){
       _toolEvidence=window.PitwallToolEvidence.parse(res.headers.get('X-Pitwall-Tool-Evidence'),
-        {race_instance_id:lastTelemetry&&lastTelemetry.race_instance_id,session_num:Number(lastTelemetry&&lastTelemetry.session_num)},Date.now(),b=>atob(b));
+        {race_instance_id:lastTelemetry&&lastTelemetry.race_instance_id,session_num:Number(lastTelemetry&&lastTelemetry.session_num)},Date.now(),
+        b=>new TextDecoder().decode(Uint8Array.from(atob(b),c=>c.charCodeAt(0))));
       diagnosticLog('TOOL_USE',JSON.stringify({asked:true,evidence:!!_toolEvidence,tools:_toolEvidence?_toolEvidence.tools:[]}));
     }
     // ★2026-10-08 WO013途中レビュー差戻し：opt-inしたのはこちらの意思だが、
@@ -4447,7 +4450,8 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
       if(_pitFollowUp)continue; // Inspect the full reply before any sentence reaches an output. // No speculative consent/body reaches speech or UI.
       if(!_raceIsOver && !truthBlocked && responseAuthority!=='deterministic' && selMode==='race' && iracingLive && (hasTelemetryOwnedVehicleClaim(full, true, _pitCompareNumbers)&&(typeof _toolMask!=='function'||hasTelemetryOwnedVehicleClaim(_toolMask(full), true, _pitCompareNumbers))||(_pitCompareNumbers&&window.PitwallPitStrategyCompare.hasUncoveredPositionClaim(full,_pitCompareNumbers))||(_pitCompareAtRequest&&_pitCompareAtRequest.valid&&window.PitwallPitStrategyCompare.hasUnobservedClearClaim(full,_pitCompareAtRequest.packet)))){
         truthBlocked=true;
-        truthFallback=telemetryTruthFallback(lastTelemetry, latestUserText, isJP);
+        // R-B314-9：道具の発話は、道具の結果の短い返答で答える（現在値の定型・行き詰まり文にしない。結果も代案も無い時だけ従来の返し）。
+        truthFallback=(typeof _toolEvidence!=='undefined'&&_toolEvidence&&_toolEvidence.summary)||telemetryTruthFallback(lastTelemetry, latestUserText, isJP);
         if(typeof noteFailureReply==='function') noteFailureReply('discarded','llm',{reason:'truth_gate',reply:truthFallback,turn_id:_turn&&_turn.turnId});
         if(bubble) bubble.textContent=truthFallback;
         if(!truthFallbackSpoken){
@@ -4502,7 +4506,7 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
       _referenceJudgeBuffering=false;
       if(bubble)bubble.textContent=full;
       if(!_raceIsOver&&(!_pitAnswer||_referenceJudgeFinalKind==='unavailable')&&(hasTelemetryOwnedVehicleClaim(full,true,_pitCompareNumbers)||(_pitCompareNumbers&&window.PitwallPitStrategyCompare.hasUncoveredPositionClaim(full,_pitCompareNumbers))||(_pitCompareAtRequest&&_pitCompareAtRequest.valid&&window.PitwallPitStrategyCompare.hasUnobservedClearClaim(full,_pitCompareAtRequest.packet)))&&!['confirm','decline'].includes(_referenceJudgeFinalKind)){
-        truthBlocked=true;truthFallback=telemetryTruthFallback(lastTelemetry,latestUserText,isJP);
+        truthBlocked=true;truthFallback=(typeof _toolEvidence!=='undefined'&&_toolEvidence&&_toolEvidence.summary)||telemetryTruthFallback(lastTelemetry,latestUserText,isJP);
         if(typeof noteFailureReply==='function') noteFailureReply('discarded','llm',{reason:'truth_gate_judge',reply:truthFallback,turn_id:_turn&&_turn.turnId});
       }
     }
@@ -6319,6 +6323,11 @@ function oishiRadio(d, forSpeech=false){
       {
         if(d.endurance_plan?.available===true&&d.endurance_plan?.multi_stop===true){
           return 'この周ボックス。通常給油。';
+        }
+        // R-B314-12：許可上限が未取得なら設定量を言わない（nullを0Lや必要量の全部にしない）。
+        if(d.set_fuel_l===null&&!(Number(d.effective_capacity_l)>0)){
+          const short=Math.abs(Number(d.margin_l)||0);
+          return `この周でピット。${short>0?`燃料が約${short.toFixed(1)}リットル足りない。`:''}このセッションの給油上限が取れていないので、設定量は出せない。`;
         }
         const projected=d.post_stop_fuel_projection||{};
         const oneStopShort=Number(d.one_stop_shortfall_l)||0;

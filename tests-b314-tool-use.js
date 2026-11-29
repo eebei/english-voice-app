@@ -58,7 +58,8 @@ const run = (name, input, c = ctx()) => T.execute(name, input, c, NOW + 100);
   const bad = (race, now) => E.parse(Buffer.from(JSON.stringify({ race_instance_id: 'sub:1', session_num: 2, valid_until_ms: NOW + 1000, numbers: n })).toString('base64'), race, now, b => Buffer.from(b, 'base64').toString());
   ck('U20 別のレース・期限切れ・壊れた根拠は使わない', bad({ race_instance_id: 'sub:2', session_num: 2 }, NOW) === null && bad({ race_instance_id: 'sub:1', session_num: 2 }, NOW + 5000) === null && E.parse('!!', { race_instance_id: 'sub:1', session_num: 2 }, NOW, x => x) === null);
   for (const [t, want] of [['もし燃費を2.3Lに落とせたらゴールまで足りる？', true], ['燃料が3L足りない場合は届く？', true], ['23番の車のペースはどう？', true], ['給油設定の案を作って', true], ['what if we save 0.2 litres of fuel', true],
-    ['燃料あと何周？', false], ['次のピットで20リットル入れて', false], ['後ろの方がペース速い？', false], ['ボックスはいつ？', false], ['調子どう？', false]]) ck('U21 ツールを使う発話の判定：' + t, T.needsTool(t) === want, T.needsTool(t));
+    ['もしかして燃料2L足りない？', false], ['あと3周なら燃料足りる？', false], ['燃料節約すれば足りる？', false], ['次の周でピットに入れれば燃料足りる？', false], ['もし燃料が足りなかったらどうする？', false],
+    ['もしもし、燃料2.0しかない', false], ['燃費を2割落とせたらゴールまで届く？', true], ['給油を30L入れたら燃料足りる？', true], ['燃料あと何周？', false], ['次のピットで20リットル入れて', false], ['後ろの方がペース速い？', false], ['ボックスはいつ？', false], ['調子どう？', false]]) ck('U21 ツールを使う発話の判定：' + t, T.needsTool(t) === want, T.needsTool(t));
 }
 
 // ── 往復 ──
@@ -110,10 +111,13 @@ async function drive(rounds, extra = {}) { const log = [], trace = [], out = [];
     h.enterRace({ race: RID, track: 'Sebring International Raceway', car: 'Mercedes-AMG GT3 2020' }); h.set('voiceOn', true);
     await h.bridge({ type: 'session_info', data: { track: 'Sebring International Raceway', player_car_model: 'Mercedes-AMG GT3 2020', player_car_class: 'GT3', physical_tank_capacity_l: 100, session_fuel_limit_ratio: 0.5, effective_fuel_capacity_l: 50, current_session_type: 'Race', current_session_num: 2 } });
     let lap = 20, tick = 0;
-    const send = () => h.live({ lap: 20, fuel: 8, cust_id: 7, session_type: 'Race', track: 'Sebring International Raceway', car_model: 'Mercedes-AMG GT3 2020', on_track: true, on_pit_road: false, class_pos: 4, last: lap % 2 ? 91.0 : 91.4, lap_valid_clean: true,
-      competitors: [{ car_idx: 5, car_number: '23', class_pos: 5, gap_s: -2.1, last_lap_s: lap % 2 ? 92.0 : 92.4, lap, name: 'Real Name' }] }, { race: RID, lap: 20, fuel: 8 });
+    // 検査 2026-11-29 の条件：燃料8.0L・実測2.4L/周・S/F通過6回・周内0.5・許可50L。前との差2.4秒。
+    const calc = { avg_fuel_per_lap: 2.4, strict_clean_avg_fuel_per_lap: 2.4, strict_clean_laps_sampled: 5, clean_laps_sampled: 5, measured_laps_sampled: 5, fuel_sample_basis: 'pit_excluded_measured', reserve_l: 0.5, estimated_crossings_to_finish: 6 };
+    const send = () => h.live({ fuel_strategy: calc, gap_ahead: 2.4, gap_behind: 3.1, lap: 20, fuel: 8, cust_id: 7, session_type: 'Race', track: 'Sebring International Raceway', car_model: 'Mercedes-AMG GT3 2020', on_track: true, on_pit_road: false, class_pos: 4, last: lap % 2 ? 91.0 : 91.4, lap_valid_clean: true,
+      competitors: [{ car_idx: 5, car_number: '23', class_pos: 5, gap_s: -2.1, last_lap_s: lap % 2 ? 92.0 : 92.4, lap, name: 'Real Name' },
+        { car_idx: 6, car_number: '31', class_pos: 6, gap_s: -9.0, last_lap_s: 93.0, lap: 20, name: 'One Lap' }] }, { race: RID, lap: 20, fuel: 8, calc });
     await send(); lap = 21; await send();
-    ck('E0 検査の受信が画面に届いている（照合番号つき）', h.w.eval('(lastTelemetry&&lastTelemetry.competitors||[]).length') === 1 && !!h.w.eval('buildToolData().rivals'), h.w.eval('JSON.stringify(buildToolData())'));
+    ck('E0 検査の受信が画面に届いている（照合番号つき）', h.w.eval('(lastTelemetry&&lastTelemetry.competitors||[]).length') === 2 && !!h.w.eval('buildToolData().rivals'), h.w.eval('JSON.stringify(buildToolData())'));
     const feed = setInterval(() => { try { send(); } catch (e) {} }, 700);
     async function finishAudio(n = 4) { for (let i = 0; i < n; i++) { await h.sleep(60); for (const a of h.state.audios) { try { a.finish(); } catch (e) {} } } }
     const spoken = () => h.diag(/UTTERANCE_FINAL/).filter(t => /outcome=spoken/.test(t)).map(t => (t.match(/tts_text="([^"]*)"/) || [])[1]);
@@ -148,6 +152,42 @@ async function drive(rounds, extra = {}) { const log = [], trace = [], out = [];
 
     const plain = await ask(q5);
     ck('E7 道具の要らない会話は従来どおり（定義を渡さない・往復1回）', plain.calls.length === 1 && plain.calls[0].tools.length === 0 && !plain.body?.toolUse && plain.spoken.includes('いいペース'), { n: plain.calls.length, tools: plain.calls[0]?.tools });
+    // ── R-B314-9：自然な言い回し（1周あたり・直近1周・約N周分・実測値の併記・道具未実行・道具の失敗）を捨てない ──
+    // 独立計算：仮定2.0L/周 → 8 − 2.0×5.5 ＝ −3.0L、節約 3.0/5.5 ＝ 0.55L/周。現状 8 − 2.4×5.5 ＝ −5.2L。
+    const FIXED = /他の考えはある|ライン通過に対して/;
+    const natural = async (id, q, rounds, reply) => { const x = await ask(q, rounds);
+      ck(id + ' そのまま話す：' + reply, x.spoken.replace(/\s/g, '').includes(reply.replace(/\s/g, '')) && !FIXED.test(x.spoken), { spoken: x.spoken, diag: x.diag.slice(0, 200) }); };
+    const scen = (reply, input = { burn_l_per_lap: 2.0 }, name = 'finish_fuel_scenario') => [{ toolUse: [{ name, input }] }, { chunks: [reply] }];
+    for (const [id, q, rounds] of [
+      ['N1', 'もし燃費を2.0Lに落とせたらゴールまで届く？', scen('燃費2.0Lでも約3.0L足りない推定。1周あたりあと0.55Lの節約が必要。')],
+      ['N2', '31番の車のペースはどう？', scen('31番は直近1周が93.0秒。まだ1周分だけだから比較は未確認ね。', { car_number: '31' }, 'rival_pace')],
+      ['N3', 'もし燃費を2.0Lに抑えたら足りる？', scen('2.0Lで走っても約3L足りない。約2周分は節約じゃ埋まらないの。')],
+      ['N4', 'もし燃費を2.0Lに下げたら届く？', [{ chunks: ['燃費2.0Lでも約3.0L足りない推定。毎周あと0.55Lの節約が必要。'] }]],
+      ['N5', '77番の車のペースはどう？', scen('77番はまだ見えていないの。前との差は2.4秒。', { car_number: '77' }, 'rival_pace')],
+      ['N6', '仮に燃費を2.0Lにしたらゴールまで足りるかな', scen('今は8.0L、残り6回の通過で約3L足りないよ。毎周0.55Lずつ抑える必要がある。')],
+      ['N7', 'もし燃費を2.0Lに抑えられたら何周分足りない？', scen('約1.5周分足りない推定。1周につき0.55Lの節約が要るの。')],
+      // 指摘に無い言い回し
+      ['N8', 'もし燃費を2.0Lに落とせたら届くかな', scen('残りは5.5周。毎周0.5Lほど抑えても、あと約3リットル足りない計算なの。')],
+      ['N9', '燃費を2.0Lにしたら足りる？', [{ chunks: ['いまの実測2.4Lだと約5.2L不足。2.0Lなら約3L不足まで減るよ。'] }]],
+    ]) await natural(id, q, rounds, rounds.at(-1).chunks[0]);
+    // 検査で止める返答（道具の結果に無い数値）は、道具の結果に基づく短い返答にする。現在値の定型・行き詰まり文にしない。
+    const blockedCase = async (id, q, rounds, must, label) => { const x = await ask(q, rounds);
+      ck(id + ' ' + label, !x.spoken.includes('7.3') && must.every(m => m.test(x.spoken)) && !FIXED.test(x.spoken), x.spoken); };
+    await blockedCase('B1', 'もし燃費を2.0Lに節約したら届く？', scen('燃費2.0Lなら約7.3L残るよ。'), [/2(?:\.0)?L/, /3(?:\.0)?L/, /足りない/], '道具の結果で答え直す（仮定2.0L・約3.0L不足）');
+    await blockedCase('B2', 'もし燃費を2.0Lに落としたら間に合う燃料はある？', [{ chunks: ['燃費2.0Lなら約7.3L残るよ。'] }], [/2(?:\.0)?L/, /3(?:\.0)?L/, /足りない/], '道具を呼ばなかった返答も、質問の仮定を計算して答える');
+    await blockedCase('B3', '77番の車のラップタイムを教えて', scen('77番は7.3秒速いよ。', { car_number: '77' }, 'rival_pace'), [/77番/, /見え|観測/], '道具の失敗は、分からないことと次の手を返す');
+    // ── R-B314-10：呼びかけ・「もしかして」・現在値の質問は、道具へ送らず即答のまま ──
+    for (const [i, q] of ['もしかして燃料足りない？', 'もしかしてガス欠？燃料やばい', 'もしもし、燃料どう？', 'もし聞こえてたら燃料教えて', '今の燃費なら足りる？', '燃料のリットル数、今の場合は足りる？', 'かもしれないけど燃料どう？', 'もしもし、このままなら燃料もつ？'].entries()) {
+      const x = await ask(q);
+      ck('Q' + (i + 1) + ' 現在値の質問は道具にしない（即答・LLM要求0）：' + q, !T.needsTool(q) && x.calls.length === 0 && /fuel_status/.test(x.diag) && x.spoken.length > 0, { need: T.needsTool(q), n: x.calls.length, spoken: x.spoken, diag: x.diag.slice(0, 200) });
+    }
+    // ── R-B314-11：燃料の回答の直後の仮定の相談（疑問符なし）は、異議にしない ──
+    for (const [i, q] of ['もし燃費を2.0Lに落とせたら足りるかな', '仮に燃費を2.0Lにしたらゴールまで足りるかな', '燃料を3L足したら届くかな'].entries()) {
+      await ask('燃料足りる？');
+      const x = await ask(q, scen('相談' + 'ABC'[i] + 'に答えるね。'));
+      ck('D' + (i + 1) + ' 直前の燃料回答の後でも仮定の相談は会話へ：' + q, x.calls.length === 2 && !/取り消す/.test(x.spoken) && x.spoken.includes('に答えるね'), { n: x.calls.length, spoken: x.spoken });
+    }
+
     // 取消：道具の往復中に次の発話が来たら、古い返答を話さない
     const gate = fs.mkdtempSync(path.join(os.tmpdir(), 'b314gate-'));
     queueRounds('もし燃費を1.1Lに落とせたら足りる？燃料', [{ toolUse: [{ name: 'finish_fuel_scenario', input: { burn_l_per_lap: 1.1 } }] }, { chunks: ['古い返答だよ。'], holdGateDir: gate, holdAfterChunk: -1, holdTimeoutMs: 8000 }]);

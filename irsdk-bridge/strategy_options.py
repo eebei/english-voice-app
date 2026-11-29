@@ -187,8 +187,15 @@ def build_initial_plans(*, snapshot_id, current_lap, fuel_level_l,
             # 入庫は対象周の終わり：そこでの残量と、その後に残る周（対象周は走り終えている）。
             fuel_at_stop = max(0.0, fuel - average * (delay + 1 - done))
             add = max(0.0, total_required - reserve + amount_reserve - fuel)  # BOX権威と同じ量
-        capacity_ok = (not _finite(effective_capacity_l)
-                       or needed_after <= float(effective_capacity_l) + 0.001)
+        if not (_finite(effective_capacity_l) and effective_capacity_l > 0):
+            # R-B314-12：このsessionの許可容量が分からない停止案は確定にしない（量・設定値を出さない）。
+            return {
+                'available': False,
+                'reason': 'capacity_unverified',
+                'target_lap': current_lap + delay,
+                'target_in_laps': delay,
+            }
+        capacity_ok = needed_after <= float(effective_capacity_l) + 0.001
         if not capacity_ok:
             return {
                 'available': False,

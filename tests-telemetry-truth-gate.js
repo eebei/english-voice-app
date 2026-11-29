@@ -17,8 +17,9 @@ const { fixture: canonicalFixture } = require('./tests-canonical-lifecycle');
 // wire a REAL canonicalLifecycleCache + strategy-state-projection instance
 // (not a stub) so the fuel assertion below still proves a genuine
 // source->consumer computation, not an echoed input.
-function buildTruthGateFuelProjection() {
+function buildTruthGateFuelProjection(lapDistPct = 0) {
   const snap = canonicalFixture({ frame: 10 });
+  snap.current_facts.lap_dist_pct = lapDistPct;   // 周内位置。0＝周の頭（4回の通過で4周分）
   snap.continuity.stable_scope = { race_instance_id: snap.race_instance_id, session_num: snap.session_num, driver_id: 1 };
   snap.current_facts.fuel_level_l = 12.83;
   snap.finish.remaining_after_current = 3;
@@ -105,6 +106,10 @@ if(truthFallbackFn){
   // して返す。旧assertを弱めるのではなく、実計算経路を要求する分だけ厳格化する。
   check('遮断後は実canonical計算で不足量と給油根拠を言い直す(raw fallbackではない)',
     reply==='現在燃料12.8L。Bridgeの燃費計算3.40L/周（10.0秒前）を暫定根拠にすると、完走まで4回のライン通過に対して0.8L不足する推定。');
+  // 検査 R-B314-10：周の途中では走り終えた分を引く（即答・燃料の共通契約と同じ）。3.40325×(4−0.5)＝11.91L ≦ 12.83L → 足りる。
+  { const mid = buildTruthGateFuelProjection(0.5);
+    const answer = mid.api.answerFuel(mid.state(), { lang: 'ja' }).reply;
+    check('周の途中の言い直しは周内位置を引く（不足と言わない）', answer.includes('この推定では足りる') && !answer.includes('不足')); }
   check('完走目標をtruth-gateが否定しない',
     context.telemetryTruthFallback({}, '無事完走を目指す。', true)==='うん、完走しよう。インシデントゼロでいこう。');
   check('フロントのフィーリングをtruth-gateが否定しない',

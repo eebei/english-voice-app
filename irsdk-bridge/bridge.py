@@ -3289,6 +3289,13 @@ def _field_roster_refresh(reader, fallback_id):
             'session_num': reader.read_int('SessionNum'), 'update': u0}
 
 
+def refuel_setting_l(requested_add_l, max_setting_l):
+    """給油の設定値(L)。このsessionの許可上限が分かる時だけ。分からなければ None（量を作らない）。"""
+    if max_setting_l is None:
+        return None
+    return min(int(math.ceil(max(0.0, requested_add_l or 0.0))), max_setting_l)
+
+
 def session_fuel_capacity_l(info):
     """このsessionで許可された燃料容量(L)。物理容量×許可割合が両方取れた時だけ。
 
@@ -6620,11 +6627,9 @@ def poll_iracing():
                     _warning_max_set = (int(math.floor(session_effective_fuel_capacity_l))
                                         if isinstance(session_effective_fuel_capacity_l, (int, float))
                                         and session_effective_fuel_capacity_l > 0 else None)
-                    _warning_set = (min(int(math.ceil(_warning_requested_add)), _warning_max_set)
-                                    if _warning_max_set is not None
-                                    else int(math.ceil(_warning_requested_add)))
+                    _warning_set = refuel_setting_l(_warning_requested_add, _warning_max_set)
                     _warning_one_stop_short = (
-                        0.0 if _endurance_plan.get('multi_stop') else
+                        0.0 if _endurance_plan.get('multi_stop') or _warning_set is None else
                         max(0.0, _warning_requested_add - _warning_set))
                     _warning_flags = reader.read_int('SessionFlags') or 0
                     _warning_caution = ('caution'
@@ -6650,6 +6655,9 @@ def poll_iracing():
                     _fuel_message = (
                         'Fuel margin is under half a liter. Save fuel now.'
                         if _fuel_band == fuel_strategy_mod.TIGHT else
+                        ('Fuel short %.1f liters. Pit this lap. Session fuel limit unknown, no set amount.'
+                         % abs(_fuel_margin))
+                        if _warning_set is None else
                         ('Box this lap. Set %d liters. Splash shortfall %.1f liters.'
                          % (_warning_set, abs(_warning_post_stop.get('margin_l')))
                          if (_warning_post_stop.get('available')
@@ -9097,14 +9105,14 @@ def poll_iracing():
                     _max_setting = (int(math.floor(session_effective_fuel_capacity_l))
                                     if isinstance(session_effective_fuel_capacity_l, (int, float))
                                     and session_effective_fuel_capacity_l > 0 else None)
-                    _set_fuel = int(math.ceil(_requested_add))
-                    if _max_setting is not None:
-                        _set_fuel = min(_set_fuel, _max_setting)
+                    # R-B314-12：許可容量が未取得なら設定値を出さない（物理容量を超える量を案内しない）。
+                    _set_fuel = refuel_setting_l(_requested_add, _max_setting)
                     _fuel_strategy_live['requested_add_fuel_l'] = round(_requested_add, 3)
                     _fuel_strategy_live['set_fuel_l'] = _set_fuel
                     _fuel_strategy_live['effective_capacity_l'] = session_effective_fuel_capacity_l
-                    _fuel_strategy_live['one_stop_shortfall_l'] = round(
-                        max(0.0, _requested_add - _set_fuel), 3)
+                    _fuel_strategy_live['capacity_verified'] = _max_setting is not None
+                    _fuel_strategy_live['one_stop_shortfall_l'] = (round(
+                        max(0.0, _requested_add - _set_fuel), 3) if _set_fuel is not None else None)
             # Phase D first vertical slice: once clean fuel and finish distance
             # are authoritative, latch Plan A and Plan B from one snapshot.
             # Do not continuously move their target laps with live telemetry.
