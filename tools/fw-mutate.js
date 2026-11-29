@@ -140,7 +140,7 @@ const M = [
   ['FW169', 'desktop/renderer.html', "      if(!_raceIsOver && !truthBlocked && responseAuthority", "      if(!truthBlocked && responseAuthority", 'finreview', "finish後の振り返りの返答を走行中の事実の検査で差し替える"],
   ['FW170', 'desktop/renderer.html', "    if(typeof _savedReview!=='undefined'&&_savedReview)return _replyScopeBinding;   // 会話の範囲（同じレース・session・時間内）だけを守る\n", "", 'finreview', "finish後の返答を走行中の値に束縛して破棄する"],
   ['FW171', 'desktop/renderer.html', "  if(auxAtRequest&&auxAtRequest.saved_review===true) return true;", "", 'finreview', "finish後の返答を走行中の順位・GAPと照合して破棄する"],
-  ['FW172', 'desktop/renderer.html', "||(_afterFinish&&window.PitwallSessionMemory.isFinishConsultation(text))", "", 'finreview', "質問票が開いている時の相談を回答として保存する"],
+  ['FW172', 'desktop/renderer.html', "    if(_afterFinish&&window.PitwallSessionMemory.isFinishConsultation(text)){", "    if(false){", 'finreview', "質問票が開いている時の相談を回答として保存する"],
   ['FW173', 'desktop/renderer.html', "  if(!_afterFinish && !priorityDriverIntent && /(?:運転|走り|ドライビング)", "  if(!priorityDriverIntent && /(?:運転|走り|ドライビング)", 'finreview', "finish後の走りの振り返りを走行中の定型で打ち切る"],
   ['FW174', 'prompts.js', "  const isLuna = character === 'Luna' || character === 'LunaJP';", "  const isLuna = false;", 'lunain', "LUNAに旧共通指示を戻す"],
   ['FW175', 'prompts.js', "While driving, short saving or driving suggestions grounded in the data are welcome; keep long technique lessons for the debrief.", "NEVER coach driving technique during race. Numbers and reassurance only.", 'lunain', "Luna人格に一律の指導禁止を戻す"],

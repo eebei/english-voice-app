@@ -3431,7 +3431,12 @@ async function sendMsg(inputSource, entry){
   if(evidenceDebrief && evidenceDebrief.active){
     // Guided review stays active, but a question to the engineer must not be consumed
     // as the next evidence answer. Let the normal debrief LLM answer it.
-    if(isDebriefAnalysisQuestion(text)||(_afterFinish&&window.PitwallSessionMemory.isFinishConsultation(text))){
+    if(isDebriefAnalysisQuestion(text)){
+      await callAPI(inputSource==='ptt'?'ptt':'typed');
+      return;
+    }
+    // 本人finish後の燃料の話・質問・頼みごとは、回答として保存せず会話へ返す（R-B314-7）
+    if(_afterFinish&&window.PitwallSessionMemory.isFinishConsultation(text)){
       await callAPI(inputSource==='ptt'?'ptt':'typed');
       return;
     }
