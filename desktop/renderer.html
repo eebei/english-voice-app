@@ -4846,6 +4846,15 @@ let lastQueuedSpeakItem = null;
 let currentSpeakPrio = 9;     // 再生中の優先度（割り込み判定用・9=何も鳴っていない）
 let speakWindowOk = true;     // bridgeの舵角<約7度 かつ Brake<12%
 let speakGateActive = false;  // オントラック走行中だけtrue
+// 固定の反射文の音声（base64）。起動をまたいで再利用する。上限を超えたら古い順に捨てる。保存できなくても再生は通常どおり。
+const REFLEX_AUDIO_KEY='pw_reflex_audio_v1', REFLEX_AUDIO_MAX=12, REFLEX_AUDIO_MAX_BYTES=200000;
+function reflexAudioList(){ try{ const v=JSON.parse(localStorage.getItem(REFLEX_AUDIO_KEY)||'[]'); return Array.isArray(v)?v:[]; }catch(e){ return []; } }
+function reflexAudioGet(key){ const hit=reflexAudioList().find(e=>e&&e.k===key&&typeof e.a==='string'&&e.a); return hit?hit.a:null; }
+function reflexAudioPut(key,audio){
+  if(typeof audio!=='string'||!audio||audio.length>REFLEX_AUDIO_MAX_BYTES) return;
+  try{ const list=reflexAudioList().filter(e=>e&&e.k!==key); list.push({k:key,a:audio});
+    localStorage.setItem(REFLEX_AUDIO_KEY,JSON.stringify(list.slice(-REFLEX_AUDIO_MAX))); }catch(e){}
+}
 const IMMEDIATE_PIT_KINDS = new Set([
   'pit_entry','limiter_off','pit_box_here','pit_box_countdown'
 ]);
@@ -5070,6 +5079,8 @@ function speechLatencyTrace(state, item, extra={}){
       source:extra.source||null,
       reason:extra.reason||null,
     };
+    // 反射の区間：Bridgeの観測からここまで。保存した音声かどうかも残す。
+    if(Number.isFinite(item&&item.observedAtMs)){ payload.since_observed_ms=Math.round(Date.now()-item.observedAtMs); payload.audio_cached=item.audioFromCache===true; }
     diagnosticLog('SPEECH_LATENCY',JSON.stringify(payload));
     // ★bounded逆追跡：diagnosticLog送信の成否に関わらずローカルにも必ず残す。
     // ★WO015残条件A：text/kind/roleもitemから素通りする（新しい値の発明ではない）。
@@ -5164,6 +5175,7 @@ function speak(text, opts){
                 // ★2026-09-13：drainQueue が実際に読み上げる直前に呼ぶ生存確認。
                 //   falseを返したら**一度も喋らず**discardする（GAP鮮度チェックと同じ形）。
                 precheck:(typeof o.precheck==='function')?o.precheck:null,
+                reflexAudio:o.reflexAudio===true,observedAtMs:Number.isFinite(o.observedAtMs)?o.observedAtMs:null,
                 costId:(typeof costReplyId==='function'?costReplyId(kind):null),
                 immediate:(prio<=SPEAK_PRIO.P1_HAZARD || IMMEDIATE_PIT_KINDS.has(kind))};
   // ★9/14：same_topic判定の配送確認先を追跡する唯一の場所。callAPI() は
@@ -5492,9 +5504,14 @@ async function drainQueue(){
   const watchMs = Math.min(40000, 5000 + clean.length * 130);
   speakWatchdog = setTimeout(()=>{ if(myGen!==speakGeneration) return; try{stopCurrentAudio();}catch(e){} onUtteranceDone(); }, watchMs);
 
+  // 固定の反射文は、同じ声・言語・速さ・高さの音声が保存済みなら通信せずに再生する。
+  const _audioKey=_it&&_it.reflexAudio&&c.gVoice?JSON.stringify([c.gVoice,c.gLang,c.gRate,c.gPitch,clean]):null;
+  const _cachedAudio=_audioKey&&typeof reflexAudioGet==='function'?reflexAudioGet(_audioKey):null;
+  if(_it&&_audioKey) _it.audioFromCache=!!_cachedAudio;
+
   // Cloud TTS停止中も、別人の機械音を通常会話へ混ぜない。
   // 安全・期限付きピット手順だけ非常用Web Speechを許可する。
-  if(Date.now() < ttsDisabledUntil || !c.gVoice){
+  if(!_cachedAudio && (Date.now() < ttsDisabledUntil || !c.gVoice)){
     const emergencyFallback = currentSpeakPrio<=SPEAK_PRIO.P1_HAZARD ||
       !!(_it && IMMEDIATE_PIT_KINDS.has(_it.kind));
     if(emergencyFallback){
@@ -5555,6 +5572,8 @@ async function drainQueue(){
     }
   };
   try{
+    let data = _cachedAudio ? {audioContent:_cachedAudio} : null;
+    if(!data){
     const ttsAuthToken = localStorage.getItem('pw_auth_token');
     const ttsHeaders = {'Content-Type':'application/json'};
     const ttsBody = { text:clean, voice:c.gVoice, languageCode:c.gLang, rate:c.gRate, pitch:c.gPitch, usageSessionId };
@@ -5609,11 +5628,13 @@ async function drainQueue(){
       _fallbackOnce('cloud_tts_http', 'status='+r.status);
       return;
     }
-    const data = await r.json();
+    data = await r.json();
     if(myGen !== speakGeneration) return;                   // ★json待ちの間の割り込みも捨てる
     if(!data.audioContent){
       _fallbackOnce('cloud_tts_empty_audio', '');
       return;
+    }
+    if(_audioKey&&typeof reflexAudioPut==='function') reflexAudioPut(_audioKey,data.audioContent);
     }
     const audio = new Audio('data:audio/mp3;base64,'+data.audioContent);
     audio.volume = pwVolume;   // ユーザー設定の音量を適用
@@ -7157,7 +7178,8 @@ function injectRadio(data){
     diagnosticLog('REFLEX_EVENT',JSON.stringify({kind:_reflex.kind,event_id:_reflex.event_id,
       source:_reflex.source,source_timestamp:_reflex.source_timestamp,
       session_time:_reflex.session_time,valid_until:_reflex.valid_until,
-      estimated_timestamp:_reflex.source_timestamp_estimated===true}));
+      estimated_timestamp:_reflex.source_timestamp_estimated===true,
+      received_lag_ms:_reflex.source_timestamp_estimated?null:Math.round(Date.now()-_reflex.source_timestamp)}));   // Bridgeの観測→画面受信（同じPCの時計）
     const _hazardLines=reflexHazardLines(_reflex);
     if(_hazardLines&&_hazardLines.length){
       // 黄旗と停止車両が同時に立った時は、到着順に沿った決定論の文だけを喋る。
@@ -7307,7 +7329,12 @@ function injectRadio(data){
                kind:data.trigger||'radio',
                gapIdentity:(data.gap_identity&&typeof data.gap_identity==='object')?data.gap_identity:null,
                dedupeKey:(data.trigger||'') + (data.class_name||'') + (data.car_number||''),
-               strategyBinding,precheck:strategyBinding?()=>strategyProjection.validBinding(strategyBinding):null});
+               strategyBinding,
+               // 左右の反射は固定の文：音声を端末に保存して再利用する。再生の直前にも期限・より新しい同種・訂正を見直す（古い左右を流さない）。
+               reflexAudio:!!_reflex&&data.trigger==='side_by_side',
+               observedAtMs:_reflex&&!_reflex.source_timestamp_estimated?_reflex.source_timestamp:null,
+               precheck:_reflex?()=>reflexSpeakDecision(_reflex).speak&&(!strategyBinding||strategyProjection.validBinding(strategyBinding))
+                 :(strategyBinding?()=>strategyProjection.validBinding(strategyBinding):null)});
 }
 
 function buildActiveRaceFactsNote(isJP){
