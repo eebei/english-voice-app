@@ -223,6 +223,8 @@ def build_initial_plans(*, snapshot_id, current_lap, fuel_level_l,
         'reason': 'initial_fuel_strategy' if plan_a.get('available') else plan_a.get('reason'),
         'selected_plan': 'A' if plan_a.get('available') else None,
         'fuel_window_open_in_laps': plan_b_in,
+        # 許可容量が未取得の時は、停止案が容量に収まるかを確認していない。
+        'capacity_verified': bool(_finite(effective_capacity_l) and effective_capacity_l > 0),
         'plan_a': plan_a,
         'plan_b': plan_b,
         'plan_c': plan_c,
@@ -237,11 +239,11 @@ def _fuel_window_open_in(*, average, reserve, crossings_to_finish, fuel,
 
     Stopping too early means the tank cannot hold what is needed to reach the
     flag; such a lap is not an undercut candidate at all (Yuji, 2026-08-12).
-    With no known capacity there is nothing to violate, so the window is open
-    immediately.
+    With no known capacity the window cannot be judged (Owner 2026-11-29: an
+    unknown session limit is not a full tank), so it is None.
     """
     if not _finite(effective_capacity_l) or effective_capacity_l <= 0:
-        return 0
+        return None
     for delay in range(0, latest_safe_in + 1):
         remaining = max(1, crossings_to_finish - delay)
         needed_after = average * remaining + reserve
@@ -259,6 +261,13 @@ def _build_plan_b(*, current_lap, plan_a_in, window_open_in, stop_plan):
     rejoin are live conditions checked by `decide_plan_b()`.  An undercut with
     no pace advantage is just a shorter stint.
     """
+    if window_open_in is None:
+        return {
+            'available': False, 'reason': 'capacity_unverified',
+            'fuel_window_open': False, 'action': 'undercut',
+            'target_lap': None, 'target_in_laps': None,
+            'conditions_required': list(PLAN_B_CONDITIONS),
+        }
     if window_open_in >= plan_a_in:
         return {
             'available': False, 'reason': 'no_undercut_room',

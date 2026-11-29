@@ -1715,6 +1715,7 @@ let teamStintLaps=[], teamStintPitEvents=[], teamStintStartLap=null, teamStintLa
 let teamRaceStints=[];
 let practiceRun = null;
 let fuelCapacityConfirmedThisSession = null;
+let fuelCapacityConfirmedSource = null;   // 'iracing_session_info' | 'driver_explicit'
 let lastFuelCapacityContext = null;
 let strategyStartingFuelL = null;
 let namedRival = null; // {carIdx,name,carNumber}; reset at SessionNum boundary
@@ -9851,7 +9852,12 @@ function applySessionFuelAuthority(info){
     effective_fuel_capacity_l:Number(info.effective_fuel_capacity_l)
   };
   const effective=Number(info.effective_fuel_capacity_l);
-  if(!(effective>=10&&effective<=300)) return;
+  if(!(effective>=10&&effective<=300)){
+    // 今回の許可容量が取れない時は、前のsessionで取れた値を今回の値として残さない。
+    if(fuelCapacityConfirmedSource!=='driver_explicit') fuelCapacityConfirmedThisSession=null;
+    return;
+  }
+  fuelCapacityConfirmedSource='iracing_session_info';
   fuelCapacityConfirmedThisSession=Math.round(effective*1000)/1000;
   try{
     const all=JSON.parse(localStorage.getItem('pw_fuel_capacity_bop')||'{}');
@@ -11422,6 +11428,7 @@ function captureConfirmedFuelCapacity(text){
   // 桁落ち・小数点脱落を推測補正しない。例:「53 L」が「503 L」になった場合、
   // 50.3 Lへ変換すると誤ったBoP容量を永続化するため、範囲外としてfail-closeする。
   if(!(value>=10&&value<=200)) return;
+  fuelCapacityConfirmedSource='driver_explicit';
   fuelCapacityConfirmedThisSession=Math.round(value*10)/10;
   try{
     const all=JSON.parse(localStorage.getItem('pw_fuel_capacity_bop')||'{}');
@@ -11451,12 +11458,17 @@ function buildFuelAuthorityNote(isJ){
     ['confirmed_bop_tank_capacity_l',Number(loadConfirmedFuelCapacity()),v=>v>0]
   ];
   const facts=pairs.filter(([,v,ok])=>Number.isFinite(v)&&ok(v)).map(([k,v])=>`${k}=${v}`);
+  // Owner 2026-11-29：今回の許可容量が未取得なら、過去の記録・申告・物理容量を当日の上限にしない。出所を付ける。
+  if(!(Number(lastFuelCapacityContext?.effective_fuel_capacity_l)>0)){
+    facts.push('effective_session_fuel_capacity=unavailable');
+    if(Number(loadConfirmedFuelCapacity())>0) facts.push('confirmed_bop_tank_capacity_source='+(typeof fuelCapacityConfirmedSource!=='undefined'&&Number.isFinite(fuelCapacityConfirmedThisSession)&&fuelCapacityConfirmedSource==='driver_explicit'?'driver_reported_this_session':'previous_record')+'_provisional');
+  }
   const body=(facts.length?facts.join(' / '):'no_authoritative_fuel_solution')+(calc?.source_valid?' / fuel_calculation_role=reference / calculation_age_s='+calc.age_s+' / calculation_source_frame='+calc.calculation_source.source_frame_sequence:'');
   const sharedSafetyJP='\n全キャラクター共通安全契約：安全問題や車両異常ではタイム回復やプッシュを促さず、まず状態確認と安全な継続可否を尋ねる。見えていない事故やスピンを「把握していた」と言わない。';
   const sharedSafetyEN='\nShared safety contract for every engineer: for safety or vehicle trouble, verify condition and whether continuing is safe before discussing pace recovery. Never claim to have observed an incident or spin that telemetry did not establish.';
   return isJ
     ? `\n\n━━ 燃料戦略・最優先権威契約 ━━\n${body}\n`
-      +'current_fuel_lとauthoritative_laps_to_finishだけが現在観測。calculation_reference_*は元計算の参考値であり、calculation_age_sとsource frameを併記し、現在の必要量・余裕・実行許可へ昇格するな。タンク容量はeffective_session_fuel_capacity_lを最優先し、それが無い時だけconfirmed_bop_tank_capacity_lを使え。'
+      +'current_fuel_lとauthoritative_laps_to_finishだけが現在観測。calculation_reference_*は元計算の参考値であり、calculation_age_sとsource frameを併記し、現在の必要量・余裕・実行許可へ昇格するな。タンク容量はeffective_session_fuel_capacity_lを最優先する。それが無い時（effective_session_fuel_capacity=unavailable）は、confirmed_bop_tank_capacity_lを出所つきの暫定値としてだけ述べ、今回の上限と断定するな。physical_tank_capacity_lを今回の上限にするな。'
       +'現在燃料とタンク容量を混同するな。authoritative_laps_to_finishが無い時は残り周回、必要燃料、完走可否、ピット周回を自分で計算・推測せず、残り秒数があればその秒数だけ答えろ。残り秒数も無ければ「残り周回の権威データ待ち」と短く答えろ。'
       +'measured_avg_l_per_lapまたはauthoritative_laps_to_finishが無い時、独自のピット周回を提示するな。唯一の例外はcanonical awaitingに既に登録されたprovisional_history_v1候補の説明と同意判定。その同一decision IDの暫定案だけを参照し、履歴を実測扱いせず、変更はBridge再計算と再同意を要する。ACK前に合意確定・登録済み・BOX実行を宣言するな。容量を述べる場合はeffective_session_fuel_capacity_lを最優先し、その値をそのまま使え。数値を固定例から作るな。'
       +'ピット実行前に完了形で言うな。燃料計算は元source時刻の参考根拠であり、短缺だけから現在のピット実行指示を生成するな。現在合意・実行可否はcanonical projectionの契約に従え。'
@@ -11466,7 +11478,7 @@ function buildFuelAuthorityNote(isJ){
         ? '\nLunaは女性の自然な標準語を徹底する。「正解だ」「無理はするな」「狙おうぜ」「出すぞ」「申し訳ない」「必須だ」「データ受け取った」「ピット済ん」を使わない。ピットロードから退出するまで「全開でいい」と言わず、冷えたタイヤへの注意を優先する。'
         : '')
     : `\n\n━━ AUTHORITATIVE FUEL CONTRACT ━━\n${body}\n`
-      +'Only current_fuel_l and authoritative_laps_to_finish are current observations. calculation_reference_* belongs to the original source frame and age, not current quantities or execution authority. Never infer tank capacity or race distance. '
+      +'Only current_fuel_l and authoritative_laps_to_finish are current observations. calculation_reference_* belongs to the original source frame and age, not current quantities or execution authority. Never infer tank capacity or race distance. When effective_session_fuel_capacity=unavailable, quote confirmed_bop_tank_capacity_l only as a provisional value with its source, never as this session\'s limit, and never use physical_tank_capacity_l as the limit. '
       +'If authoritative_laps_to_finish is absent, do not calculate or invent a pit lap or finish distance. The sole exception is explaining or judging consent for the exact provisional_history_v1 proposal already registered in canonical awaiting: retain its native decision ID and provisional role. History is not current measurement. Changes require Bridge recalculation and new consent; never announce acceptance, registration or BOX execution before its ACK. Never replace calculator facts with generic GT3 assumptions or conversational guesses.'
       +sharedSafetyEN;
 }

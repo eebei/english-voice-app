@@ -480,6 +480,8 @@ echo "▶ 会話修復 e2e（実renderer→実server→保存応答：FPS相談�
 if out=$(node tests-conversation-repair-e2e.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
 echo "▶ 本人finish後の話（B314 R-B314-7：保存値をそのまま尋ねる短い問いだけ即答／相談・振り返りは会話へ届き、数字を含む返答がそのまま話される。実renderer→実server→保存応答）"
 if out=$(node tests-b314-finish-review-e2e.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
+echo "▶ 燃料の許可容量（B314 Owner 11/29：今回のsessionの許可容量が正本。未取得を物理容量100%・過去の値で代用しない。Bridgeの取込み→Plan、実rendererの指示）"
+if out=$(PITWALL_FIELD_LOG=0 python3 irsdk-bridge/tests_b314_fuel_capacity.py 2>&1) && out2=$(node tests-b314-fuel-capacity.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1) / $(echo "$out2"|tail -1)"; else echo "   ❌ 不合格"; echo "$out$out2"|grep "❌"|head -10; fail=1; fi
 echo "▶ LUNAへ送る入力（B314 Owner削除GO：一律の指導禁止・欠損で終える・推定の全面禁止・他キャラの例が、実renderer→実serverの送信に無い）"
 if out=$(node tests-b314-luna-input-e2e.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
 echo "▶ 予選フェーズ別無線（設計§24.16：準備・アウトラップ／アタック／終了後。アタック中は非緊急の自発発話を捨て、安全と返答は通す）"

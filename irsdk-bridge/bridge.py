@@ -3289,6 +3289,16 @@ def _field_roster_refresh(reader, fallback_id):
             'session_num': reader.read_int('SessionNum'), 'update': u0}
 
 
+def session_fuel_capacity_l(info):
+    """このsessionで許可された燃料容量(L)。物理容量×許可割合が両方取れた時だけ。
+
+    Owner 2026-11-29：短時間の公式レースは満タンの一部しか積めない。許可割合が取れない時に
+    物理容量を使うと制限を無視するので、未取得（None）のまま扱う（物理容量は別項目で保持する）。
+    """
+    value = info.get('effective_fuel_capacity_l') if isinstance(info, dict) else None
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
+
+
 def parse_session_info(yaml_str):
     result = {}
     if not yaml_str:
@@ -4382,6 +4392,7 @@ def poll_iracing():
                 _iracing_telemetry_active = False
                 session_info_sent = False
                 last_session_sig = None
+                session_effective_fuel_capacity_l = None   # 次の接続のsession情報が届くまで、前の制限を使わない
                 inactive_since = None
                 # ベストタイム/セクターは保持する（週末を通して継続＝エンジニアの記憶）
                 reader.close()
@@ -4460,9 +4471,7 @@ def poll_iracing():
                     session_num_in_class = info.get('num_drivers', 0)
                     session_setup_fingerprint = info.get('setup_fingerprint') or ''
                     session_series_id = info.get('series_id')
-                    session_effective_fuel_capacity_l = info.get(
-                        'effective_fuel_capacity_l') or info.get(
-                            'physical_tank_capacity_l')
+                    session_effective_fuel_capacity_l = session_fuel_capacity_l(info)
                     session_info_sent = True
                     # ── 本当に新しいセッションの時だけ：briefing送信＋状態リセット ──
                     if (sig != last_session_sig
