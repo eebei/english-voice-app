@@ -645,12 +645,45 @@
     }
   }
 
-  // 監督 2026-11-27・検査 R-B314-7：本人finishの後の燃料の話は、現在のライブ値ではなくこのレースの保存結果を根拠にする。
-  //   定型で答えるのは保存値の事実確認（残量・消費・給油量を尋ねる問い）だけ。改善・理由・方法・評価・次の相談は会話経路へ。
-  const FINISH_FUEL = /燃料|ガソリン|ガス欠|残量|燃費|給油|fuel|refuel/i;
-  const FINISH_OTHER_RACE = /前回|昨日|前の?レース|前戦|次(?:の|回)?(?:の)?レース|last race|previous|yesterday|next race/i;
-  const FINISH_FACT = /残量|残って|残った|残り|余っ|余り|何\s*リッ|何\s*[LＬ]|どれ(?:くらい|だけ)|どのくらい|いくつ|いくら|消費|燃費|平均|給油量|how much|\bleft\b|remaining|consum|average|added/i;
-  const FINISH_CONSULT = /改善|どうすれば|どうしたら|どうやって|どう思|どうだった|どうかな|どうなの|なぜ|なんで|理由|原因|せい|方法|走り方|走れ|コツ|戦略|作戦|節約|セーブ|次(?:は|の|回|に|から)|今後|評価|反省|振り返|相談|良かった|よかった|悪かった|怖|不安|心配|順位|速く|タイム|アドバイス|べき|すぎ|過ぎ|少なく|多く|減ら|増や|設定|improve|why|how (?:can|should|do|to|would)|should|could|next time|better|advice|strategy|\bsav|review|think|feel|worr|too (?:much|little)|\bset\b/i;
+  // 監督 2026-11-27・検査 R-B314-7：本人finishの後の今回レースの話は、現在のライブ値ではなくこのレースの保存結果を根拠にする。
+  //   定型で答えるのは「保存値をそのまま尋ねる短い問い」に**全文**が一致する時だけ。評価・願望・比較・理由・次の相談など、
+  //   少しでも形が違えば会話経路へ（除外語の列挙で分けない＝迷ったら会話）。
+  const FINISH_FACT_JA = (() => {
+    const lead = '(?:(?:ねえ|ねぇ|ルナ|luna|えっと|じゃあ|で|あと|それで)[、,\\s]*)*';
+    const scope = '(?:(?:今回|このレース|今のレース|レース)(?:の)?[、,\\s]*)?(?:(?:ゴール|フィニッシュ|チェッカー|最後)(?:した)?(?:の)?(?:時点|時|とき)?(?:の|に|で|は)?[、,\\s]*)?';
+    const amount = '(?:いくつ|いくら|何\\s*(?:リットル|リッター|[LlＬ])|どれ(?:くらい|ぐらい|だけ)|どのくらい|どのぐらい)';
+    const remain = '(?:燃料(?:の)?残量|残量|残り(?:の)?燃料|燃料(?:の)?残り|残った燃料(?:の量)?|燃料(?=(?:は|が|って)?(?:あと)?' + amount + '?(?:残|余)))(?:は|が|って)?(?:あと)?(?:' + amount + ')?(?:残って(?:いた|た|いる|る)?|残った|余って(?:いた|た)?|余った)?';
+    const bare = '燃料(?:は|が|って)?(?:あと)?' + amount + '?';
+    const average = '(?:平均(?:の)?(?:燃料)?(?:燃費|消費量|消費)|(?:燃料の)?(?:燃費|消費量))(?:は|って)?(?:' + amount + ')?';
+    const added = '(?:給油量|給油した量|給油(?=(?:は|で)?' + amount + '))(?:は|って|で)?(?:' + amount + ')?(?:入れた|入った|増えた|した)?';
+    const tail = '(?:(?:だった|でした|です)?(?:っけ|か|かな)?|(?:を)?(?:教えて|おしえて)(?:ください|くれ|ほしい)?)[？?。．.!！\\s]*';
+    return new RegExp('^' + lead + scope + '(?:' + [remain, bare, average, added].join('|') + ')' + tail + '$', 'i');
+  })();
+  const FINISH_FACT_EN = (() => {
+    const end = '(?: at the (?:finish|flag|end))?';
+    return new RegExp('^(?:(?:and|so|hey|luna)[, ]+)?(?:' + [
+      'how much fuel (?:was |is )?(?:left|remaining)' + end, 'how much fuel did (?:i|we) (?:have left|finish with|add)(?: at the stop)?',
+      'how much fuel was added(?: at the stop)?', '(?:what (?:was|is) )?(?:my |our |the )?(?:remaining fuel|fuel (?:left|level|remaining))' + end,
+      '(?:what (?:was|is) )?(?:my |our |the )?(?:average fuel(?: use| usage| consumption)?|fuel (?:use|usage|consumption) per lap)(?: per lap)?', '(?:what was )?(?:the )?fuel added',
+    ].join('|') + ')[?.!\\s]*$', 'i');
+  })();
+  const FINISH_PAST = /前回|昨日|一昨日|昨夜|先週|先月|前の?レース|前戦|last race|previous|yesterday|last night|last week/i;
+  const FINISH_PRESENT = /今回|このレース|今日|this race|today/i;
+  // 過去のレースだけを尋ねる発話（今回との比較は今回の相談）。
+  function isPastRaceRecall(text) {
+    const raw = String(text || '');
+    return FINISH_PAST.test(raw) && !FINISH_PRESENT.test(raw);
+  }
+  function isFinishFactQuestion(text) {
+    const raw = String(text || '').trim();
+    return FINISH_FACT_JA.test(raw) || FINISH_FACT_EN.test(raw);
+  }
+  // 振り返りの質問票が開いている時、本人finish後の燃料の話と質問・頼みごとは回答として保存せず会話へ返す（迷ったら会話）。
+  function isFinishConsultation(text) {
+    const raw = String(text || '').trim();
+    return /燃料|ガソリン|ガス欠|残量|燃費|給油|fuel|consumption/i.test(raw)
+      || /[?？]\s*$|手伝って|教えて|相談|考えて|振り返り|反省|(?:話|はなし)(?:を)?しよう|たい(?:んだ(?:けど|が)?|な|です)?[。！!]*$|どうすれば|どうしたら|help me|tell me|i want|can (?:we|you|i)|could we|should (?:we|i)|^(?:was|were|did|do|is|are|how|why|what)\b/i.test(raw);
+  }
   function currentRaceFinish(history, identity, sessionNum) {
     const race = identity && identity.currentRaceInstanceId, cust = finite(identity && identity.custId);
     if (!race || cust === null) return null;
@@ -658,13 +691,8 @@
       && finite(r.custId ?? r.cust_id) === cust && (!Number.isInteger(r.sessionNum) || r.sessionNum === sessionNum)
       && norm(r.sessionType ?? r.session_type) === 'race').slice(-1)[0] || null;
   }
-  function isCurrentRaceFuelTalk(text) {
-    const raw = String(text || '');
-    return FINISH_FUEL.test(raw) && !FINISH_OTHER_RACE.test(raw);
-  }
   function currentRaceFinishAnswer(history, identity, sessionNum, text, lang) {
-    const raw = String(text || '');
-    if (!isCurrentRaceFuelTalk(raw) || !FINISH_FACT.test(raw) || FINISH_CONSULT.test(raw)) return null;
+    if (!isFinishFactQuestion(text)) return null;
     const record = currentRaceFinish(history, identity, sessionNum);
     if (!record) return null;
     const ja = isJP(lang), s = compactRaceRecord(record), left = s.fuel_at_finish_l, avg = finite(record.avgFuelPerLap);
@@ -686,6 +714,6 @@
     return ja ? `\n\n━━ このレースは本人ゴール済み（保存結果）━━\n${facts}\n走行中の残り周回・必要燃料・不足・ピット指示は、もう成立しない。入庫を勧めない。振り返りと次への相談は、この記録を根拠に答える。記録に無い値は推定と明示し、作らない。`
       : `\n\n━━ THIS RACE IS FINISHED FOR THE DRIVER (saved result) ━━\n${facts}\nLaps to go, required fuel, shortages and pit instructions no longer apply; do not tell the driver to pit. Answer reviews and next-time questions from this record; mark anything not recorded as an estimate and invent nothing.`;
   }
-  return { currentRaceFinishAnswer, currentRaceFinish, currentRaceFinishNote, isCurrentRaceFuelTalk, isCurrentRecallQuestion, debriefFingerprint, historicalRequest, recallRace, compactRaceRecord, personalPastRecord, normalizeTrack:normTrack,matchesIdentity, selectPrevious, answerHistoricalWeather, answerPreviousFuel, briefingFacts, briefingLine, strategyFuelEvidence, fuelPlanningEvidence, fuelPlanningEstimate, strategyLapEvidence, isFreshRecord,
+  return { currentRaceFinishAnswer, currentRaceFinish, currentRaceFinishNote, isFinishFactQuestion, isFinishConsultation, isPastRaceRecall, isCurrentRecallQuestion, debriefFingerprint, historicalRequest, recallRace, compactRaceRecord, personalPastRecord, normalizeTrack:normTrack,matchesIdentity, selectPrevious, answerHistoricalWeather, answerPreviousFuel, briefingFacts, briefingLine, strategyFuelEvidence, fuelPlanningEvidence, fuelPlanningEstimate, strategyLapEvidence, isFreshRecord,
     setupComparison, setupComparisonLine, attachSetupDeclaration, mergeRaceRecord, persistRaceRecord };
 }));

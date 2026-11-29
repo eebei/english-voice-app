@@ -3061,7 +3061,11 @@ async function sendMsg(inputSource, entry){
       dedupeKey:'luna_self_memory_confirmation|'+selfMemoryReply});
     return;
   }
-  if(!priorityDriverIntent && /(?:運転|走り|ドライビング).{0,8}(?:分析|スタイル|改善|アドバイス)|driving style|analyse my driving|analyze my driving/i.test(text)){
+  // 監督 2026-11-27・検査 R-B314-7：本人finish後の今回レースの話は、保存結果を根拠にした会話。
+  //   走行中の値・Planを前提にする定型回答へは渡さない（定型は保存値をそのまま尋ねる短い問いだけ。迷ったら会話）。
+  const _finishRecord=typeof currentRaceFinishRecord==='function'?currentRaceFinishRecord():null;
+  const _afterFinish=!!(_finishRecord&&!window.PitwallSessionMemory.isPastRaceRecall(text));
+  if(!_afterFinish && !priorityDriverIntent && /(?:運転|走り|ドライビング).{0,8}(?:分析|スタイル|改善|アドバイス)|driving style|analyse my driving|analyze my driving/i.test(text)){
     const result=window.PitwallDrivingStyleV1.compare(lastTelemetry?.driving_style,drivingStyleReferences());
     const reply=window.PitwallDrivingStyleV1.format(result,isJapaneseEngineer()?'ja':'en');
     if(result.available&&result.point)pendingDrivingStyleAdvice=result;
@@ -3087,17 +3091,17 @@ async function sendMsg(inputSource, entry){
   // Team Plan は「合意」であって会話文言ではない。明示開始・明示確定・
   // ブリーフィング中の回答・プラン照会だけをここで受け、LLM へ落とさない。
   // 走行中の相槌や事実質問は下の local router / LLM 側へそのまま通す。
-  if(!priorityDriverIntent && typeof handleTeamPlanUtterance==='function' && handleTeamPlanUtterance(text)){
+  if((!_afterFinish||/(?:スティント|stint).{0,8}(?:結果|result|summary|report)/i.test(text)) && !priorityDriverIntent && typeof handleTeamPlanUtterance==='function' && handleTeamPlanUtterance(text)){
     usageCount(inputSource==='ptt'?'ptt':'typed');
     return;
   }
   // ★F1/F2：相対ペースの問いは相対ペースの実測で答え、GAP訂正はソースを
   //   保留にする。どちらも燃料経路へ落とさない（RBRの pit now 誤答の再発防止）。
-  if(!activeMemoryBrainTurn?.historicalRequest && typeof handleGapDispute==='function' && handleGapDispute(text) && !priorityDriverIntent){
+  if(!_afterFinish && !activeMemoryBrainTurn?.historicalRequest && typeof handleGapDispute==='function' && handleGapDispute(text) && !priorityDriverIntent){
     usageCount(inputSource==='ptt'?'ptt':'typed');
     return;
   }
-  if(!priorityDriverIntent && typeof handleRelativePaceQuestion==='function' && handleRelativePaceQuestion(text)){
+  if(!_afterFinish && !priorityDriverIntent && typeof handleRelativePaceQuestion==='function' && handleRelativePaceQuestion(text)){
     usageCount(inputSource==='ptt'?'ptt':'typed');
     return;
   }
@@ -3114,7 +3118,7 @@ async function sendMsg(inputSource, entry){
   if(cmBox && typeof window.PitwallConversationMemoryBox!=='undefined'){
     window.PitwallConversationMemoryBox.addTurn(cmBox,{who:'driver',text,at:Date.now()});
   }
-  const disputeHit=(!historicalRecallTurn && cmBox && window.PitwallDisputeDetector)
+  const disputeHit=(!_afterFinish && !historicalRecallTurn && cmBox && window.PitwallDisputeDetector)
     ? window.PitwallDisputeDetector.detect(text,{
         lunaTurns:window.PitwallConversationMemoryBox.turnContext(cmBox,Date.now())
           .filter(t=>t.who==='luna'),
@@ -3158,14 +3162,11 @@ async function sendMsg(inputSource, entry){
   const localRouterAvailable=!!(window.PitwallLocalIntentRouter
     && typeof window.PitwallLocalIntentRouter.route==='function');
   const _strategyState = (typeof ensureStrategyState==='function') ? ensureStrategyState() : null;
-  // 監督 2026-11-27・R-B314-7：本人finish後の燃料の話は保存結果が根拠。事実確認（残量・消費・給油量）だけ定型で答え、
-  //   改善・理由・方法・次の相談は会話経路（LLM）へ。走行中の燃料を前提にするローカル回答には渡さない。
-  const _finishRecord=typeof currentRaceFinishRecord==='function'?currentRaceFinishRecord():null;
-  const _finishReview=_finishRecord&&window.PitwallSessionMemory.currentRaceFinishAnswer(loadRaceHistory(),currentMemoryIdentity(),
+  const _finishReview=_afterFinish&&window.PitwallSessionMemory.currentRaceFinishAnswer(loadRaceHistory(),currentMemoryIdentity(),
     Number(lastTelemetry.session_num),text,isJapaneseEngineer()?'ja':'en');
-  const _finishFuelTalk=!!(_finishRecord&&!_finishReview&&window.PitwallSessionMemory.isCurrentRaceFuelTalk(text));
-  const localIntent = _finishReview ? {handled:true,intent:'finish_fuel_review',source:'local_authority',reply:_finishReview,confidence:'confirmed'}
-    : _finishFuelTalk ? null
+  // finish後にローカルの経路で処理するのは、保存値の事実確認、受領の返事、記録の削除だけ。
+  const _finishLocalOnly=/^(?:了解(?:です)?|わかった|分かった|オーケー|OK|copy|roger|understood)[。.!！\s]*$|(?:記録|記憶|データ|振り返り).{0,12}(?:削除|消して|忘れて)|(?:delete|forget|erase)\b.{0,30}\b(?:record|memory|race|debrief)/i.test(text.trim());
+  const _routedIntent = _finishReview||(_afterFinish&&!_finishLocalOnly) ? null
     : (selMode==='race' && iracingLive && lastTelemetry
     && localRouterAvailable && !(typeof effectiveRaceFormat==='function' && effectiveRaceFormat(lastTelemetry)?.corrected && !window.PitwallPitStrategyCompare.isRetrospectivePitQuestion(text) && /ピット|給油|燃料|残り.*周|あと.*周/.test(text)))
     ? window.PitwallLocalIntentRouter.route({
@@ -3231,6 +3232,9 @@ async function sendMsg(inputSource, entry){
         &&currentStrategyPlaybook()&&window.PitwallStrategyPlaybook
         ? {playbook:currentStrategyPlaybook(),api:{evaluateStrategies:()=>strategyProjection.strategyEvaluation()}}:null)
     }) : null;
+  const localIntent = _finishReview ? {handled:true,intent:'finish_fuel_review',source:'local_authority',reply:_finishReview,confidence:'confirmed'}
+    : (_afterFinish&&_routedIntent&&_routedIntent.intent!=='acknowledgement'&&_routedIntent.action?.type!=='delete_race_memory') ? null
+    : _routedIntent;
   if(localIntent && localIntent.handled){
     let reply=localIntent.reply;
     if(localIntent.source!=='local_authority'&&!(localIntent.source==='race_history'&&localIntent.bindingKind==='conversation_scope')){
@@ -3427,7 +3431,7 @@ async function sendMsg(inputSource, entry){
   if(evidenceDebrief && evidenceDebrief.active){
     // Guided review stays active, but a question to the engineer must not be consumed
     // as the next evidence answer. Let the normal debrief LLM answer it.
-    if(isDebriefAnalysisQuestion(text)){
+    if(isDebriefAnalysisQuestion(text)||(_afterFinish&&window.PitwallSessionMemory.isFinishConsultation(text))){
       await callAPI(inputSource==='ptt'?'ptt':'typed');
       return;
     }
@@ -3769,6 +3773,7 @@ function captureVerifiedAuxBinding(ctx){
     class_position:a.class_position,leaders:a.leaders,standings_gaps:a.standings_gaps});
 }
 function verifiedAuxFieldsStillFresh(text,auxAtRequest,unchangedFrom){
+  if(auxAtRequest&&auxAtRequest.saved_review===true) return true;   // R-B314-7：保存結果の振り返りは走行中のGAP・順位と照合しない
   const _value=String(text||'');
   // ★独立反証「extraction単位」配慮：この関数だけ単独で抽出する既存fixture
   // （wo013_judge_bridge_fixture.js等、トップレベル関数headerで切り出す）が
@@ -3949,7 +3954,11 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
   // ★R-B314-1：失効後の答え直しだけが使う束縛。request送信時点で捕まえる（到着後の新しい値で作らない）。
   const _recoveryFuelBinding=(typeof _callOpts!=='undefined'&&_callOpts&&_callOpts.numberless)?strategyProjection.binding('fuel_recovery'):null;
   // ★WO015残条件「verifiedaux GAP/position」：同じ理由でrequest送信前に凍結capture。
-  const _replyAuxAtRequest=captureVerifiedAuxBinding(buildCurrentRaceContext());
+  // R-B314-7：本人finish後の返答は保存結果の振り返り。走行中の値（燃料・周・順位・差）への束縛と、走行中の事実の差し替えを当てない
+  //   （当てると、保存値の数字を含む返答が定型の読み上げへ置き換わるか、無言で破棄される）。
+  const _savedReview=!!(typeof currentRaceFinishRecord==='function'&&currentRaceFinishRecord());
+  const _replyAuxCaptured=captureVerifiedAuxBinding(buildCurrentRaceContext());
+  const _replyAuxAtRequest=_savedReview?Object.freeze({..._replyAuxCaptured,saved_review:true}):_replyAuxCaptured;
   // ★WO014 round5（main複合fence、共有log「main複合fence」残3群#1）：round4
   //   まではdomain-specific binding（facts/plan/proposal）が非nullならそれ
   //   単独で確定し、critical_contextは「domainがnullの時だけ」のfallback
@@ -4067,6 +4076,7 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
   };
   const _replyContentBindingFor=(text)=>{
     if(_referenceJudgeBuffering)return strategyProjection.bindAll([_judgeProposalBindingAtRequest,_replyCriticalBinding]);
+    if(typeof _savedReview!=='undefined'&&_savedReview)return _replyScopeBinding;   // 会話の範囲（同じレース・session・時間内）だけを守る
     const _textIsNonCurrent=_isConcretelyNonCurrentText(text);
     if(_chunkRequiresCriticalFence(String(text))||(_replyDomainBinding&&!_textIsNonCurrent)){
       // ★WO015：_replyDomainBindingは**入力質問**のPlan/fuel依存性だけから
@@ -4149,7 +4159,7 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
       .map(m => ({ role:m.role, content:m.content }));
     // STR-001：このrequestに載せた計算パケットを凍結する（返答の数値検査も同じパケットに対して行う）。
     //   戦略相談（質問・Driverの意見・その直後の2発話）の時だけ載せる。それ以外のchatには載せない（費用・キャッシュ・Truth Gateの範囲を相談に限る）。
-    const _raceIsOver=!!(typeof currentRaceFinishRecord==='function'&&currentRaceFinishRecord());   // 本人finish後はピット計算の回答を作らない
+    const _raceIsOver=!!(typeof _savedReview!=='undefined'&&_savedReview);   // 本人finish後はピット計算の回答を作らない
     let _pitAnswer = !_raceIsOver&&window.pitCalculatedQuestion?.(latestUserText)===true;
     const _pitFollowUp = !_raceIsOver&&window.pitCalculationFollowUp?.(latestUserText)===true;
     let _pitConsulting=!_raceIsOver&&(pitCompareConsultingNow(latestUserTextForPitCompare())||_pitAnswer||_pitFollowUp);
@@ -4375,7 +4385,7 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
       }
       if(_pitAnswer||_referenceJudgeBuffering)continue;
       if(_pitFollowUp)continue; // Inspect the full reply before any sentence reaches an output. // No speculative consent/body reaches speech or UI.
-      if(!truthBlocked && responseAuthority!=='deterministic' && selMode==='race' && iracingLive && (hasTelemetryOwnedVehicleClaim(full, true, _pitCompareNumbers)||(_pitCompareNumbers&&window.PitwallPitStrategyCompare.hasUncoveredPositionClaim(full,_pitCompareNumbers))||(_pitCompareAtRequest&&_pitCompareAtRequest.valid&&window.PitwallPitStrategyCompare.hasUnobservedClearClaim(full,_pitCompareAtRequest.packet)))){
+      if(!_raceIsOver && !truthBlocked && responseAuthority!=='deterministic' && selMode==='race' && iracingLive && (hasTelemetryOwnedVehicleClaim(full, true, _pitCompareNumbers)||(_pitCompareNumbers&&window.PitwallPitStrategyCompare.hasUncoveredPositionClaim(full,_pitCompareNumbers))||(_pitCompareAtRequest&&_pitCompareAtRequest.valid&&window.PitwallPitStrategyCompare.hasUnobservedClearClaim(full,_pitCompareAtRequest.packet)))){
         truthBlocked=true;
         truthFallback=telemetryTruthFallback(lastTelemetry, latestUserText, isJP);
         if(bubble) bubble.textContent=truthFallback;
@@ -4430,7 +4440,7 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
       else if(_referenceJudgeFinalKind==='unavailable')full=isJP?'提案への応答を確認できない。まだ確定していない。':'I cannot confirm the proposal response; it remains unconfirmed.';
       _referenceJudgeBuffering=false;
       if(bubble)bubble.textContent=full;
-      if((!_pitAnswer||_referenceJudgeFinalKind==='unavailable')&&(hasTelemetryOwnedVehicleClaim(full,true,_pitCompareNumbers)||(_pitCompareNumbers&&window.PitwallPitStrategyCompare.hasUncoveredPositionClaim(full,_pitCompareNumbers))||(_pitCompareAtRequest&&_pitCompareAtRequest.valid&&window.PitwallPitStrategyCompare.hasUnobservedClearClaim(full,_pitCompareAtRequest.packet)))&&!['confirm','decline'].includes(_referenceJudgeFinalKind)){
+      if(!_raceIsOver&&(!_pitAnswer||_referenceJudgeFinalKind==='unavailable')&&(hasTelemetryOwnedVehicleClaim(full,true,_pitCompareNumbers)||(_pitCompareNumbers&&window.PitwallPitStrategyCompare.hasUncoveredPositionClaim(full,_pitCompareNumbers))||(_pitCompareAtRequest&&_pitCompareAtRequest.valid&&window.PitwallPitStrategyCompare.hasUnobservedClearClaim(full,_pitCompareAtRequest.packet)))&&!['confirm','decline'].includes(_referenceJudgeFinalKind)){
         truthBlocked=true;truthFallback=telemetryTruthFallback(lastTelemetry,latestUserText,isJP);
       }
     }
