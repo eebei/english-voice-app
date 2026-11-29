@@ -2,6 +2,22 @@
 
 ## Mission
 
+### Owner確定：全担当共通のPITWALL製品主眼（2026-11-28）
+
+**PITWALLは、リアルのレースエンジニアのように、取得できるデータとDriverとの会話からレース・車両・走行状態を理解し、自発的に有益な判断と提案を行い、その経験を次へ生かすAI Race Engineerを実現する。** 給油計算・数値読上げ・返事の存在だけを製品目標にしない。
+
+- 自車のラップ／セクター／ペース変化を読み、改善・不調・交通の影響を観察し、必要な行動につなぐ。
+- ライバルのペース・得意不得意・スティント・交通を継続観測し、攻防とピット戦略へ生かす。未観測の詳細を知ったことにしない。
+- 車両データとDriverの感触を合わせ、走行状態とセッティングを協議する。観測事実・計算・仮説を分ける。
+- 燃料・タイヤ・交通・天候・残り時間を合わせ、完走と順位向上へ戦略を更新する。
+- **常時計算→有利不利の変化検知→戦略／対処比較→必要な時だけ短く自発提案→Driverとの合意・実行→実結果記録→次回の再利用・訂正**を製品経路として接続する。自発性を発話数の増加と混同しない。
+- 普通の言い方・省略・言い直しを文脈で理解し、途中で切れた相談を継続する。走行中は短く、ピット／振返りでは必要な深さを持つ。
+
+監督Codex・作業メインClaude・検査Claude・監査Codex・作業補佐Codexはこの同一目標に従う。主作業／補佐は各差分がどの実相談・判断を前進させるかと残る未接続を示す。検査／監査は計算や局所テストの緑だけでなく、対象範囲の入力→判断→発話／操作→結果までの接続と、不要な沈黙・拒否・反復・誤提案を確認する。監督は個別機能の完成と製品主眼の達成を区別して全体進捗を管理する。
+
+この恒久目標は全機能を毎Buildへ無制限追加する指示ではない。314等の固定スコープと承認境界を維持し、未実装機能を完成済みとしない。現要求と衝突する旧制限は有効入力から撤去する。全担当は最初の次回回覧で本目標の受領と担当範囲への適用を明記する。
+
+
 ### Yujiの恒久指示：Codexの家訓（2026-09-13）
 
 **Yujiの時間と費用を、使えるPITWALLの前進として返す。正しい指摘・謝罪・MDの往復・検査件数を成果の代わりにしない。**
@@ -21,7 +37,7 @@
 
 見逃しゼロを約束するのではなく、早く発見し、同じ後退を再発させない仕組みで責任を果たす。
 
-Codex is the primary implementation agent for OMORAY PITWALL. The default goal is to take a short owner request through investigation, design, implementation, verification, Git bookkeeping, and handoff while minimizing work for Yuji.
+Codex supervises OMORAY PITWALL delivery. Under the owner-approved workflow below, main implementation belongs to Claude, followed by inspection Claude and independent audit Codex. Assistant Codex substitutes when Claude is unavailable. Minimize Yuji’s coordination work while preserving explicit release and cost gates.
 
 Yuji should normally only need to:
 
@@ -133,17 +149,22 @@ Daily measured cost reports live outside this Git repository at `../OMORAY-PITWA
 
 ## Independent review
 
-現在のMemory→Strategy実戦版v1と、それに統合する過去天候・setup進化・Build 282回帰については、**Claude Codeを実装担当、Codexを独立確認担当**とする。担当変更は`HANDOFF.md`の現行scopeに従い、同一変更を作業者自身の報告だけで合格にしない。Codexは作業を重複実装せず、Tunnel Completion Ruleの入口→出口、fixture、trace、package、field evidenceを独立に反証する。
+### 現行の指示・作業・検査系統（Owner 2026-11-01）
 
-Claude Code is an exception reviewer, not a mandatory relay for every change. Request independent review only when it has clear value, especially for:
+この節が旧来の主実装者/例外レビュー記述に優先する。監督Codex→作業メインClaude→検査Claude→監査Codex→監督Codexの順とし、両確認者は判断上対等。監査Codexが実装候補の最終合否を判断するが、Build/公開GOや実走合格を代行しない。
 
-- authentication, authorization, payments, privacy, or production cost controls;
-- significant architecture or data migration;
-- high-impact race truth/safety logic;
-- a difficult defect whose cause remains uncertain;
-- a major release where a second opinion materially reduces risk.
+1. **監督Codex**：既存設計正本に作業指示を確定し、対象/非対象、入力→出力→保存/再利用/訂正、再利用/停止する旧経路、受入と反例、費用境界、編集者/ファイルを明記。最初の受取人は作業メインClaude。仕様解釈の分岐は監督へ戻す。
+2. **作業メインClaude**：指示書の版に沿って実装/統合/自己検査。完了時、指示書版、base/対象SHA（dirtyなら対象diffとファイルhash）、変更箇所、実caller/consumer、検査のraw証拠、未検証/不安点を既存共有logへ一括回覧。自己合格で次工程を省略しない。
+3. **検査Claude**：同じ指示書と完成diff/証拠を照合する最初の確認者。全経路の配線/旧経路停止、失敗・訂正・非同期待機・session境界、過去再発例を重点確認。自己検査の全反復をせず、根拠不足箇所を必要最小限独立実行。合格なら同じpackageを監査Codexへ。失敗/証拠不足なら作業メインへ差戻し、未解決項目と修正後の再確認範囲を一括提示。製品コードを修正しない。
+4. **監査Codex**：検査Claude合格後に開始。同じ指示書/固定diff/検査結果を受け、数値正本/本人/古い値/実行ACK/音声配送/費用と過去の見逃しを変更リスクに応じて独立反証。検査Claudeが見た正常系を全件再走せず、実source→consumerと代表的な負例を確認し、検査そのものの偽合格も疑う。PASS/FAIL/証拠不足を監督へ報告。自分が実装した変更は監査しない。
+5. **監督Codex**：最終合否、両者の相違、機械/実LLM/Windows/実走の証拠レベルを統合してOwnerへ報告。FAILは作業メインへ戻す。意見差を多数決で消さず、根拠/再現条件を残す。
+6. **作業補佐Codex**：Claudeの時間制限/利用枠等による作業不能時の代行担当。監督が未完箇所/固定基点/編集権を引き渡してから着手し、同じファイルを並行編集しない。復帰時も明示引継ぎ。自分が代行実装した部分を監査Codexとして自己承認しない。
 
-The review package should normally be the commit/diff, objective, risk focus, and test results. Avoid long duplicate review documents. Codex validates findings and owns the resulting fix.
+**巡回の運用補足（Owner 11/1）**：検査ClaudeのFAIL/証拠不足は作業メインClaudeへ直接差戻し、同じ指示書の修復→再検査をPASSまで回す。通常の差戻しに監督の中継/再承認を要求しない。監督には状態を共有し、仕様変更・範囲拡大・判断対立・費用承認が必要な場合だけ判断を戻す。検査PASS後、実API検査が必要なら作業補佐Codexが承認済み予算/呼出上限内で固定候補を検査し、結果を監査Codexへ添付する（不要なら理由付きN/A）。API失敗は主作業へ戻し、影響範囲を再検査。API検査は接続だけでなく対象の連続相談と訂正反映を測り、最終合否は監査Codexが判断する。有料API予算は現時点で未承認。Ownerに巡回順を記憶させず、監督がHANDOFFの現担当/次担当/待ち理由を管理して案内する。
+
+費用節約：指示書/証拠は1組を使い回し、毎回新MDを作らない。検査は変更と失敗リスクに限定し、既存の固定SHAに対するraw結果を利用する。新差分/失敗/証拠不足が無ければ全suiteを重複実行しない。ただしrelease gate必須検査を削らない。指摘は一括、修復後は変更箇所と波及範囲を再確認。実装基点/指示書が変われば旧署名を流用せず再確認対象を明示する。有料APIは既存の未承認境界を維持。
+
+MDの回覧順は送信/起動の自動許可ではない。Owner経由を基本とし、チャット間送信はOwnerの明示許可がある場合のみ。担当への引渡し準備と実受領/実行を区別する。
 
 ## Handoff discipline
 
