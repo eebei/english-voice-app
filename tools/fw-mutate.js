@@ -134,8 +134,18 @@ const M = [
   ['FW160', 'irsdk-bridge/final_lap.py', "        result.update(crossings=1, crossings_upper=1, basis=BASIS_LEADER_LIMITED)", "        pass", 'repeat', "首位がゴールした後も全周が残る扱い"],
   ['FW161', 'desktop/renderer.html', "    if(typeof data.prio==='number'&&data.prio<SPEAK_PRIO.P2_PROCEDURE) data={...data,prio:SPEAK_PRIO.P2_PROCEDURE};\n", "", 'finish', "保留中の燃料通知がBOXより高い優先度になる（旧K18）"],
   ['FW162', 'desktop/renderer.html', "  maybeSaveProgress(live,_newLap);\n", "", 'finish', "節約の進捗の本番呼出しを外す（R-B314-8）"],
-  ['FW163', 'desktop/session-memory.js', " || !FINISH_FACT.test(raw) || FINISH_CONSULT.test(raw)) return null;", ") return null;", 'finreview', "finish後の燃料相談を全部定型にする（R-B314-7）"],
-  ['FW164', 'desktop/renderer.html', "    : _finishFuelTalk ? null\n", "", 'finreview', "finish後の燃料相談を走行中のローカル回答へ渡す"],
+  ['FW163', 'desktop/session-memory.js', "    if (!isFinishFactQuestion(text)) return null;\n", "", 'finreview', "finish後の燃料相談を全部定型にする（R-B314-7）"],
+  ['FW164', 'desktop/renderer.html', ["  const _routedIntent = _finishReview||(_afterFinish&&!_finishLocalOnly) ? null", "    : (_afterFinish&&_routedIntent&&_routedIntent.intent!=='acknowledgement'&&_routedIntent.action?.type!=='delete_race_memory') ? null\n"], ["  const _routedIntent = _finishReview ? null", ""], 'finreview', "finish後の相談を走行中のローカル回答へ渡す"],
+  ['FW168', 'desktop/session-memory.js', "    return new RegExp('^' + lead + scope", "    return new RegExp('' + lead + scope", 'finreview', "事実の問いを文の一部一致にする（相談が定型になる）"],
+  ['FW169', 'desktop/renderer.html', "      if(!_raceIsOver && !truthBlocked && responseAuthority", "      if(!truthBlocked && responseAuthority", 'finreview', "finish後の振り返りの返答を走行中の事実の検査で差し替える"],
+  ['FW170', 'desktop/renderer.html', "    if(typeof _savedReview!=='undefined'&&_savedReview)return _replyScopeBinding;   // 会話の範囲（同じレース・session・時間内）だけを守る\n", "", 'finreview', "finish後の返答を走行中の値に束縛して破棄する"],
+  ['FW171', 'desktop/renderer.html', "  if(auxAtRequest&&auxAtRequest.saved_review===true) return true;", "", 'finreview', "finish後の返答を走行中の順位・GAPと照合して破棄する"],
+  ['FW172', 'desktop/renderer.html', "||(_afterFinish&&window.PitwallSessionMemory.isFinishConsultation(text))", "", 'finreview', "質問票が開いている時の相談を回答として保存する"],
+  ['FW173', 'desktop/renderer.html', "  if(!_afterFinish && !priorityDriverIntent && /(?:運転|走り|ドライビング)", "  if(!priorityDriverIntent && /(?:運転|走り|ドライビング)", 'finreview', "finish後の走りの振り返りを走行中の定型で打ち切る"],
+  ['FW174', 'prompts.js', "  const isLuna = character === 'Luna' || character === 'LunaJP';", "  const isLuna = false;", 'lunain', "LUNAに旧共通指示を戻す"],
+  ['FW175', 'prompts.js', "While driving, short saving or driving suggestions grounded in the data are welcome; keep long technique lessons for the debrief.", "NEVER coach driving technique during race. Numbers and reassurance only.", 'lunain', "Luna人格に一律の指導禁止を戻す"],
+  ['FW176', 'prompts.js', "    } else if (character === 'Luna' && mode === 'race') {", "    } else if (character === '__none__') {", 'lunain', "Lunaのレースに診断はドライバーの旧指示を戻す"],
+  ['FW177', 'desktop/strategy-state-projection.js', "'消費の計算がまだ無いので、完走までの必要量は出せない。'", "'完走までの必要量は最新の計算根拠を確認する。'", 'lunain', "端末内の回答に折り返しの約束を戻す"],
   ['FW165', 'server.js', "    const _postFinish = req.body.postFinishReview === true;", "    const _postFinish = false;", 'finreview', "serverがfinish後も走行中の燃料定型回答を返す"],
   ['FW166', 'desktop/renderer.html', "      chatBody.postFinishReview=true;\n", "", 'finreview', "finish後であることをserverへ伝えない"],
   ['FW167', 'desktop/renderer.html', "      chatBody.profileNote+=window.PitwallSessionMemory.currentRaceFinishNote(_finishedRecord,isJapaneseEngineer()?'ja':'en');\n", "", 'finreview', "会話に保存結果の根拠を渡さない"],
@@ -167,7 +177,7 @@ for (const [id, file, from, to, suite, note] of M) {
   try {
     let mut = orig; froms.forEach((f, k) => { mut = mut.replace(f, tos[k]); });
     fs.writeFileSync(p, mut);
-    const scripts = suite === 'unit' ? ['tests-fuel-window.js', 'tests-u2-undercut-forecast.js'] : suite === 'pitcalls' ? ['tests-pit-calls-e2e.js'] : suite === 'router' ? ['tests-fuel-memory-planning.js', 'tests-local-intent-router.js'] : suite === 'conv' ? ['tests-conversation-repair-e2e.js', 'tests-build232-hardening.js'] : suite === 'rules' ? ['tests-race-rules.js', 'tests-race-rules-e2e.js'] : suite === 'qual' ? ['tests-qualify-phase.js'] : suite === 'finish' ? ['tests-fuel-finish.js', 'tests-fuel-window-e2e.js'] : suite === 'repeat' ? ['irsdk-bridge/tests_b314_repeat_stop.py'] : suite === 'finreview' ? ['tests-b314-finish-review-e2e.js'] : ['tests-fuel-window-e2e.js'];
+    const scripts = suite === 'unit' ? ['tests-fuel-window.js', 'tests-u2-undercut-forecast.js'] : suite === 'pitcalls' ? ['tests-pit-calls-e2e.js'] : suite === 'router' ? ['tests-fuel-memory-planning.js', 'tests-local-intent-router.js'] : suite === 'conv' ? ['tests-conversation-repair-e2e.js', 'tests-build232-hardening.js'] : suite === 'rules' ? ['tests-race-rules.js', 'tests-race-rules-e2e.js'] : suite === 'qual' ? ['tests-qualify-phase.js'] : suite === 'finish' ? ['tests-fuel-finish.js', 'tests-fuel-window-e2e.js'] : suite === 'repeat' ? ['irsdk-bridge/tests_b314_repeat_stop.py'] : suite === 'finreview' ? ['tests-b314-finish-review-e2e.js'] : suite === 'lunain' ? ['tests-b314-luna-input-e2e.js'] : ['tests-fuel-window-e2e.js'];
     let red = [];
     for (const sc of scripts) { const r = spawnSync(sc.endsWith('.py') ? 'python3' : process.execPath, [sc], { cwd: ROOT, encoding: 'utf8', env: process.env, timeout: 400000 }); const out = (r.stdout || '') + (r.stderr || ''); red = red.concat(out.split('\n').filter(l => l.startsWith('❌')).map(l => l.slice(0, 50))); if (!red.length && r.status !== 0) red.push('exit=' + r.status + '（assertで停止）'); }
     console.log((red.length ? 'killed  ' : 'SURVIVED'), id, note, '→', red.slice(0, 3).join(' | '));
