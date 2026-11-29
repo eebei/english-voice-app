@@ -137,6 +137,7 @@ const M = [
   ['FW163', 'desktop/session-memory.js', "    if (!isFinishFactQuestion(text)) return null;\n", "", 'finreview', "finish後の燃料相談を全部定型にする（R-B314-7）"],
   ['FW164', 'desktop/renderer.html', ["  const _routedIntent = _finishReview||(_afterFinish&&!_finishLocalOnly) ? null", "    : (_afterFinish&&_routedIntent&&_routedIntent.intent!=='acknowledgement'&&_routedIntent.action?.type!=='delete_race_memory') ? null\n"], ["  const _routedIntent = _finishReview ? null", ""], 'finreview', "finish後の相談を走行中のローカル回答へ渡す"],
   ['FW168', 'desktop/session-memory.js', "    return new RegExp('^' + lead + scope", "    return new RegExp('' + lead + scope", 'finreview', "事実の問いを文の一部一致にする（相談が定型になる）"],
+  ['FW178', 'desktop/session-memory.js', "|') + ')' + tail + '$', 'i');", "|') + ')' + tail, 'i');", 'finreview', "事実の問いを前半一致にする（相談が定型になる）"],
   ['FW169', 'desktop/renderer.html', "      if(!_raceIsOver && !truthBlocked && responseAuthority", "      if(!truthBlocked && responseAuthority", 'finreview', "finish後の振り返りの返答を走行中の事実の検査で差し替える"],
   ['FW170', 'desktop/renderer.html', "    if(typeof _savedReview!=='undefined'&&_savedReview)return _replyScopeBinding;   // 会話の範囲（同じレース・session・時間内）だけを守る\n", "", 'finreview', "finish後の返答を走行中の値に束縛して破棄する"],
   ['FW171', 'desktop/renderer.html', "  if(auxAtRequest&&auxAtRequest.saved_review===true) return true;", "", 'finreview', "finish後の返答を走行中の順位・GAPと照合して破棄する"],
