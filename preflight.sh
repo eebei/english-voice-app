@@ -488,6 +488,8 @@ echo "▶ Tool Use（B314 Owner GO：仮定の燃料比較・番号の車のペ�
 if out=$(node tests-b314-tool-use.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
 echo "▶ 左右の反射の音声（B314：固定の文は保存して再利用。取得中に期限が切れた・古いイベントは流さない。区間の時間を記録）"
 if out=$(node tests-b314-reflex-audio.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
+echo "▶ 残り周回の反例（B314 監督 11/29：時間の境界・35分・終了状態・周回レースの首位終了）"
+if out=$(python3 irsdk-bridge/tests_b314_finish_counterexamples.py 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
 echo "▶ LUNAへ送る入力（B314 Owner削除GO：一律の指導禁止・欠損で終える・推定の全面禁止・他キャラの例が、実renderer→実serverの送信に無い）"
 if out=$(node tests-b314-luna-input-e2e.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
 echo "▶ 予選フェーズ別無線（設計§24.16：準備・アウトラップ／アタック／終了後。アタック中は非緊急の自発発話を捨て、安全と返答は通す）"
