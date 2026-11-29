@@ -478,8 +478,10 @@ echo "▶ レース設定 e2e（実renderer：確認→訂正→別raceで初期
 if out=$(node tests-race-rules-e2e.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
 echo "▶ 会話修復 e2e（実renderer→実server→保存応答：FPS相談を誤撤回／足回り相談にしない・短い2〜3文で完結する回答・無言破棄しない・語途中で切らない・追質問が直前の回答につながる・追跡ログ）"
 if out=$(node tests-conversation-repair-e2e.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
-echo "▶ 本人finish後の燃料の話（B314 R-B314-7：事実確認は保存値で即答／改善・理由・次の相談は会話へ。実renderer→実server→保存応答）"
+echo "▶ 本人finish後の話（B314 R-B314-7：保存値をそのまま尋ねる短い問いだけ即答／相談・振り返りは会話へ届き、数字を含む返答がそのまま話される。実renderer→実server→保存応答）"
 if out=$(node tests-b314-finish-review-e2e.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
+echo "▶ LUNAへ送る入力（B314 Owner削除GO：一律の指導禁止・欠損で終える・推定の全面禁止・他キャラの例が、実renderer→実serverの送信に無い）"
+if out=$(node tests-b314-luna-input-e2e.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
 echo "▶ 予選フェーズ別無線（設計§24.16：準備・アウトラップ／アタック／終了後。アタック中は非緊急の自発発話を捨て、安全と返答は通す）"
 if out=$(node tests-qualify-phase.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
 echo "▶ 燃料の本人finish判定と給油後の再ピット抑止（B314 #1・#2：周内位置を引く／ぎりぎり・節約・再停止の区別／旧入庫案を話さない）"
