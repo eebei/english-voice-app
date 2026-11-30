@@ -72,8 +72,12 @@ checks = {
     "post-stop fuel recalculates from the authoritative checker projection":
         "FUEL POST-PIT RECALC crossings=%s" in SOURCE
         and "'live_post_pit_recalculation': True" in SOURCE,
+    # R-B314-12：上限の適用は refuel_setting_l へ移した。文字列でなく実際の値と、両方の呼び出し元を確認する。
     "fuel setting is capped by effective tank capacity":
-        "_set_fuel = min(_set_fuel, _max_setting)" in SOURCE
+        bridge.refuel_setting_l(60.2, 50) == 50 and bridge.refuel_setting_l(12.2, 50) == 13
+        and bridge.refuel_setting_l(60.2, None) is None
+        and "_set_fuel = refuel_setting_l(_requested_add, _max_setting)" in SOURCE
+        and "_warning_set = refuel_setting_l(_warning_requested_add, _warning_max_set)" in SOURCE
         and "'one_stop_shortfall_l'" in SOURCE,
     "live switch inputs are exposed":
         "'battle_context': _battle_context" in SOURCE
