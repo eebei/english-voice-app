@@ -486,7 +486,7 @@ echo "▶ 行き詰まった時の返しと失敗の記録（B314 Owner 11/29：
 if out=$(node tests-b314-failure-reply.js 2>&1) && out2=$(python3 irsdk-bridge/tests_b314_failure_extract.py 2>&1); then echo "   ✅ $(echo "$out"|tail -1) / $(echo "$out2"|tail -1)"; else echo "   ❌ 不合格"; echo "$out$out2"|grep "❌"|head -10; fail=1; fi
 echo "▶ Tool Useの停止（B314 C1 Owner 11/30：315へ延期。14問で道具の定義を渡さない・要約を話さない・燃料の質問は今の不足。実renderer→実server→保存応答）"
 if out=$(node tests-b314-tool-use-off.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
-echo "▶ 許可燃料量が取れない時の入庫の通知（B314 R-B314-15：燃料が尽きる前に不足と入庫の期限（参考周）を話す。量・設定値は出さない。実Bridge再生→実renderer）"
+echo "▶ 許可燃料量が取れない時のピットイン通知（B314 R-B314-15：燃料が尽きる前に不足と推定ピットタイミング（遅くとも何周目）を話す。量・設定値は出さない。実Bridge再生→実renderer）"
 if out=$(node tests-b314-fuel-stop-notice.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
 echo "▶ 左右の反射の音声（B314：固定の文は保存して再利用。取得中に期限が切れた・古いイベントは流さない。区間の時間を記録）"
 if out=$(node tests-b314-reflex-audio.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi

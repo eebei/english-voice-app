@@ -10380,12 +10380,12 @@ def poll_iracing():
                         safety_override=_staged_event.get('safety_override') if _origin_valid else None,pit_required=False,
                         execution_hold=_canonical_wire['execution']['gate_reason'] or 'dedicated_box_authority_only',
                         message='Fuel '+str(_staged_event.get('fuel'))+'. Execution held.')
-                    # R-B314-15：許可容量が未取得の時はBOXの指示が別に出ない。不足と入庫の期限だけは伝える（量・設定値は出さない）。
+                    # R-B314-15：許可容量が未取得の時はBOXの指示が別に出ない。不足とピットインの推定タイミングは伝える（量・設定値は出さない）。
                     if _staged_event.get('reference_pit_lap') is not None:
                         _staged_event['message']=('Fuel '+str(_staged_event.get('fuel'))+'. Short to the finish, '
-                            +('pit stop needed. Latest by the end of lap %d, reference only. '%_staged_event['reference_pit_lap']
+                            +('pit stop needed. Estimated pit timing: no later than the end of lap %d. '%_staged_event['reference_pit_lap']
                               if _staged_event.get('reference_pit_reachable') else
-                              'pit this lap. Reaching the pit with reserve is not projected, save fuel. ')
+                              'pit this lap. Fuel may not last to the pit, save fuel. ')
                             +'Session fuel limit unknown, no set amount.')
                 # Historical ACKs echo original command/report refs. Radios carry
                 # the final publication ref plus the untouched generation record.

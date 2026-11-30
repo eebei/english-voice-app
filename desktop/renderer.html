@@ -7283,12 +7283,12 @@ function injectRadio(data){
     // 'dedicated_box_authority_only' means the BOX call comes from the BOX authority itself, not
     // that execution is held — do not tell the Driver it is on hold when a BOX may be running.
     const _heldFuel=Number(data.fuel), _authorityOnly=data.execution_hold==='dedicated_box_authority_only';
-    // R-B314-15：許可容量が未取得の時は、不足と入庫の期限（参考周）を話す。量・設定値は無い。
+    // R-B314-15：許可容量が未取得の時は、不足と推定ピットタイミング（遅くとも何周目）を話す。量・設定値は無い。
     const _stopBy=Number.isInteger(data.reference_pit_lap)?data.reference_pit_lap:null,_stopReach=data.reference_pit_reachable===true;
     text=(sel==='Kanbe'||sel==='Oishi'||sel==='HajimeJP'||sel==='LunaJP')&&Number.isFinite(_heldFuel)
-      ? `燃料残り${_heldFuel}リットル。`+(_stopBy!==null?'ゴールまで燃料が不足、'+(_stopReach?`入庫が必要。期限は参考で${_stopBy}周目の終わり。`:'この周で入庫が必要。予備を残して届かない見込み、節約して。')+'給油上限が取れていないので、設定量は出せない。':_authorityOnly?'':'ピット指示は保留中。')
+      ? `燃料残り${_heldFuel}リットル。`+(_stopBy!==null?'ゴールまで燃料不足、'+(_stopReach?`ピットインが必要。推定ピットタイミングは、遅くとも${_stopBy}周目の終わり。`:'この周でピットインが必要。ピットまで燃料が持たないおそれ、燃料セーブして。')+'給油上限が不明で、給油量は出せない。':_authorityOnly?'':'ピット指示は保留中。')
       : sel==='Matthias'&&Number.isFinite(_heldFuel)
-        ? `Resttreibstoff ${_heldFuel} Liter.`+(_stopBy!==null?' Zu wenig Sprit bis ins Ziel, '+(_stopReach?`Boxenstopp nötig. Richtwert: spätestens Ende Runde ${_stopBy}.`:'Boxenstopp in dieser Runde nötig. Mit Reserve nicht sicher erreichbar, Sprit sparen.')+' Tanklimit unbekannt, keine Tankmenge.':_authorityOnly?'':' Boxenanweisung zurückgehalten.')
+        ? `Resttreibstoff ${_heldFuel} Liter.`+(_stopBy!==null?' Zu wenig Sprit bis ins Ziel, '+(_stopReach?`Boxenstopp nötig. Geschätzt spätestens Ende Runde ${_stopBy}.`:'Boxenstopp in dieser Runde nötig. Sprit reicht vielleicht nicht bis zur Box, Sprit sparen.')+' Tanklimit unbekannt, keine Tankmenge.':_authorityOnly?'':' Boxenanweisung zurückgehalten.')
         : data.message;
     spokenText=text;
     // WO-019: a held fact carries no instruction; it must not pre-empt the BOX authority's own
