@@ -3296,6 +3296,28 @@ def refuel_setting_l(requested_add_l, max_setting_l):
     return min(int(math.ceil(max(0.0, requested_add_l or 0.0))), max_setting_l)
 
 
+def capacity_unknown_stop_fields(effective_capacity_l, fuel_strategy, current_lap, fuel_level_l, lap_dist_pct):
+    """R-B314-15：このsessionの許可容量が未取得で燃料がゴールまで届かない時に、燃料警告へ足す項目。
+
+    入庫期限の参考周と、予備を残してそこまで走れるか。
+    容量が分かる時（停止案・BOXの判定が別にある）や、足りる・分からない時は空。
+    """
+    if refuel_setting_l(0.0, effective_capacity_l) is not None:
+        return {}
+    fs = fuel_strategy if isinstance(fuel_strategy, dict) else {}
+    margin = fs.get('margin_l')
+    if not isinstance(margin, (int, float)) or margin >= 0:
+        return {}
+    reference = strategy_options_mod.reference_stop_lap(
+        current_lap=int(current_lap) if isinstance(current_lap, (int, float)) else None,
+        fuel_level_l=fuel_level_l, avg_fuel_per_lap_l=fs.get('avg_fuel_per_lap'),
+        crossings_to_finish=fs.get('estimated_crossings_to_finish'),
+        reserve_l=fs.get('reserve_l', 0.5), lap_dist_pct=lap_dist_pct)
+    if reference is None:
+        return {}
+    return {'reference_pit_lap': reference[0], 'reference_pit_reachable': reference[1]}
+
+
 def session_fuel_capacity_l(info):
     """このsessionで許可された燃料容量(L)。物理容量×許可割合が両方取れた時だけ。
 
@@ -6683,6 +6705,9 @@ def poll_iracing():
                         _warning_set = None
                         _active_fuel_safety_override = None
                     _fuel_dispatch_result = _publish_or_stage({
+                        **({} if _plan_gate_reason else capacity_unknown_stop_fields(
+                            session_effective_fuel_capacity_l, fuel_strategy, lap, fuel,
+                            reader.read_float('LapDistPct'))),
                         'type': 'radio',
                         'trigger': 'fuel_strategy_warning',
                         'fuel_band': _fuel_band,
@@ -7165,6 +7190,8 @@ def poll_iracing():
             _fuel_pit_required = bool(_fs.get('pit_required')) or (
                 isinstance(_fuel_margin_l, (int, float)) and _fuel_margin_l < 0)
             _publish_or_stage({'type': 'radio', 'trigger': 'fuel_warning', 'fuel': round(fuel, 1),
+                **({} if _plan_gate_reason else capacity_unknown_stop_fields(
+                    session_effective_fuel_capacity_l, _fs, lap, fuel, reader.read_float('LapDistPct'))),
                 'pit_required': _fuel_pit_required and not _plan_gate_reason,
                 'execution_hold': _plan_gate_reason, 'fact_only': bool(_plan_gate_reason),
                 'set_fuel_l': None, 'safety_override': None,
@@ -10353,6 +10380,13 @@ def poll_iracing():
                         safety_override=_staged_event.get('safety_override') if _origin_valid else None,pit_required=False,
                         execution_hold=_canonical_wire['execution']['gate_reason'] or 'dedicated_box_authority_only',
                         message='Fuel '+str(_staged_event.get('fuel'))+'. Execution held.')
+                    # R-B314-15：許可容量が未取得の時はBOXの指示が別に出ない。不足と入庫の期限だけは伝える（量・設定値は出さない）。
+                    if _staged_event.get('reference_pit_lap') is not None:
+                        _staged_event['message']=('Fuel '+str(_staged_event.get('fuel'))+'. Short to the finish, '
+                            +('pit stop needed. Latest by the end of lap %d, reference only. '%_staged_event['reference_pit_lap']
+                              if _staged_event.get('reference_pit_reachable') else
+                              'pit this lap. Reaching the pit with reserve is not projected, save fuel. ')
+                            +'Session fuel limit unknown, no set amount.')
                 # Historical ACKs echo original command/report refs. Radios carry
                 # the final publication ref plus the untouched generation record.
                 if _event_type not in ('driver_plan_command_ack','box_delivery_ack','historical_settlement_ack','fuel_reference_ack'):

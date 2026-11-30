@@ -76,6 +76,33 @@ def unavailable(reason):
     }
 
 
+def reference_stop_lap(*, current_lap, fuel_level_l, avg_fuel_per_lap_l,
+                       crossings_to_finish, reserve_l=DEFAULT_RESERVE_L, lap_dist_pct=None):
+    """R-B314-15：許可容量が未取得で停止案（量・設定値）を作れない時の、入庫期限の参考周。
+
+    返り値は (周, 予備を残してその周の終わりまで走れるか)。周は Plan A の対象周と同じ式。
+    ゴールまで足りる時・最終周・入力が欠ける時は None。量は返さない。
+    周内位置が分からない時は周の頭とみなす（期限を後ろへずらさない）。
+    """
+    if not isinstance(current_lap, int) or isinstance(current_lap, bool) or current_lap < 0:
+        return None
+    if not _finite(fuel_level_l) or fuel_level_l < 0:
+        return None
+    if not _finite(avg_fuel_per_lap_l) or avg_fuel_per_lap_l <= 0:
+        return None
+    if (not isinstance(crossings_to_finish, int) or isinstance(crossings_to_finish, bool)
+            or crossings_to_finish < 2):
+        return None
+    if not _finite(reserve_l) or reserve_l < 0:
+        return None
+    done = (float(lap_dist_pct) if _finite(lap_dist_pct) and 0.0 <= lap_dist_pct <= 1.0
+            else 0.0)
+    if float(avg_fuel_per_lap_l) * (crossings_to_finish - done) + reserve_l - fuel_level_l <= 0.001:
+        return None
+    delay = int(math.floor(max(0.0, fuel_level_l - reserve_l) / avg_fuel_per_lap_l + done - 1 + 1e-9))
+    return current_lap + max(0, min(delay, crossings_to_finish - 2)), delay >= 0
+
+
 def build_initial_plans(*, snapshot_id, current_lap, fuel_level_l,
                         avg_fuel_per_lap_l, clean_laps_sampled,
                         crossings_to_finish, reserve_l=DEFAULT_RESERVE_L,

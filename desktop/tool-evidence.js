@@ -53,7 +53,10 @@
     if (CHANGE.test(n) || CHANGE_EN.test(n) || IF_WORD.test(n)) return true;
     return NUMBER_IF.test(n) && !/今の|現在の|このまま|いまの/.test(n);
   }
+  // 2026-11-30 Owner確定：Tool Useは315へ（取消ではなく延期）。314では入口（Desktop 3か所・server 1か所）を止める。判定のコードは残す。
+  const TOOL_USE_ENABLED = false;
   function needsTool(text) {
+    if (!TOOL_USE_ENABLED) return false;
     const t = String(text || '');
     return scenario(t) || (CAR_NUMBER.test(t) && PACE.test(t)) || PROPOSAL.test(t);
   }

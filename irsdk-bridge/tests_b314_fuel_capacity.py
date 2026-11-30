@@ -88,5 +88,38 @@ fixed = fixed_target_authority.build_inputs(
 check('C15 未取得の時はBOXの根拠（給油設定の上限）を作らない',
       fixed.get('max_set_fuel_l') is None and fixed.get('multi_stop') is None, (fixed.get('max_set_fuel_l'), fixed.get('multi_stop')))
 
+# R-B314-15：未取得で届かない時の、入庫期限の参考周（量は返さない）。
+notice = bridge.capacity_unknown_stop_fields
+short = {'margin_l': -32.5, 'avg_fuel_per_lap': 2.9, 'estimated_crossings_to_finish': 21, 'reserve_l': 0.5}
+got = notice(None, short, 5, 28.4, 0.01)
+check('C16 未取得・不足：参考周と到達可否だけを返す', got == {'reference_pit_lap': 13, 'reference_pit_reachable': True}, got)
+check('C17 上限が分かる時は足さない', notice(60.0, short, 5, 28.4, 0.01) == {})
+check('C18 不足でない・不足が分からない時は足さない', notice(None, dict(short, margin_l=0.2), 5, 28.4, 0.01) == {}
+      and notice(None, dict(short, margin_l=None), 5, 28.4, 0.01) == {} and notice(None, None, 5, 28.4, 0.01) == {})
+check('C19 周内位置を引くと足りる時・最終周は、入庫を言わない',
+      notice(None, dict(short, margin_l=-1.0, estimated_crossings_to_finish=10), 5, 28.4, 0.9) == {}
+      and notice(None, dict(short, estimated_crossings_to_finish=1), 5, 0.4, 0.2) == {})
+late = notice(None, short, 14, 2.3, 0.01)
+check('C20 この周の終わりまで予備を残して届かない時は、期限にせず到達不可', late == {'reference_pit_lap': 14, 'reference_pit_reachable': False}, late)
+mismatch = []
+for litres in (1.0, 4.0, 9.5, 15.0, 28.4, 41.0):
+    for pct in (None, 0.0, 0.4, 0.97):
+        for crossings in (2, 6, 21):
+            plan = strategy_options.build_initial_plans(
+                snapshot_id='s', fuel_level_l=litres, avg_fuel_per_lap_l=2.9, current_lap=5, clean_laps_sampled=5,
+                crossings_to_finish=crossings, reserve_l=0.5, effective_capacity_l=None, lap_dist_pct=pct)
+            ref = strategy_options.reference_stop_lap(
+                current_lap=5, fuel_level_l=litres, avg_fuel_per_lap_l=2.9, crossings_to_finish=crossings,
+                reserve_l=0.5, lap_dist_pct=pct)
+            a = plan.get('plan_a') or {}
+            if ref is None:
+                continue
+            # 周内位置が分かる時は停止案の対象周と同じ。分からない時は停止案より後ろにしない。
+            if (a.get('target_lap') != ref[0]) if pct is not None else (a.get('target_lap') is not None and ref[0] > a['target_lap']):
+                mismatch.append((litres, pct, crossings, ref, a))
+            if ref[1] and 2.9 * (ref[0] - 5 + 1 - (pct or 0.0)) > litres - 0.5 + 1e-6:
+                mismatch.append(('unreachable', litres, pct, crossings, ref))
+check('C21 参考周は停止案の対象周と同じ式で、到達可の時はその周の終わりまで予備が残る', not mismatch, mismatch[:6])
+
 print('\n=== b314 fuel capacity: %d passed, %d failed ===' % (passed, failed))
 raise SystemExit(1 if failed else 0)
