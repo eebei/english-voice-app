@@ -209,13 +209,14 @@ function plannedCall(text, ctx) {
   const t = String(text || '').normalize('NFKC');
   const car = t.match(/(\d{1,3})\s*番|カーナンバー\s*(\d{1,3})|[#]\s*(\d{1,3})|car\s*(?:number\s*)?#?(\d{1,3})/i);
   if (car && /ペース|速[いさく]|遅[いさく]|タイム|ラップ|pace|lap|faster|slower|quick/i.test(t)) return { name: 'rival_pace', input: { car_number: car[1] || car[2] || car[3] || car[4] } };
-  const amount = '(\\d+(?:\\.\\d+)?)\\s*(?:L|リットル|リッター|litres?|liters?)?';
+  // 割合・周回の数は量(L)ではない。読めない仮定は作らない（誤った前提で計算しない）。
+  const amount = '(\\d+(?:\\.\\d+)?)(?![\\d.])(?!\\s*(?:割|%|パーセント|周|ラップ|laps?|percent))\\s*(?:L|リットル|リッター|litres?|liters?)?';
   if (/(?:給油|燃料)[^。]{0,12}案|prepare|propose|draft/i.test(t)) { const m = t.match(/(\d+(?:\.\d+)?)\s*(?:L|リットル|リッター)/i); return { name: 'prepare_pit_fuel_setting', input: m ? { add_fuel_l: Number(m[1]) } : {} }; }
-  const add = t.match(new RegExp(amount + '[^。0-9]{0,4}(?:足し|足せ|入れ|積|追加|給油)', 'i')) || t.match(/\badd(?:ed|ing)?\s+(\d+(?:\.\d+)?)/i);
+  const add = t.match(new RegExp(amount + '[^。0-9]{0,4}(?:足し|足せ|入れ|積|追加|給油)', 'i')) || t.match(/\badd(?:ed|ing)?\s+(\d+(?:\.\d+)?)(?![\d.])(?!\s*(?:%|percent|laps?))/i);
   const input = {};
   if (add) input.add_fuel_l = Number(add[1]);
   const to = t.match(/(?:燃費|消費)[^0-9。]{0,8}(\d+(?:\.\d+)?)\s*(?:L|リットル)?\s*(?:\/周)?\s*(?:に|で|まで|なら|だと|だった)/);
-  const by = t.match(new RegExp(amount + '[^。0-9]{0,4}(?:節約|落と|下げ|減ら|抑え)', 'i')) || t.match(/\bsav\w*\s+(\d+(?:\.\d+)?)/i);
+  const by = t.match(new RegExp(amount + '[^。0-9]{0,4}(?:節約|落と|下げ|減ら|抑え)', 'i')) || t.match(/\bsav\w*\s+(\d+(?:\.\d+)?)(?![\d.])(?!\s*(?:%|percent|laps?))/i);
   const ref = ctx?.reference?.avg_fuel_per_lap_l;
   if (to) input.burn_l_per_lap = Number(to[1]);
   else if (by && finite(ref) && Number(by[1]) < ref * 0.5) input.burn_l_per_lap = round(ref - Number(by[1]), 3);

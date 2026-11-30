@@ -175,6 +175,7 @@ const M = [
   ['FW213', 'desktop/renderer.html', "        if(d.set_fuel_l===null&&!(Number(d.effective_capacity_l)>0)){", "        if(false){", 'capacity', "未取得の燃料警告で0Lを案内する（R-B314-12）"],
   ['FW214', 'engineer-card.js', "  const set = fs.capacity_verified === false ? null : finite(fs.set_fuel_l)", "  const set = finite(fs.set_fuel_l)", 'capacity', "端末内の回答が未取得でも設定値を作る（R-B314-12）"],
   ['FW215', 'desktop/strategy-state-projection.js', "const delta=rate*(laps-done)-fuel;", "const delta=rate*laps-fuel;", 'truthgate', "言い直しの燃料で周内位置を引かない"],
+  ['FW216', 'pitwall-tools.js', "(?![\\\\d.])(?!\\\\s*(?:割|%|パーセント|周|ラップ|laps?|percent))", "", 'tool', "割合・周回の数を燃費の仮定にする"],
   ['FW169', 'desktop/renderer.html', "      if(!_raceIsOver && !truthBlocked && responseAuthority", "      if(!truthBlocked && responseAuthority", 'finreview', "finish後の振り返りの返答を走行中の事実の検査で差し替える"],
   ['FW170', 'desktop/renderer.html', "    if(typeof _savedReview!=='undefined'&&_savedReview)return _replyScopeBinding;   // 会話の範囲（同じレース・session・時間内）だけを守る\n", "", 'finreview', "finish後の返答を走行中の値に束縛して破棄する"],
   ['FW171', 'desktop/renderer.html', "  if(auxAtRequest&&auxAtRequest.saved_review===true) return true;", "", 'finreview', "finish後の返答を走行中の順位・GAPと照合して破棄する"],

@@ -62,6 +62,13 @@ const run = (name, input, c = ctx()) => T.execute(name, input, c, NOW + 100);
     ['もしもし、燃料2.0しかない', false], ['燃費を2割落とせたらゴールまで届く？', true], ['給油を30L入れたら燃料足りる？', true], ['燃料あと何周？', false], ['次のピットで20リットル入れて', false], ['後ろの方がペース速い？', false], ['ボックスはいつ？', false], ['調子どう？', false]]) ck('U21 ツールを使う発話の判定：' + t, T.needsTool(t) === want, T.needsTool(t));
 }
 
+// 質問の仮定の読み取り：量(L)だけを仮定にする。割合・周回の数を燃費にしない。
+{ const at = (t, ref) => T.plannedCall(t, { reference: { avg_fuel_per_lap_l: ref } });
+  const unread = ['燃費を2割落とせたらゴールまで届く？', '燃費を2%下げたら足りる燃料は？', 'もし燃費を2周分節約したら足りる？', 'what if we save 2 percent of fuel', '燃料を1割節約できたら届く？'];
+  ck('U22 割合・周回の仮定は計算しない（読めない仮定を作らない）', unread.every(t => at(t, 5) === null && at(t, 2.4) === null), unread.map(t => [t, at(t, 5)]));
+  const read = [['燃料を0.2L節約できたら届く？', { burn_l_per_lap: 4.8 }], ['燃費2.0Lに抑えたら足りる？', { burn_l_per_lap: 2 }], ['給油を30L入れたら燃料足りる？', { add_fuel_l: 30 }], ['燃料を3L足したら届くかな', { add_fuel_l: 3 }], ['燃費を2割落としたとして、給油30L足したら？', { add_fuel_l: 30 }], ['what if we save 0.2 litres of fuel', { burn_l_per_lap: 4.8 }]];
+  ck('U23 量(L)の仮定は読む（併記された割合は使わない）', read.every(([t, want]) => JSON.stringify(at(t, 5)?.input) === JSON.stringify(want)), read.map(([t]) => [t, at(t, 5)?.input])); }
+
 // ── 往復 ──
 function fake(rounds, log) { let n = 0; return async (params, opt) => { log.push({ params, opt }); const r = rounds[Math.min(n++, rounds.length - 1)];
   return (async function* () { if (r.hang) await new Promise((res, rej) => { opt.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' }))); setTimeout(res, 20000); });
