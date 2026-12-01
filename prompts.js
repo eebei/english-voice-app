@@ -863,19 +863,27 @@ function buildSystem(p) {
 
   const skipLevel = isJ || (character === 'Hajime') || (character === 'HajimeJP') || (character === 'Luna') || (character === 'LunaJP') || (character === 'Matthias') || (character === 'James' && (mode === 'race' || mode === 'ja-engineering'));
 
+  // R-B314-17（Owner 2026-12-01）：官兵衛の方言は官兵衛だけのもの。接続状態と区間タイムの文は、他の日本語キャラには標準語で渡す。
+  const isKanbe = character === 'Kanbe';
   let teleNote = '';
   if (isRacing) {
     if (telemetry === 'off') {
       teleNote = isJ
-        ? '\n\n【テレメトリ状態：未接続】ブリッジが起動しとらん。走行データは一切見えん。データの話になったら正直に「ブリッジが繋がっとらんけぇ見えんのじゃ。SIM PCでbridge.pyを起動してくれ」と案内せえ。見えんデータを語るな。'
+        ? (isKanbe
+            ? '\n\n【テレメトリ状態：未接続】ブリッジが起動しとらん。走行データは一切見えん。データの話になったら正直に「ブリッジが繋がっとらんけぇ見えんのじゃ。SIM PCでbridge.pyを起動してくれ」と案内せえ。見えんデータを語るな。'
+            : '\n\n【テレメトリ状態：未接続】ブリッジが起動していない。走行データは一切見えない。データの話になったら、ブリッジが繋がっていないので見えないことと、SIM PCでbridge.pyを起動してほしいことを、自分の口調で正直に案内する。見えないデータは語らない。')
         : '\n\n[TELEMETRY: DISCONNECTED] The bridge is not running. You can see NO live data. If data comes up, say honestly: "Bridge is not connected — start bridge.py on the SIM PC." Never describe data you cannot see.';
     } else if (telemetry === 'bridge') {
       teleNote = isJ
-        ? '\n\n【テレメトリ状態：ブリッジ接続済み・iRacing待機中】iRacingがまだ起動しとらん。起動したら自動でデータが届く。'
+        ? (isKanbe
+            ? '\n\n【テレメトリ状態：ブリッジ接続済み・iRacing待機中】iRacingがまだ起動しとらん。起動したら自動でデータが届く。'
+            : '\n\n【テレメトリ状態：ブリッジ接続済み・iRacing待機中】iRacingはまだ起動していない。起動したら自動でデータが届く。')
         : '\n\n[TELEMETRY: BRIDGE OK, WAITING FOR IRACING] iRacing not detected yet. Data will flow once it starts.';
     } else {
       teleNote = isJ
-        ? '\n\n【テレメトリ状態：接続中・データ受信中】iRacingのライブデータが届いとる。無線で読み上げた数字は本物じゃ。'
+        ? (isKanbe
+            ? '\n\n【テレメトリ状態：接続中・データ受信中】iRacingのライブデータが届いとる。無線で読み上げた数字は本物じゃ。'
+            : '\n\n【テレメトリ状態：接続中・データ受信中】iRacingのライブデータを受信している。無線で読み上げる数字は受信した実値。')
         : '\n\n[TELEMETRY: LIVE] iRacing data is flowing. Numbers in radio calls are real.';
     }
   }
@@ -887,7 +895,9 @@ function buildSystem(p) {
       return 'S' + s.sector + ' ' + s.time + mark;
     });
     sectorNote = isJ
-      ? '\n\n【直近の完走ラップのセクタータイム（現在走行中のラップのものではない）】' + parts.join(' / ') + '\nドライバーがセクターについて聞いたら、この数字で答えろ。ただし現在まだ完走してないラップの途中セクターについて聞かれた場合は「今のラップはまだ計測中、これは前のラップの数字」と一言添えて区別しろ。走行中は自分から言うな。どこで落としたか聞かれたら +が大きいセクターを指摘せえ。'
+      ? (isKanbe
+          ? '\n\n【直近の完走ラップのセクタータイム（現在走行中のラップのものではない）】' + parts.join(' / ') + '\nドライバーがセクターについて聞いたら、この数字で答えろ。ただし現在まだ完走してないラップの途中セクターについて聞かれた場合は「今のラップはまだ計測中、これは前のラップの数字」と一言添えて区別しろ。走行中は自分から言うな。どこで落としたか聞かれたら +が大きいセクターを指摘せえ。'
+          : '\n\n【直近の完走ラップのセクタータイム（現在走行中のラップのものではない）】' + parts.join(' / ') + '\nドライバーがセクターについて聞いたら、この数字で答える。ただし現在まだ完走していないラップの途中セクターについて聞かれた場合は「今のラップはまだ計測中、これは前のラップの数字」という趣旨を一言添えて区別する。走行中は自分から言わない。どこで落としたか聞かれたら +が大きいセクターを指摘する。')
       : '\n\n[LATEST COMPLETED LAP SECTORS (not the lap currently in progress)] ' + parts.join(' / ') + '\nAnswer with these if the driver asks about sectors. If asked about a sector on the lap still in progress, clarify these numbers are from the last completed lap. Do not volunteer during driving.';
   }
 

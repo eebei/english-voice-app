@@ -222,7 +222,11 @@ def build_initial_plans(*, snapshot_id, current_lap, fuel_level_l,
                 'target_lap': current_lap + delay,
                 'target_in_laps': delay,
             }
-        capacity_ok = needed_after <= float(effective_capacity_l) + 0.001
+        # R-B314-16：周内位置が分かる時は対象周の終わりで入庫するので、停止後に積む量へ対象周を数えない
+        #   （add・remaining_crossings_after_stop と同じ距離）。分からない時は従来の数え方。
+        needed_in_tank = (needed_after if done is None
+                          else average * max(0, crossings_to_finish - delay - 1) + amount_reserve)
+        capacity_ok = needed_in_tank <= float(effective_capacity_l) + 0.001
         if not capacity_ok:
             return {
                 'available': False,

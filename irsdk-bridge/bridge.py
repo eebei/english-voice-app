@@ -9290,14 +9290,16 @@ def poll_iracing():
                             'type': 'radio',
                             'trigger': 'initial_strategy_plans',
                             'strategy_options': strategy_options,
+                            # R-B314-16：基準案より前に入れる周が無い時は、窓の文を出さない（数値の無い文を話さない。日本語の画面と同じ）。
                             'message': (
-                                'Fuel timing comparison. Baseline: pit in %s laps, set %s liters. '
-                                'Undercut window: pit in %s laps and set %s liters. '
-                                'I will call it only after fuel capacity, pace, and rejoin checks.'
+                                'Fuel timing comparison. Baseline: pit in %s laps, set %s liters.'
                                 % (_option_a.get('target_in_laps'),
-                                   _option_a.get('set_fuel_l'),
-                                   _option_b.get('target_in_laps'),
-                                   _option_b.get('set_fuel_l'))),
+                                   _option_a.get('set_fuel_l'))
+                                + ((' Undercut window: pit in %s laps and set %s liters. '
+                                    'I will call it only after fuel capacity, pace, and rejoin checks.'
+                                    % (_option_b.get('target_in_laps'),
+                                       _option_b.get('set_fuel_l')))
+                                   if _option_b.get('fuel_window_open') else '')),
                         })
                         log('STRATEGY OPTIONS dispatch: snapshot_id=%s result=%s'
                             % (strategy_options.get('snapshot_id'),

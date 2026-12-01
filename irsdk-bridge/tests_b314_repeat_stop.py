@@ -272,6 +272,30 @@ class Crossings(unittest.TestCase):
         last = plans(current_lap=25, crossings_to_finish=1, fuel_level_l=0.5)
         self.assertEqual((last['reason'], last['plan_a']['action']), ('final_lap_no_stop', 'stay_out'))
 
+    def test_capacity_check_does_not_count_the_target_lap_after_the_stop(self):
+        # R-B314-16: 60 L, 3.3 L/lap, 36 crossings, 5 % into lap 1. The stop is at the end of lap 18,
+        # so 18 laps remain after it: 3.3 x 18 + 0.5 = 59.9 L. Counting lap 18 again gave 63.2 L.
+        def plan_a(**kw):
+            args = dict(snapshot_id='x', current_lap=1, fuel_level_l=60.0 - 3.3 * 0.05, avg_fuel_per_lap_l=3.3,
+                        clean_laps_sampled=5, crossings_to_finish=36, effective_capacity_l=60.0,
+                        lap_dist_pct=0.05)
+            args.update(kw)
+            return post_stop.so.build_initial_plans(**args)['plan_a']
+        fits = plan_a()
+        self.assertEqual((fits['available'], fits['target_lap'], fits['set_fuel_l'],
+                          fits['remaining_crossings_after_stop']), (True, 18, 60, 18))
+        self.assertAlmostEqual(fits['fuel_at_stop_l'] + fits['add_fuel_l'], 59.9, places=3)
+        # Really too much for one stop: 0.1 L less tank, or the upper-forecast distance on top.
+        for kw in (dict(effective_capacity_l=59.8), dict(amount_reserve_l=2.0), dict(crossings_to_finish=37)):
+            over = plan_a(**kw)
+            self.assertEqual((over['available'], over['reason']), (False, 'effective_capacity_insufficient'), kw)
+        # Without a lap position the older count (stop at the start of the target lap) is unchanged.
+        # (60.0 L at a lap start reaches the start of lap 19 with the reserve: 18 laps remain there.)
+        unknown = dict(lap_dist_pct=None, fuel_level_l=60.0)
+        self.assertEqual(plan_a(**unknown)['target_lap'], 19)
+        self.assertTrue(plan_a(**unknown)['available'])
+        self.assertFalse(plan_a(effective_capacity_l=59.8, **unknown)['available'])
+
     def test_pit_window_reach_counts_the_target_lap(self):
         # 3 laps to the target, 2.9 L/lap, 20 % done: the end of the target lap needs 2.9 x 3.8 = 11.02 L
         # plus 0.5 L reserve; 10.0 L reaches only the start of it.

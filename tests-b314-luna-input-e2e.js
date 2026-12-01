@@ -43,6 +43,24 @@ for (const character of ['LunaJP', 'Luna']) {
 { const t = c => { const b = buildSystem({ character: c, mode: 'race', max_chars: 240, telemetry: 'off' }); return String(b.prefix) + String(b.suffix || ''); };
   ck('L3 未選択キャラ自身の定義と規則は変えていない（官兵衛・James）', /宇喜多官兵衛/.test(t('Kanbe')) && /診断はドライバーがする/.test(t('Kanbe')) && /James Mitchell/.test(t('James')) && /NEVER coach driving technique/.test(t('James'))); }
 
+// R-B314-17（Owner 2026-12-01「官兵衛の方言は官兵衛自身のもの」）：接続状態と区間タイムの文の方言は、官兵衛以外の日本語キャラへ渡さない。
+const DIALECT = /しとらん|繋がっとらん|届いとる|本物じゃ|けぇ|のじゃ|せえ[。」]|見えん(?:のじゃ|データ|。)/;
+const SECTORS = [{ sector: 1, time: '31.2', delta: 0.3 }, { sector: 2, time: '40.0', delta: -0.1, best: true }];
+const dialectIn = text => (text.match(new RegExp('.{0,40}(?:' + DIALECT.source + ').{0,20}')) || [''])[0];
+{ const bad = [], lost = [], notStandard = [];
+  for (const mode of ['race', 'strategy', 'debrief', 'default', 'ja-engineering']) for (const telemetry of ['off', 'bridge', 'live']) {
+    const t = character => { const b = buildSystem({ character, mode, telemetry, sectors: SECTORS, max_chars: 240, userName: 'T', liveData: telemetry === 'live' ? live : undefined }); return String(b.prefix || '') + String(b.suffix || ''); };
+    for (const c of ['LunaJP', 'Oishi', 'HajimeJP']) { const x = t(c); if (dialectIn(x)) bad.push(c + ' ' + mode + '/' + telemetry + ' ' + dialectIn(x));
+      if (/テレメトリ状態/.test(t('Kanbe')) && !/テレメトリ状態/.test(x)) notStandard.push(c + ' ' + mode + '/' + telemetry); }
+    const k = t('Kanbe');
+    if (/テレメトリ状態/.test(k) && !(telemetry === 'off' ? /繋がっとらんけぇ見えんのじゃ.*案内せえ/ : telemetry === 'bridge' ? /まだ起動しとらん/ : /届いとる。無線で読み上げた数字は本物じゃ/).test(k)) lost.push(mode + '/' + telemetry + ' 接続状態');
+    if (/セクタータイム/.test(k) && !/大きいセクターを指摘せえ/.test(k)) lost.push(mode + '/' + telemetry + ' 区間タイム'); }
+  const r = String(buildSystem({ character: 'LunaJP', mode: 'race', telemetry: 'off', sectors: SECTORS, max_chars: 240 }).suffix || '');
+  ck('K1 LunaJP・大石・大松の組み立てに、接続状態と区間タイムの方言が無い（全mode・全接続状態）', bad.length === 0, bad.slice(0, 5));
+  ck('K2 官兵衛には、方言の4文がそのまま残る', lost.length === 0 && /指摘せえ/.test(String(buildSystem({ character: 'Kanbe', mode: 'race', telemetry: 'off', sectors: SECTORS, max_chars: 240 }).suffix)), lost.slice(0, 5));
+  ck('K3 LunaJPには同じ内容（未接続の案内と区間タイム）が標準語で届く', notStandard.length === 0 && /ブリッジが起動していない/.test(r) && /SIM PCでbridge\.pyを起動/.test(r) && /見えないデータは語らない/.test(r) && /大きいセクターを指摘する/.test(r), [notStandard.slice(0, 3), r.slice(0, 300)]);
+}
+
 async function withServer(fn) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'b314luna-')); const queue = path.join(dir, 'queue'); fs.mkdirSync(queue);
   const capture = path.join(dir, 'system.jsonl'); const port = 31000 + Math.floor(Math.random() * 2000);
@@ -88,6 +106,17 @@ const ASKS = ['燃料を節約したい。どこで抑える？', '残り周回�
       ck(eng + ' R-N 相談・続き・振り返りがLLMへ届いている', sent >= 3, sent);
     }
     clearInterval(feed);
+    // R-B314-17：実際の送信（接続中・ブリッジのみ・未接続、区間タイムあり）に官兵衛の方言が無い。
+    h.w.eval('selectEng("LunaJP");messages=[];'); h.set('selMode', 'race'); await h.sleep(200); await finishAudio(h, 6);
+    for (const [state, bridgeOn, iracingOn, mark] of [['live', true, true, /接続中・データ受信中/], ['bridge', true, false, /iRacing待機中/], ['off', false, false, /テレメトリ状態：未接続/]]) {
+      if (state === 'live') { await send(); }
+      await h.bridge({ type: 'lap_sectors', sectors: SECTORS });
+      h.set('bridgeConnected', bridgeOn); h.set('iracingLive', iracingOn);
+      const q = 'ハンドルが重くて曲がりにくい、相談させて（' + state + '）';
+      const c = await ask(q, '応答' + state + '。');
+      const all = c.local ? '' : c.system + '\n' + JSON.stringify(c.messages);
+      ck('K4 LunaJPの実際の送信（' + state + '・区間タイムあり）に官兵衛の方言が無い', !c.local && mark.test(c.system) && /セクタータイム/.test(c.system) && !dialectIn(all), c.local ? c : [mark.test(c.system), /セクタータイム/.test(c.system), dialectIn(all)]);
+    }
     ck('R-E 実行中に例外なし', h.state.errors.length === 0, h.state.errors.slice(0, 3));
   });
   console.log('\n=== b314 luna input e2e: ' + pass + ' passed, ' + fail + ' failed ===');
