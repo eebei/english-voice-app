@@ -226,6 +226,11 @@ def build_initial_plans(*, snapshot_id, current_lap, fuel_level_l,
         #   （add・remaining_crossings_after_stop と同じ距離）。分からない時は従来の数え方。
         needed_in_tank = (needed_after if done is None
                           else average * max(0, crossings_to_finish - delay - 1) + amount_reserve)
+        # 予備まで使っても通常燃費では対象周のピット入口へ届かない時は、従来の数え方に戻す
+        #   （2回停止が要る距離で、届かない周のピットを確定案にしない）。燃料セーブ延長（Plan C）は届かせる前提。
+        if (done is not None and action != 'fuel_save_extend'
+                and fuel - average * (delay + 1 - done) < 0.0):
+            needed_in_tank = needed_after
         capacity_ok = needed_in_tank <= float(effective_capacity_l) + 0.001
         if not capacity_ok:
             return {

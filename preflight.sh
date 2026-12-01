@@ -488,7 +488,7 @@ echo "▶ Tool Useの停止（B314 C1 Owner 11/30：315へ延期。14問で道�
 if out=$(node tests-b314-tool-use-off.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
 echo "▶ 許可燃料量が取れない時のピットイン通知（B314 R-B314-15：燃料が尽きる前に不足と推定ピットタイミング（遅くとも何周目）を話す。量・設定値は出さない。実Bridge再生→実renderer）"
 if out=$(node tests-b314-fuel-stop-notice.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
-echo "▶ 1回の停止で届く距離の停止案（B314 R-B314-16：燃料が持つ周より前に、その周以内のピット周を話す。本当に1回で入らない距離は確定案にしない。実Bridge再生→実renderer）"
+echo "▶ 1回の停止で届く距離の停止案（B314 R-B314-16：燃料が持つ周より前に、その周以内のピット周を話す。本当に1回で入らない距離は、届かない周も含めて確定案にしない。実Bridge再生→実renderer）"
 if out=$(node tests-b314-one-stop-capacity.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
 echo "▶ 左右の反射の音声（B314：固定の文は保存して再利用。取得中に期限が切れた・古いイベントは流さない。区間の時間を記録）"
 if out=$(node tests-b314-reflex-audio.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi

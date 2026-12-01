@@ -213,6 +213,9 @@ const M = [
   ['FW237', 'prompts.js', "  const isKanbe = character === 'Kanbe';", "  const isKanbe = character === 'Kanbe' || character === 'LunaJP';", 'lunain', 'LunaJPに官兵衛の方言を渡す（R-B314-17）'],
   ['FW238', 'irsdk-bridge/bridge.py', "                                   if _option_b.get('fuel_window_open') else '')),", "                                   if True else '')),", 'onestop', '入れる周が無いのに数値の無い窓の文を出す'],
   ['FW239', 'irsdk-bridge/bridge.py', "                                   if _option_b.get('fuel_window_open') else '')),", "                                   if False else '')),", 'onestop', '入れる周があるのに窓の文を落とす'],
+  ['FW240', 'irsdk-bridge/strategy_options.py', "                and fuel - average * (delay + 1 - done) < 0.0):", "                and False):", 'onestop', '届かない周のピットを確定案にする'],
+  ['FW241', 'irsdk-bridge/strategy_options.py', "        if (done is not None and action != 'fuel_save_extend'", "        if (done is not None", 'onestop', '燃料セーブ延長にも通常燃費の到達条件を当てる'],
+  ['FW242', 'irsdk-bridge/strategy_options.py', "                and fuel - average * (delay + 1 - done) < 0.0):", "                and fuel - average * (delay + 1 - done) < reserve):", 'onestop', '予備を使えば届く周まで届かない扱いにする'],
 ];
 let surv = 0;
 const ONLY = process.argv.slice(2);

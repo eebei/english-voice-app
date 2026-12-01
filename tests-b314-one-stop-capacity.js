@@ -71,9 +71,10 @@ const setLitres = text => { const m = text.match(/給油設定(\d+)リットル/
     ck('O8 基準案より前に入れる周がある時は、従来どおり窓の周と給油設定を話す', w.spoken.some(x => /Baseline: pit in \d+ laps, set \d+ liters\. Undercut window: pit in \d+ laps and set \d+ liters\. I will call it only after/.test(x.text)), w.spoken); }
   for (const [name, last] of Object.entries(TWO_STOPS)) {
     const r = await run(name, 'LunaJP');
-    const early = r.spoken.filter(x => x.lap <= last);
     const box = r.sent.some(m => m.type === 'radio' && m.trigger === 'strategy_plan_box_call');
-    ck(`T1 ${name}：1回の停止で入らない距離では、燃料が持つ間（${last}周目まで）に確定の停止案もBOXも出さない`, early.length === 0 && !box && r.errors.length === 0, { early, box, errors: r.errors.slice(0, 3) });
+    const decided = r.sent.filter(m => m.type === 'radio' && m.trigger === 'strategy_plan_decision').length;
+    const ran = Math.max(...r.sent.filter(m => m.type === 'telemetry_live').map(m => m.lap));
+    ck(`T1 ${name}：1回の停止で入らない距離では、燃料が持つ周（${last}周目）の後まで走らせても、確定の停止案もBOXも出さない`, ran > last && r.spoken.length === 0 && decided === 0 && !box && r.errors.length === 0, { spoken: r.spoken, decided, ran, box, errors: r.errors.slice(0, 3) });
   }
   console.log('\n=== b314 one stop capacity: ' + pass + ' passed, ' + fail + ' failed ===');
   fs.rmSync(tmp, { recursive: true, force: true });

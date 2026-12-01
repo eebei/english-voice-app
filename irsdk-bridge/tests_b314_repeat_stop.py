@@ -295,6 +295,20 @@ class Crossings(unittest.TestCase):
         self.assertEqual(plan_a(**unknown)['target_lap'], 19)
         self.assertTrue(plan_a(**unknown)['available'])
         self.assertFalse(plan_a(effective_capacity_l=59.8, **unknown)['available'])
+        # Two stops needed (41 laps x 2.9): on lap 21 with 2.0 L the pit entry is out of reach even
+        # with the reserve, so no confirmed stop is made there. With 3.0 L it is reached on the reserve.
+        late = dict(current_lap=21, avg_fuel_per_lap_l=2.9, crossings_to_finish=21)
+        short = plan_a(fuel_level_l=2.0 - 2.9 * 0.05, **late)
+        self.assertEqual((short['available'], short['reason'], short['target_lap']),
+                         (False, 'effective_capacity_insufficient', 21))
+        on_reserve = plan_a(fuel_level_l=3.0 - 2.9 * 0.05, **late)
+        self.assertEqual((on_reserve['available'], on_reserve['target_lap']), (True, 21))
+        # The fuel-save extension (Plan C) assumes the saving that reaches that lap.
+        plan_c = post_stop.so.build_initial_plans(
+            snapshot_id='x', current_lap=1, fuel_level_l=60.0 - 2.9 * 0.05, avg_fuel_per_lap_l=2.9,
+            clean_laps_sampled=5, crossings_to_finish=41, effective_capacity_l=60.0,
+            lap_dist_pct=0.05)['plan_c']
+        self.assertEqual((plan_c['fuel_feasible'], plan_c['target_lap']), (True, 21))
 
     def test_pit_window_reach_counts_the_target_lap(self):
         # 3 laps to the target, 2.9 L/lap, 20 % done: the end of the target lap needs 2.9 x 3.8 = 11.02 L
