@@ -52,5 +52,10 @@ check('#4 やめると言い切った意思は聞き返さず受ける', retire?
 for (const t of ['リタイアする？', 'リタイアしたくないんだよ', '前の車がリタイアするかな', 'あいつリタイアするよ'])
   check(`#4 迷い・打ち消し・他車の話は受理しない：${t}`, local(t)?.intent !== 'retire_ack', local(t));
 
+const rain = local('るな、レイン タイヤに交換して。');
+check('#1 タイヤ交換の頼みは端末内で、できないことと手順を答える', rain?.intent === 'pit_service_request_unsupported' && /ブラックボックス/.test(rain.reply), rain);
+for (const t of ['タイヤ交換した方がいい？', 'ドライバー交代にして', 'タイヤの温度はどう？'])
+  check(`#1 相談や別の頼みは取らない：${t}`, local(t)?.intent !== 'pit_service_request_unsupported', local(t));
+
 console.log(`\n=== b315 monza cards: ${pass} passed, ${fail} failed ===`);
 process.exit(fail ? 1 : 0);

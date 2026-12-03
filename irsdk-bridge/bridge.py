@@ -650,6 +650,7 @@ PRIORITY = {
     'initial_strategy_plans': 3,
     'strategy_plan_decision': 2,
     'strategy_plan_box_call': 1,
+    'repeat_stop_withdrawn': 2,
     # P3 戦略
     'first_lap': 3,
     'catchup': 3, 'defend': 3, 'battle': 3,
@@ -1863,6 +1864,51 @@ def hold_repeat_fuel_stop(*, pit_events_store, requirement, race_instance_id, se
     reachable = fuel_strategy_mod.repeat_stop_not_required(
         fuel_level_l, avg_fuel_per_lap_l, crossings, crossings_upper, lap_dist_pct)
     return 'short' if reachable is False else reachable
+
+
+# 315：給油後に自動で登録した再停止案は、確定した周回数の上側でも節約なしで届く状態がこの秒数続いたら取り下げる。
+REPEAT_STOP_WITHDRAW_S = 10.0
+
+
+def repeat_stop_withdrawable(record, *, pit_events_store, requirement, race_instance_id, session_num,
+                             driver_pit_sequence, fuel_level_l, avg_fuel_per_lap_l, crossings, crossings_upper,
+                             lap_dist_pct, multi_stop, confirmed_counts):
+    """True only for a stop plan nobody agreed to, made after the last refuel, that is clearly not needed.
+
+    Driver-agreed, driver-targeted, reference, required-refuel and multi-stop plans are never withdrawn.
+    The margin is one further reserve beyond reaching the flag on the upper count without saving.
+    """
+    if record is None or not confirmed_counts or multi_stop is True or count_refuels(pit_events_store) < 1:
+        return False
+    if record.registered_driver_pit_sequence != driver_pit_sequence:
+        return False
+    agreed = record.phase == 'active' and record.registered_phase == 'awaiting_driver'
+    if agreed or fuel_reference_mod.reference_of(record) is not None:
+        return False
+    if (isinstance(requirement, dict) and requirement.get('race_instance_id') == race_instance_id
+            and requirement.get('session_num') == session_num
+            and isinstance(requirement.get('refuels_required'), int)
+            and count_refuels(pit_events_store) < requirement['refuels_required']):
+        return False
+    values = (fuel_level_l, avg_fuel_per_lap_l, lap_dist_pct)
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in values) or avg_fuel_per_lap_l <= 0:
+        return False
+    if not isinstance(crossings, int) or crossings < 1:
+        return False
+    upper = crossings_upper if isinstance(crossings_upper, int) and crossings_upper > crossings else crossings
+    spare = fuel_level_l - avg_fuel_per_lap_l * (upper - lap_dist_pct)
+    return spare >= max(1.0, 0.3 * avg_fuel_per_lap_l)
+
+
+def step_repeat_stop_withdrawal(since, decision_id, withdrawable, session_time_s):
+    """since = (decision_id, first session time) or None. Returns (since, withdraw_now)."""
+    if not withdrawable or not isinstance(session_time_s, (int, float)):
+        return None, False
+    if since is None or since[0] != decision_id or session_time_s < since[1]:
+        return (decision_id, session_time_s), False
+    if session_time_s - since[1] < REPEAT_STOP_WITHDRAW_S:
+        return since, False
+    return None, True
 
 
 # **保留中**の再停止は、'short' がこの秒数（session time）続いて初めて解除する。S/F直後に周内位置だけ先に戻り、
@@ -4145,6 +4191,7 @@ def poll_iracing():
     strategy_options_decision_sent = False
     strategy_options_box_call_sent = False
     _repeat_stop_gate = (False, None)  # R-B314-4: (給油後の再停止Planを保留中, 不足を確認し始めた時刻)
+    _repeat_stop_withdraw_since = None  # 315: (取下げ候補のdecision_id, 要らないと確認し始めた時刻)
     latest_endurance_plan = None
     driving_style_aggregator = driving_style_mod.DrivingStyleAggregator()
     pit_entry_announced_stop = False  # SDK接近境界で先行通知済みか（1ストップ1回）
@@ -6413,6 +6460,9 @@ def poll_iracing():
                     fuel_strategy=fuel_strategy, timed_evaluation=_timed_final_eval, current_lap=lap)
                 if _eval_central is not None:
                     fuel_strategy['crossings_upper'] = _eval_upper
+                    # 315（Monza 12/3）：リーダー基準が無い時間帯も、給油直後の結論は暫定の周回数で伝える（画面側は給油後の一言だけに使う）。
+                    if not isinstance(fuel_strategy.get('estimated_crossings_to_finish'), int):
+                        fuel_strategy['provisional_crossings'] = [_eval_central, _eval_upper]
                     fuel_strategy['amount_reserve_l'] = fuel_strategy_mod.stop_reserve_l(
                         fuel_strategy.get('avg_fuel_per_lap'), _eval_central, _eval_upper)
 
@@ -9376,6 +9426,51 @@ def poll_iracing():
                     log('REPEAT STOP RELEASED: recalculate from current fuel')
             else:
                 _repeat_stop_gate = (False, None)
+            # 315（Monza 12/3）：給油後に登録した再停止案が、実残量では要らないと確定したら取り下げて伝える。
+            _withdraw_record = (plan_lifecycle_mod.active_plan_view(_race_strategy_state)
+                                if _race_strategy_state is not None else None)
+            _withdraw_ok = False
+            if (_withdraw_record is not None and is_race_session and onTrack and not onPit
+                    and not _plan_gate_reason and not _driver_target_constraint):
+                _w_central, _w_upper = repeat_stop_crossings(
+                    is_time_race=_is_time_race, lap_crossings=(_milestone_laps, _lap_finish_upper),
+                    fuel_strategy=_fuel_strategy_live, timed_evaluation=_timed_final_eval,
+                    current_lap=lap)
+                _withdraw_ok = repeat_stop_withdrawable(
+                    _withdraw_record, pit_events_store=_driver_pit_event_store,
+                    requirement=_driver_refuel_requirement,
+                    race_instance_id=_race_facts_snapshot.get('race_instance_id'), session_num=cur_snum,
+                    driver_pit_sequence=driver_pit_sequence, fuel_level_l=fuel,
+                    avg_fuel_per_lap_l=(_fuel_strategy_live or {}).get('avg_fuel_per_lap'),
+                    crossings=_w_central, crossings_upper=_w_upper,
+                    lap_dist_pct=(_wo008_inputs or {}).get('lap_dist_pct'),
+                    multi_stop=(latest_endurance_plan or {}).get('multi_stop'),
+                    confirmed_counts=(not _is_time_race or isinstance(
+                        (_fuel_strategy_live or {}).get('estimated_crossings_to_finish'), int)))
+            _repeat_stop_withdraw_since, _withdraw_now = step_repeat_stop_withdrawal(
+                _repeat_stop_withdraw_since,
+                _withdraw_record.decision_id if _withdraw_record is not None else None, _withdraw_ok,
+                ((_race_facts_snapshot or {}).get('source_frame') or {}).get('session_time_s'))
+            if _withdraw_now:
+                _race_strategy_state, _withdraw_outcome = plan_lifecycle_mod.cancel_plan(
+                    _race_strategy_state, decision_id=_withdraw_record.decision_id,
+                    reason='post_refuel_reaches_without_stop')
+                log('REPEAT STOP WITHDRAWN: decision_id=%s status=%s fuel=%.2f crossings=%s upper=%s'
+                    % (_withdraw_record.decision_id, _withdraw_outcome.status, fuel, _w_central, _w_upper))
+                if _withdraw_outcome.status == 'cancelled':
+                    active_decision_id = None
+                    active_decision_plan = None
+                    _session_race_state = session_race_state_mod.clear_active_plan(_session_race_state)
+                    pending_strategy_proposal = None
+                    strategy_options_proposal_sent = False
+                    strategy_proposal_delivery_state = None
+                    strategy_options_box_call_sent = False
+                    strategy_options_decision_sent = True   # 同じ給油の後に、要らないと分かった案を作り直さない
+                    _repeat_stop_gate = (True, None)
+                    _publish_or_stage({
+                        'type': 'radio', 'trigger': 'repeat_stop_withdrawn',
+                        'decision_id': _withdraw_record.decision_id,
+                        'message': 'The fuel on board now reaches the finish. The extra stop plan is withdrawn.'})
             if (not _plan_gate_reason and not _driver_target_constraint and not any(fuel_reference_mod.reference_of(r) for r in _race_strategy_state.plan_records.values() if r.phase in ('active','awaiting_driver')) and isinstance(strategy_options, dict)
                     and strategy_options.get('available')
                     and not _gate_block

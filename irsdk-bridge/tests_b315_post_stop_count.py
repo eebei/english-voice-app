@@ -87,6 +87,18 @@ class Replay(unittest.TestCase):
         self.assertEqual(r.by_trigger('strategy_plan_box_call'), [])
         self.assertTrue(r.logs_containing('REPEAT STOP HELD:'))
 
+    def test_provisional_counts_are_published_while_the_leader_is_lost(self):
+        live = [m for m in lost_leader_race(10.0).broadcasts if isinstance(m, dict) and m.get('type') == 'telemetry_live']
+        after = [m for m in live if m.get('lap') == 16 and m.get('on_pit_road') is False]
+        self.assertTrue(after)
+        for m in after:
+            fs_ = m.get('fuel_strategy') or {}
+            self.assertIsNone(fs_.get('estimated_crossings_to_finish'), 'premise: no leader reference')
+            central, upper = fs_['provisional_crossings']
+            self.assertEqual(central + 1, upper)
+        later = [m for m in live if m.get('lap') == 19]
+        self.assertIsNone((later[-1].get('fuel_strategy') or {}).get('provisional_crossings'), 'confirmed counts replace it')
+
     def test_a_car_that_cannot_reach_is_still_planned(self):
         r = lost_leader_race(6.0)
         plans = rs.post_stop.post(r)

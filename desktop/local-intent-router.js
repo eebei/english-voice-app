@@ -1388,6 +1388,11 @@
     // of a long conversation history, where Build 279 replayed an unrelated
     // old Turn-1 briefing.  Questions and operational requests still fall
     // through to the deterministic cards / conversational engineer.
+    // タイヤ等のピット作業を「変えて」と頼まれた時は、操作できないことと手順を端末内で答える（AIの空応答で接続エラーにしない）。
+    if (/(?:(?:タイヤ|レイン|ウェット|ドライ(?!バー|ブ)|ティアオフ|ファストリペア|ファスト\s*リペア).{0,14}(?:交換して|交換にして|替えて|変えて|にして|付けて|つけて|外して|はずして))|\b(?:change|switch|put on|fit)\b.{0,16}\b(?:tyres?|tires?|wets?|slicks|tear[- ]?off)\b/i.test(text)
+        && !/[?？]|どう|べき|かな|運転|走り|言い方|音量|\bshould\b/i.test(text)) {
+      return answer('pit_service_request_unsupported', isJP(lang) ? '了解。ただ今の版は音声でピット設定を変えられない。ブラックボックスのタイヤ画面で切り替えて。' : 'Copy, but this version cannot change pit settings by voice. Set it on the tyre black box.');
+    }
     // 本人がやめると言い切った時は受ける。迷い・質問・打ち消しは会話へ。
     if (live && /race/i.test(String(live.session_type||'')) && !/[?？]|かな|べき|どう|しない|したくない|させない|相手|あいつ|他の車/.test(text)
         && /(?:リタイア|リタイヤ|棄権)(?:する|しよう|します|するわ|するで|するよ|だ)|(?:このレース|レース).{0,6}(?:諦め|あきらめ|捨て)(?:よう|る)|\b(?:i(?:'m| am) retiring|let'?s retire)\b/i.test(text)) {
