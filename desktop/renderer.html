@@ -733,6 +733,7 @@ h2.sec-title{font-size:clamp(28px,4vw,42px);font-weight:800;line-height:1.1;marg
 <script src="debrief-outcome.js"></script>
 <script src="gap-freshness.js"></script>
 <script src="luna-self-memory.js"></script>
+<script src="symptom-memory.js"></script>
 <script src="driving-style-v1.js"></script>
 <script src="team-plan.js"></script>
 <script src="relative-pace.js"></script>
@@ -2826,6 +2827,91 @@ function handleLunaSelfMemoryInput(text){
   return isJP?'訂正として記録した。同じ指摘がもう一度あれば、適用前に確認する。':'I recorded that correction. If it happens again, I will confirm it before applying it.';
 }
 
+// ── 315：給油後の症状を覚えて、次のレースの給油後に一度だけ思い出させる ─────────
+const SYMPTOM_MEMORY_KEY='pw_symptom_memory_v1';
+const SYMPTOM_FOCUS_MS=10*60*1000;
+const symptomState={race:'',laps:[],preStopBestS:null,postLaps:[],offTrackLaps:new Set(),pit:null,recallDone:0,focus:null};
+function symptomStore(){try{const rows=JSON.parse(localStorage.getItem(SYMPTOM_MEMORY_KEY)||'[]');return Array.isArray(rows)?rows:[];}catch{return [];}}
+function saveSymptomStore(rows){try{localStorage.setItem(SYMPTOM_MEMORY_KEY,JSON.stringify(rows||[]));return true;}catch{return false;}}
+function symptomIdentity(){
+  const id=currentMemoryIdentity();
+  return {ownerRef:id.ownerRef,custId:id.custId,track:id.track,car:id.car,seriesId:id.seriesId,setupFingerprint:id.setupFingerprint,
+    raceInstanceId:id.currentRaceInstanceId,trackTempC:id.trackTempC,wetnessCode:Number(lastTelemetry?.weather?.track_wetness_code)||null};
+}
+function syncSymptomRace(race){
+  if(!race||symptomState.race===race) return;
+  Object.assign(symptomState,{race,laps:[],preStopBestS:null,postLaps:[],offTrackLaps:new Set(),pit:null,recallDone:0,focus:null});
+}
+function noteSymptomLap(data){
+  if(!data||(data.trigger!=='lap_time'&&data.trigger!=='personal_best')) return;
+  const s=Number(data.time_seconds); if(!(s>0)) return;
+  syncSymptomRace(lastTelemetry?.race_instance_id);
+  if(!symptomState.pit) symptomState.laps.push(s);
+  else if(symptomState.postLaps.length<3) symptomState.postLaps.push(s);
+}
+function noteSymptomPit(live,gained){
+  syncSymptomRace(live?.race_instance_id);
+  symptomState.preStopBestS=symptomState.laps.length?Math.min(...symptomState.laps):symptomState.preStopBestS;
+  symptomState.laps=[];symptomState.postLaps=[];symptomState.offTrackLaps=new Set();
+  symptomState.pit={completion:ownPitObserver.completions,exitLap:Number.isFinite(Number(live?.lap))?Number(live.lap):null,addedL:Number.isFinite(gained)?gained:null,memoryId:null};
+}
+function handleSymptomMemoryInput(text){
+  const layer=window.PitwallSymptomMemory;
+  if(!layer) return null;
+  syncSymptomRace(lastTelemetry?.race_instance_id);
+  const jp=isJapaneseEngineer(),now=Date.now(),focus=symptomState.focus;
+  const change=layer.amendment(text);
+  const named=/症状の(?:記録|記憶)|前回の(?:アンダー|オーバー|コースアウト|症状)/.test(text);
+  if(change&&(named||focus&&now-focus.at<=SYMPTOM_FOCUS_MS&&(change.type!=='not_reproduced'||focus.kind==='recall'))){
+    const identity=symptomIdentity();
+    const target=focus?.memoryId||layer.recall(symptomStore(),identity,now)?.record.memory_id;
+    if(!target) return named?(jp?'該当する症状の記録は無い。':'There is no matching symptom record.'):null;
+    const out=layer.amend(symptomStore(),target,change,identity.raceInstanceId,now);
+    if(!out.record) return null;
+    if(!saveSymptomStore(out.store)) return jp?'記録を書き換えられなかった。':'I could not update the record.';
+    invalidateQueuedSpeech(['symptom_caution'],'symptom_'+out.reason);
+    diagnosticLog('SYMPTOM_MEMORY',JSON.stringify({phase:'amend',memory_id:target,change:out.reason,retired:out.record.retired===true}));
+    if(change.type==='delete'){symptomState.focus=null;return jp?'その症状の記録を消した。次からは言わない。':'I deleted that symptom record and will not bring it up again.';}
+    if(change.type==='count') return change.count===null?(jp?'回数は未確定に直した。':'I marked the count as unconfirmed.'):(jp?`回数を${change.count}回に直した。`:`I corrected the count to ${change.count}.`);
+    if(change.type==='cause') return jp?'原因の見立てを直した。確定にはしない。':'I updated your suspected cause. It stays unconfirmed.';
+    return jp?'今回は出なかったと残した。':'I noted that it did not come back this time.';
+  }
+  const pit=symptomState.pit;
+  const report=layer.reportFromDriver(text,pit?{completions:pit.completion,exitLap:pit.exitLap,lap:Number(lastTelemetry?.lap)}:null);
+  if(!report) return null;
+  const out=layer.record(symptomStore(),report,symptomIdentity(),{...pit,preStopBestS:symptomState.preStopBestS},now);
+  if(out.record&&saveSymptomStore(layer.observe(out.store,out.record.memory_id,{postStopLapsS:symptomState.postLaps.slice(),offTrackLapsAfterStop:symptomState.offTrackLaps.size}))){
+    pit.memoryId=out.record.memory_id;symptomState.focus={memoryId:out.record.memory_id,at:now,kind:'report'};
+  }
+  diagnosticLog('SYMPTOM_MEMORY',JSON.stringify({phase:'record',reason:out.reason,memory_id:out.record?.memory_id||null,kinds:report.kinds}));
+  return null;   // 返答は通常の会話が行う。記録は黙って残す。
+}
+function maybeSymptomCaution(live){
+  const layer=window.PitwallSymptomMemory,pit=symptomState.pit;
+  if(!layer||!live) return;
+  if(pit&&live.off_track_this_lap===true&&Number.isFinite(Number(live.lap))) symptomState.offTrackLaps.add(Number(live.lap));
+  if(pit?.memoryId&&symptomState.postLaps.length) {
+    const key=pit.memoryId+'|'+symptomState.postLaps.length+'|'+symptomState.offTrackLaps.size;
+    if(pit.observedKey!==key){pit.observedKey=key;saveSymptomStore(layer.observe(symptomStore(),pit.memoryId,{postStopLapsS:symptomState.postLaps.slice(),offTrackLapsAfterStop:symptomState.offTrackLaps.size}));}
+  }
+  if(!pit||symptomState.recallDone===pit.completion) return;
+  if(selMode!=='race'||live.on_pit_road!==false||live.on_track!==true||isSessionEndingLifecycle()||spontaneousMuted()) return;
+  // 退出した周（アウトラップ）を過ぎたら、後から言わない。
+  const lap=Number(live.lap);
+  if(!(Number.isFinite(lap)&&pit.exitLap!==null&&lap<=pit.exitLap+1)){symptomState.recallDone=pit.completion;return;}
+  if(postPitFuel.announcedFor!==postPitFuel.pendingFor) return;   // 給油直後の燃料の一言が先
+  symptomState.recallDone=pit.completion;
+  const found=layer.recall(symptomStore(),symptomIdentity(),Date.now());
+  if(!found) return;
+  const line=layer.cautionLine(found,isJapaneseEngineer()?'jp':'en'),race=symptomState.race,id=found.record.memory_id;
+  addMsg('ai',line);pushMsg({role:'assistant',content:line});
+  symptomState.focus={memoryId:id,at:Date.now(),kind:'recall'};
+  speak(line,{prio:SPEAK_PRIO.P3_STRATEGY,kind:'symptom_caution',dedupeKey:'symptom|'+race+'|'+pit.completion,
+    precheck:()=>!!lastTelemetry&&lastTelemetry.race_instance_id===race&&lastTelemetry.on_pit_road!==true&&Number(lastTelemetry.lap)<=pit.exitLap+1
+      &&symptomStore().some(r=>r.memory_id===id&&!r.deleted&&!r.retired)});
+  diagnosticLog('SYMPTOM_MEMORY',JSON.stringify({phase:'caution',memory_id:id,differences:found.differences,lap}));
+}
+
 // ── Send message ──
 // The displayed suggestions use the router's own catalog and the ordinary
 // composer/send path. Selecting a question is never consent to a pit action.
@@ -3101,6 +3187,13 @@ async function sendMsg(inputSource, entry){
     const reply=isJapaneseEngineer()?(accepted?'了解。有効だった助言だけを次回条件へ残した。':'了解。この助言は次回へ残さない。'):(accepted?'Understood. I kept only the confirmed advice for next time.':'Understood. I will not carry this advice forward.');
     diagnosticLog('DRIVING_STYLE_CONFIRM',JSON.stringify({accepted,reason:out.reason}));
     addMsg('ai',reply);pushMsg({role:'assistant',content:reply});speak(reply,{prio:SPEAK_PRIO.P2_PROCEDURE,kind:'driving_style_confirmation'});return;
+  }
+  const symptomReply=activeMemoryBrainTurn?.historicalRequest||typeof handleSymptomMemoryInput!=='function'?null:handleSymptomMemoryInput(text);
+  if(symptomReply){
+    usageCount(inputSource==='ptt'?'ptt':'typed');
+    addMsg('ai',symptomReply);pushMsg({role:'assistant',content:symptomReply});
+    speak(symptomReply,{prio:SPEAK_PRIO.P2_PROCEDURE,kind:'symptom_memory_reply',dedupeKey:'symptom_reply|'+symptomReply});
+    return;
   }
   const selfMemoryReply=priorityDriverIntent||activeMemoryBrainTurn?.historicalRequest?null:handleLunaSelfMemoryInput(text);
   if(selfMemoryReply){
@@ -7207,6 +7300,7 @@ function injectRadio(data){
   }
   if(data.trigger==='strategy_plan_box_call'){ handleStrategyPlanBoxCall(data); return; }
   if(selMode!=='race') return;
+  if(typeof noteSymptomLap==='function') noteSymptomLap(data);
   if(data.trigger==='pit_exit') return;  // limiter_off直後の重複コールは全キャラクターで廃止
   // ★2026-08-30 修正2：反射系は共通モデルへ正規化し、発話直前に
   //   「期限内か」「より新しい同種イベントが来ていないか」「訂正で保留中でないか」を
@@ -11399,6 +11493,7 @@ function onOwnPitCompleted(live,gained){
     'initial_strategy_plans','strategy_plan_decision','strategy_plan_box_call','bridge_strategy_proposal','canonical_strategy_briefing','fuel_strategy_warning','fuel_warning','fuel_margin_hold','fuel_strategy_safe'],'own_pit_completed');
   diagnosticLog('OWN_PIT_COMPLETED','n='+ownPitObserver.completions+' lap='+ownPitObserver.lastCompletedLap+' refuel_l='+(Number.isFinite(gained)?gained.toFixed(1):'-')+' fuel='+(Number.isFinite(Number(live.fuel))?Number(live.fuel).toFixed(1):'-')+' queued_dropped='+dropped);
   if(fuelWindowWatch.armed) releaseFuelWindowWatch('pit_completed');
+  if(typeof noteSymptomPit==='function') noteSymptomPit(live,gained);
   // 旧い比較・提案を失効：次のLapまで古い「入る周」の提案を出さない。新しい計算は次のtelemetryで残量から出す。
   undercutState.proposalKey=null;undercutState.proposalLapKey='pit_completed|'+ownPitObserver.completions;
   pitCompareState.packet=null;pitCompareState.lapKey='';
@@ -11556,6 +11651,7 @@ function maybeDeliverFuelWindowWatch(live){
   maybeForecastFuelWindow(live,_newLap);
   maybePostPitFuelUpdate(live);
   maybeSaveProgress(live,_newLap);
+  if(typeof maybeSymptomCaution==='function') maybeSymptomCaution(live);
   const selfFuelGuard=currentStrategyPlaybook()?.evidence?.luna_self_memory_tags?.includes('fuel_window_proactive')===true;
   if(selfFuelGuard&&!fuelWindowWatch.armed&&!fuelWindowWatch.announced&&!fuelWindowWatch.cancelled&&live&&live.race_instance_id){
     fuelWindowWatch={armed:true,sessionKey:String(lastSessionNum??''),raceKey:fuelWindowRaceKey(live),pitCompletions:ownPitObserver.completions,armedAt:Date.now(),announced:false,delivery:{state:'idle',attempts:0}};
