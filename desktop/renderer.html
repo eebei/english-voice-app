@@ -2516,6 +2516,18 @@ function staleRecoveryNoteStart(inputSource,memoryStatus,callOpts){
     _staleRecovery.inputSource=inputSource; _staleRecovery.memoryStatus=memoryStatus||'';
   }catch(e){}
 }
+// 前後の車について聞かれていた時だけ、話す瞬間の前後差を添える（相談への判断は作らない）。
+function staleRecoveryGapNow(){
+  try{
+    const asked=[...(typeof messages!=='undefined'?messages:[])].reverse().find(m=>m&&m.role==='user');
+    if(!/前の車|後ろの車|前車|後続|後ろ|前後|差|ギャップ|危な/.test(String(asked&&asked.content||''))) return '';
+    if(typeof lastTelemetryAt!=='undefined'&&Date.now()-Number(lastTelemetryAt||0)>5000) return '';   // 古い値は添えない
+    const a=Number(lastTelemetry&&lastTelemetry.gap_ahead),b=Number(lastTelemetry&&lastTelemetry.gap_behind),parts=[];
+    if(lastTelemetry&&lastTelemetry.gap_ahead!=null&&Number.isFinite(a)) parts.push('前'+Math.abs(a).toFixed(1)+'秒');
+    if(lastTelemetry&&lastTelemetry.gap_behind!=null&&Number.isFinite(b)) parts.push('後ろ'+Math.abs(b).toFixed(1)+'秒');
+    return parts.length?'今は'+parts.join('、')+'。':'';
+  }catch(e){return '';}
+}
 function staleRecoveryOnDiscard(){
   if(_staleRecovery.timer) return;
   const rsv={seq:_staleRecovery.seq,scope:_staleRecovery.scope,inputSource:_staleRecovery.inputSource,memoryStatus:_staleRecovery.memoryStatus};
@@ -2532,7 +2544,8 @@ function staleRecoveryOnDiscard(){
       if(why){ diagnosticLog('STRATEGY_PROJECTION','stale_recovery_cancelled reason='+why); return; }   // 旧質問・旧memoryStatusを再送しない
       if(isBusy){ _staleRecovery.timer=setTimeout(run,300); return; }
       if(_staleRecovery.tries>=1){
-        const msg=(typeof sel!=='undefined'&&sel==='LunaJP')?'数値が動いてて答えを出し切れなかった。もう一度聞いて。':'数値が更新され続けて答えを出せませんでした。もう一度聞いてください。';
+        const base=(typeof sel!=='undefined'&&sel==='LunaJP')?'数値が動いてて答えを出し切れなかった。もう一度聞いて。':'数値が更新され続けて答えを出せませんでした。もう一度聞いてください。';
+        const msg=base+staleRecoveryGapNow();
         addMsg('ai',msg);   // 画面表示と会話Boxへの記録（addMsgの既存経路）
         speak(msg,true);
         pushMsg({role:'assistant',content:msg});
@@ -6163,6 +6176,7 @@ function connectBridge(){
         if(data&&typeof data.cust_id==='number'){
           currentSessionCustId=data.cust_id;
         }
+        noteRaceInstance(lastTelemetry);
         observePitState(lastTelemetry);   // ★権威pit-state。radio の有無に依存しない
         qualifyPhaseOnTelemetry(data);   // ★設計§24.16：予選の準備／アタック／終了後。判定は生のtelemetry_live（lap/on_pit_road/on_track）で行う（canonicalの有無に依存しない）
         if(/race/i.test(String(lastSessionType||lastTelemetry.session_type||''))
@@ -11689,10 +11703,18 @@ function buildRaceHistoryContext(){
 // last_pit_event）だけが権威。この note は常に「前回完走セッション」の
 // 参考事実としてのみ提示する。
 // このレースを本人がゴールした保存結果（無ければnull）。本人finishでBridgeの完走summaryが保存される。
+// 315（Monza 12/3 #30）：完走後はlive値の race_instance_id が空になる。同じsessionで直前まで見えていたレースの完走記録を使う。
+let lastSeenRaceInstance=null;
+function noteRaceInstance(live){
+  if(live&&live.race_instance_id) lastSeenRaceInstance={race:live.race_instance_id,session:Number(live.session_num)};
+}
 function currentRaceFinishRecord(){
   try{
     if(!lastTelemetry||!window.PitwallSessionMemory?.currentRaceFinish) return null;
-    return window.PitwallSessionMemory.currentRaceFinish(loadRaceHistory(),currentMemoryIdentity(),Number(lastTelemetry.session_num));
+    noteRaceInstance(lastTelemetry);
+    const identity=currentMemoryIdentity(), session=Number(lastTelemetry.session_num);
+    if(!identity.currentRaceInstanceId&&lastSeenRaceInstance&&lastSeenRaceInstance.session===session) identity.currentRaceInstanceId=lastSeenRaceInstance.race;
+    return window.PitwallSessionMemory.currentRaceFinish(loadRaceHistory(),identity,session);
   }catch(e){return null;}
 }
 function withoutRacingFuel(live){

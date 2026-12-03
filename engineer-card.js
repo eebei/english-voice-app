@@ -598,6 +598,12 @@ function buildRejoin(live, lang) {
       ? `現在順位P${current || '不明'}。対象集団停止${stopped}/${total}台で条件はまだ未成立。事前のP${predicted || '不明'}は条件付き予測なので、現順位との一致判定はまだしない。`
       : `Current position P${current || 'unknown'}. The condition is not met: ${stopped}/${total} target cars have stopped. P${predicted || 'unknown'} remains conditional, so I will not grade it against the current position yet.`;
   }
+  // ピットロードにいる間は「今入ったら」の予測を話さない。本人はもう出る所。
+  if (live && live.on_pit_road === true) {
+    const now = position(live.class_pos ?? live.player_class_position);
+    return ja(lang) ? `今はピットロード。合流後の順位は本線に出てから確定する。${now ? `表示上は今P${now}。` : ''}`
+      : `You are on pit road. The rejoin position settles once you are back on track.${now ? ` Currently shown P${now}.` : ''}`;
+  }
   const f = live && live.pit_exit_forecast;
   const likely = position(f && f.likely && f.likely.position), best = position(f && f.best && f.best.position), worst = position(f && f.worst && f.worst.position);
   if (!(f && f.available && likely && best && worst)) return ja(lang) ? '復帰予測のライブデータが揃っていない。順位は出さない。' : 'Live rejoin data is incomplete; I will not give a position.';

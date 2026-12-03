@@ -35,12 +35,22 @@ const complaint = 'あとさ 後方から来る早い車の、そのギャップ
 check('#31 GAP報告への指摘を「確認できない」で打ち切らない', go(complaint) === null, go(complaint));
 check('前との差の質問は従来通り', topic('LUNA、前との差を教えて欲しい') === 'position_gap', topic('LUNA、前との差を教えて欲しい'));
 
+const exiting = go('さあ、ブレンドするよ。何番手か？', { ...race, on_pit_road: true, class_pos: 3, pit_exit_forecast: { available: true, likely: { position: 3 }, best: { position: 3 }, worst: { position: 3 } } });
+check('#21 ピットロードにいる本人へ「今入ったら」の順位を返さない', exiting?.card.topic === 'rejoin' && /ピットロード/.test(exiting.reply) && !/今入る/.test(exiting.reply), exiting);
+const onTrack = go('今入ったら復帰は何番手？', { ...race, on_pit_road: false, pit_exit_forecast: { available: true, likely: { position: 3 }, best: { position: 2 }, worst: { position: 5 } } });
+check('コース上の復帰予測は従来通り', /今入る物理復帰P3/.test(onTrack?.reply || ''), onTrack);
+
 // 画面側ルーター（読込はrendererと同じfile）。
 const router = require('./desktop/local-intent-router.js');
 const local = (text, extra = {}) => router.route({ text, lang: 'ja', live: race, ...extra });
 check('#23 画面側もアンダーの訴えを「落ち着いて」で終えない', local('なんだよ。これ アンダーばっか出やがって 本当に よ。この車。')?.intent !== 'race_comment_ack', local('なんだよ。これ アンダーばっか出やがって 本当に よ。この車。'));
 check('周りへの愚痴は従来通り', local('もうめちゃくちゃだな')?.intent === 'race_comment_ack', local('もうめちゃくちゃだな'));
 check('#27 画面側も振り返りを戦略比較にしない', !/^strategy_/.test(local(undercut)?.intent || ''), local(undercut));
+
+const retire = local('いや、もう このレース 諦めよう。リタイアするで 次のレースやろ。');
+check('#4 やめると言い切った意思は聞き返さず受ける', retire?.intent === 'retire_ack' && /安全にピット/.test(retire.reply), retire);
+for (const t of ['リタイアする？', 'リタイアしたくないんだよ', '前の車がリタイアするかな', 'あいつリタイアするよ'])
+  check(`#4 迷い・打ち消し・他車の話は受理しない：${t}`, local(t)?.intent !== 'retire_ack', local(t));
 
 console.log(`\n=== b315 monza cards: ${pass} passed, ${fail} failed ===`);
 process.exit(fail ? 1 : 0);

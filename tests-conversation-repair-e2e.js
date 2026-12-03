@@ -156,6 +156,15 @@ const lastAssistant = h => { const c = JSON.parse(h.ev('JSON.stringify(currentRa
     await h.sleep(1500); await finishAudio(h, 4);
     const sp17 = finals(h).slice(-3).join('');
     ck('11b 答え直しも失効する時は、無限に繰り返さず短い確認の一言を話して終える（質問全体を無言で捨てない）', /もう一度聞いて/.test(sp17) && h.diag(/stale_recovery_notice/).length >= 1 && !/問題ない/.test(sp17), { sp17, d: h.diag(/stale_recovery/) });
+    // Build 315（Monza 12/3 #18）：前の車を聞かれて答え直しも失効する時は、今の前後差を添える
+    h.ev("window.__stale=99; lastTelemetry={...lastTelemetry,gap_ahead:1.69,gap_behind:0.6}; lastTelemetryAt=Date.now()+60000;");
+    const qGapAsk = 'ちょっと相談、前の車との勝負どう仕掛ける';
+    srv.queueReply(qGapAsk, '仕掛けは焦らないでいい。');
+    srv.queueReply(qGapAsk, '仕掛けは焦らないでいい。');
+    await ask(h, qGapAsk);
+    await h.sleep(1500); await finishAudio(h, 4);
+    const spGapAsk = finals(h).slice(-3).join('');
+    ck('11c 前の車の相談が答え直しも失効した時は、聞き直しに今の前後差を添える', /もう一度聞いて。今は前1\.7秒、後ろ0\.6秒。/.test(spGapAsk), { spGapAsk, d: h.diag(/stale_rec|LOCAL_INTENT_ROUTE/).slice(-5) });
     // 失効の直後に新しい質問が始まったら、古い質問を答え直さない（新しい質問だけが答えられる）
     h.ev("window.__stale=1;");
     srv.queueReply('Aの質問', 'Aの答えは古い。');

@@ -1387,6 +1387,11 @@
     // of a long conversation history, where Build 279 replayed an unrelated
     // old Turn-1 briefing.  Questions and operational requests still fall
     // through to the deterministic cards / conversational engineer.
+    // 本人がやめると言い切った時は受ける。迷い・質問・打ち消しは会話へ。
+    if (live && /race/i.test(String(live.session_type||'')) && !/[?？]|かな|べき|どう|しない|したくない|させない|相手|あいつ|他の車/.test(text)
+        && /(?:リタイア|リタイヤ|棄権)(?:する|しよう|します|するわ|するで|するよ|だ)|(?:このレース|レース).{0,6}(?:諦め|あきらめ|捨て)(?:よう|る)|\b(?:i(?:'m| am) retiring|let'?s retire)\b/i.test(text)) {
+      return answer('retire_ack', isJP(lang) ? '了解、このレースはここまでにしよう。安全にピットへ戻って。次に切り替えよう。' : 'Copy, we stop here. Bring it back to the pits safely, then on to the next one.');
+    }
     if (!/[?？]/.test(text) && /(?:無事.{0,6}完走|完走.{0,6}目指|インシデント.{0,6}ゼロ|bring it home|finish clean)/i.test(text)) {
       return answer('race_goal_ack', isJP(lang) ? '了解。完走を優先しよう。' : 'Copy. Let us prioritise bringing it home.');
     }

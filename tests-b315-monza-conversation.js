@@ -64,6 +64,36 @@ async function turn(prior, text) {
   check('#10 予選中の次の決勝の質問は決勝の長さで答える', /決勝は45分/.test(quali) && !/今は周回レース/.test(quali), quali);
   q.dom.window.close();
 
+  // #30：完走後に race_instance_id が空になっても、同じsessionの完走記録で振り返る。
+  const f = H.boot({ chat: () => ({ text: 'クラスP5、総合P13。次は進入で欲張らないようにしよう。' }) });
+  await f.sleep(300);
+  f.enterRace({ race: 'sub:3150', cust: 7, track: 'Autodromo Nazionale Monza', car: 'Mercedes-AMG GT3 2020' });
+  f.w.eval(`localStorage.setItem('pw_raceHistory',JSON.stringify([{raceRecordId:'r1',race_instance_id:'sub:3150',custId:7,cust_id:7,sessionNum:2,sessionType:'Race',track:'Autodromo Nazionale Monza',car:'Mercedes-AMG GT3 2020',recordedAt:new Date().toISOString(),finishClassPosition:5,totalLaps:21}]))`);
+  f.w.eval('currentRaceFinishRecord()');
+  f.set('lastTelemetry', { cust_id: 7, race_instance_id: null, session_num: 2 });
+  const found = f.w.eval('!!currentRaceFinishRecord()');
+  await f.say('のるな の？反省点はある？');
+  await f.sleep(300);
+  const review = f.diag(/\[LunaJP\]/).join('\n');
+  check('#30 完走後の反省相談を、確定結果ごと返す', found && /P5/.test(review) && /欲張らない/.test(review) && f.diag(/TELEMETRY_TRUTH_GATE/).length === 0, { found, review, gate: f.diag(/TELEMETRY_TRUTH_GATE/) });
+  f.set('lastTelemetry', { cust_id: 7, race_instance_id: null, session_num: 3 });
+  check('別のsessionへは完走記録を持ち越さない', f.w.eval('currentRaceFinishRecord()') === null);
+  f.w.eval(`localStorage.setItem('pw_raceHistory',JSON.stringify([{raceRecordId:'r2',race_instance_id:'sub:3150',custId:7,cust_id:7,sessionType:'Race',track:'Autodromo Nazionale Monza',car:'Mercedes-AMG GT3 2020',recordedAt:new Date().toISOString()}]))`);
+  f.set('lastTelemetry', { cust_id: 7, race_instance_id: null, session_num: 4 });
+  check('session番号の無い記録でも別sessionへは持ち越さない', f.w.eval('currentRaceFinishRecord()') === null);
+  // #18：答え直しも失効した時、前の車を聞かれていれば今の前後差を添える。
+  f.set('lastTelemetry', { cust_id: 7, race_instance_id: 'sub:3150', session_num: 2, gap_ahead: 1.69, gap_behind: 0.6 });
+  f.w.eval(`pushMsg({role:'user',content:'この周でピットインするよ。前の車危ない？'})`);
+  f.set('lastTelemetryAt', Date.now());
+  const gapNow = f.w.eval('staleRecoveryGapNow()');
+  check('#18 聞き直しに今の前後差を添える', gapNow === '今は前1.7秒、後ろ0.6秒。', gapNow);
+  f.set('lastTelemetryAt', Date.now() - 20000);
+  check('古い値は添えない', f.w.eval('staleRecoveryGapNow()') === '');
+  f.set('lastTelemetryAt', Date.now());
+  f.w.eval(`pushMsg({role:'user',content:'燃料どう？'})`);
+  check('前後の車を聞いていなければ添えない', f.w.eval('staleRecoveryGapNow()') === '');
+  f.dom.window.close();
+
   console.log(`\n=== b315 monza conversation: ${pass} passed, ${fail} failed ===`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });
