@@ -38,6 +38,7 @@ class Review(unittest.TestCase):
     def test_a_much_later_reply_is_not_attached(self):
         r = review.review([user('10:00:00', '燃料は足りる？'), said('10:05:00', 'u1', 'あと3周分ある。')])
         self.assertEqual(kinds(r['turns'][0]), ['unanswered'])
+        self.assertEqual(r['turns'][0]['answers'], [])
 
     def test_candidates(self):
         r = review.review([
