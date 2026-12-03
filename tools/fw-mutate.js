@@ -284,6 +284,8 @@ const M = [
   ['FW308', 'desktop/renderer.html', "  if(!pitVoiceEnabled()) return null;", "", 'pitvoice', '既定で有効にする'],
   ['FW309', 'desktop/renderer.html', "  if(answer===null){pitVoice.pending=null;return null;}", "  if(answer===null){return null;}", 'pitvoice', '別の話の後の「はい」で実行する'],
   ['FW310', 'irsdk-bridge/bridge.py', "    'pit_setting_result',\n    # 接続状態", "    # 接続状態", 'pitvoice', 'ガレージ中に結果を捨てる'],
+  ['FW311', 'desktop/rival-intent.js', "(前の車|前方の車|前の相手|前のやつ|前(?=は(?:いつ|そろそろ|まだ)))|", "(前の?車|前方|前の)|", 'rival', '過去の周やレースの話を前の車と読む'],
+  ['FW312', 'desktop/symptom-memory.js', "/(?:かな|かも)?[?？]\\s*$|かな[。]?$|なぜ|", "/なぜ|", 'symptom', '問いを症状の申告にする'],
 ];
 let surv = 0;
 const ONLY = process.argv.slice(2);

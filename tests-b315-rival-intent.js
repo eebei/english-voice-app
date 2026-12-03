@@ -58,8 +58,9 @@ function unit() {
   check('見えていない周を挟んだら、続けて詰まったと数えない', step2(7).rivals.find(r => r.no === '3').leaning === 'unknown');
   const q = M.question('後ろの車はいつピットに入りそう？');
   check('停止時期の質問を読む', q && q.side === 'behind');
-  for (const t of ['後ろが先に入ったらどうする', '燃料は足りる？', '今ピットに入るべき？', 'ピット出口はいつ入る？'])
+  for (const t of ['後ろが先に入ったらどうする', '燃料は足りる？', '今ピットに入るべき？', 'ピット出口はいつ入る？', 'この前のレースはいつピットに入った？', '前の周いつピットに入った？'])
     check(`別の質問は取らない：${t}`, M.question(t) === null);
+  check('前の車の質問は前の車として読む', M.question('前の車はいつピットに入る？')?.side === 'ahead' && M.question('前はそろそろピット入る？')?.side === 'ahead');
   const reply = M.answer([{ no: '4', side: 'behind', leaning: 'unknown', reasons: [] }, { no: '3', side: 'behind', leaning: 'early', reasons: [] }], { side: null, no: '3' }, 'jp');
   check('番号で聞かれた車を答え、確定でないと言う', /後ろの#3/.test(reply) && /早め/.test(reply) && /確定ではない/.test(reply) && !/[%％]/.test(reply), reply);
   check('見えていない車は推測しない', /言えない/.test(M.answer([], { side: 'ahead', no: null }, 'jp')));

@@ -25,7 +25,7 @@
     ['off_track', /コースアウト|飛び出し|スピン|spun|went off|off track/i],
   ];
   const NEGATED = /(?:アンダー|オーバー|滑り|コースアウト|スピン).{0,8}(?:ない|なくな|なかった|してない|出てない|直っ|大丈夫|治っ)|no (?:under|over)steer/i;
-  const NOT_A_REPORT = /なぜ|なんで|どうして|原因|何だった|もし|したら|どうなる|ならないように|気をつけ|why|what if/i;
+  const NOT_A_REPORT = /(?:かな|かも)?[?？]\s*$|かな[。]?$|なぜ|なんで|どうして|原因|何だった|もし|したら|どうなる|ならないように|気をつけ|why|what if/i;
   const AFTER_FUEL_WORDS = /(?:給油|ピット)(?:の|した|して)?(?:後|あと)|アウトラップ|after (?:the )?(?:stop|refuel|pit)/i;
   const OTHER_TIME = /前回|この前|昨日|last (?:time|race)/i;
 

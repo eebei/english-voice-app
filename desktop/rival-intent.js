@@ -87,7 +87,7 @@
     return jp ? who + 'の停止時期は、まだ手掛かりが無い。' : 'No clue yet on when ' + who + ' will stop.';
   }
 
-  const QUESTION = /(?:(後ろ|後続|後方|うしろ)|(前の?車|前方|前の)|[#＃]?(\d{1,3})\s*番).{0,16}(?:いつ|そろそろ|もうすぐ|まだ).{0,10}(?:入|ピット)|when (?:will|is) (?:the car )?(?:(behind)|(ahead)|(?:number |#)(\d{1,3})).{0,16}(?:pit|stop)/i;
+  const QUESTION = /(?:(後ろ|後続|後方|うしろ)|(前の車|前方の車|前の相手|前のやつ|前(?=は(?:いつ|そろそろ|まだ)))|[#＃]?(\d{1,3})\s*番).{0,16}(?:いつ|そろそろ|もうすぐ|まだ).{0,10}(?:入|ピット)|when (?:will|is) (?:the car )?(?:(behind)|(ahead)|(?:number |#)(\d{1,3})).{0,16}(?:pit|stop)/i;
 
   function question(text) {
     const m = String(text || '').match(QUESTION);

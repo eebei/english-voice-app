@@ -17,7 +17,7 @@ function unit() {
   const pit = { completions: 1, exitLap: 14, lap: 15 };
   const r = M.reportFromDriver('なんだよ。これ アンダーばっか出やがって 本当に よ。この車。', pit);
   check('給油直後の訴えを症状の申告として読む', r && r.kinds.join() === 'understeer' && r.strong && r.link === 'reported_within_laps_of_stop', r);
-  for (const text of ['あのアンダーとかあって何だったんだろう？', 'アンダーは出てない、大丈夫', 'アンダーカットされちゃったね', '前回はアンダーがひどかった', 'もしアンダーが出たらどうする', '燃料は足りる？'])
+  for (const text of ['あのアンダーとかあって何だったんだろう？', 'アンダーは出てない、大丈夫', 'アンダーカットされちゃったね', '前回はアンダーがひどかった', 'もしアンダーが出たらどうする', 'この路面は滑るかな', 'アンダー出る？', '燃料は足りる？'])
     check(`申告にしない：${text}`, M.reportFromDriver(text, pit) === null);
   check('給油していなければ記録しない', M.reportFromDriver('アンダーがひどい', { completions: 0, exitLap: null, lap: 3 }) === null);
   check('給油から離れた周の訴えは結び付けない', M.reportFromDriver('アンダーがひどい', { completions: 1, exitLap: 3, lap: 15 }) === null);
