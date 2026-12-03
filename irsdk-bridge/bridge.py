@@ -3413,6 +3413,8 @@ def parse_session_info(yaml_str):
                 result['track'] = line.split(':', 1)[1].strip()
             elif line.startswith('TrackDisplayName:'):
                 result['track_display'] = line.split(':', 1)[1].strip()
+            elif line.startswith('TrackConfigName:'):
+                result['track_layout'] = line.split(':', 1)[1].strip()
             elif line.startswith('EventType:'):
                 result['event_type'] = line.split(':', 1)[1].strip()
             elif line.startswith('SeriesID:'):
@@ -4160,6 +4162,7 @@ def poll_iracing():
     #   PITWALL_FIELD_LOG=0 で無効化できる。生成に失敗しても安全コールの経路には影響しない（None のまま走る）。
     field_pipeline = None
     field_stat_log_at = 0.0
+    field_files_logged = 0
     field_roster = field_snapshot_mod.RosterTracker(log=log)   # 名簿・race id・SessionNum印・更新番号を同じ解析1回分として持つ
     try:
         if os.environ.get('PITWALL_FIELD_LOG', '1') != '0':
@@ -4557,6 +4560,8 @@ def poll_iracing():
                     session_num_in_class = info.get('num_drivers', 0)
                     session_setup_fingerprint = info.get('setup_fingerprint') or ''
                     session_series_id = info.get('series_id')
+                    if field_pipeline is not None:
+                        field_pipeline.recorder.set_identity(field_snapshot_mod.log_identity(info, BUILD_VERSION))
                     session_effective_fuel_capacity_l = session_fuel_capacity_l(info)
                     session_info_sent = True
                     # ── 本当に新しいセッションの時だけ：briefing送信＋状態リセット ──
@@ -5929,6 +5934,10 @@ def poll_iracing():
                     roster=_fr['roster'], roster_session_num=_fr['roster_session_num'], roster_update=_fr['roster_update'],
                     roster_confirmed=_fr['confirmed'], player_idx=player_car_idx,
                     send=_publish_or_stage)
+                # このデバッグログと全車記録ファイルを後から対応付けられるよう、開いたファイル名を残す。
+                for _field_name in field_pipeline.recorder.files[field_files_logged:]:
+                    log("FIELD LOG: file=%s" % _field_name)
+                    field_files_logged += 1
                 # 60秒ごとに記録の健全性を既存のデバッグログへ1行（書込み失敗・間引き・キュー溢れ・停止を後から読めるように）
                 if time.time() - field_stat_log_at >= 60.0:
                     field_stat_log_at = time.time()

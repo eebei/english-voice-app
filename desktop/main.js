@@ -122,6 +122,7 @@ function ipcDiagnosticsSetup() {
           names.slice(-40).map(n => { let sz = -1; try { sz = fs.statSync(path.join(fdir, n)).size; } catch (_) {} return n + ' ' + sz + 'B'; }).join('\n') + '\n';
       } catch (e) { fieldSection = '\n=== FIELD LOGS unavailable ===\n'; }
       observabilitySection += fieldSection;   // 既存の書出し行は変えない（WO019 K23 anchor）
+      observabilitySection += fieldRunSection(fieldLogDir(), fieldLogStamp());
       fs.writeFileSync(destination, header + redactDiagnosticText(raw) + redactDiagnosticText(observabilitySection));
       try { shell.showItemInFolder(destination); } catch (_) {}
       log('diagnostic package exported: ' + destination);
@@ -303,6 +304,13 @@ function registerOverlayShortcuts() {
 // U1：全車snapshot記録の保存先。Desktopのログと同じ場所（デスクトップ）の専用フォルダ＋起動ごとのstamp。
 //   フォルダ名・stampは固定規則（診断エクスポートが同じ規則で一覧する）。容量上限・ローテーションはBridge側(field_snapshot.py)。
 function fieldLogDir() { return path.join(app.getPath('desktop'), 'OMORAY-field-logs'); }
+// このデバッグログと同じ起動の全車記録を並べる（ファイル名の起動時刻が同じもの）。
+function fieldRunSection(dir, stamp) {
+  if (!stamp) return '';
+  let names = [];
+  try { names = fs.readdirSync(dir).filter(n => n.startsWith('OMORAY-field-' + stamp + '-') && n.endsWith('.jsonl')).sort(); } catch (_) {}
+  return 'debug log OMORAY-bridge-debug-' + stamp + '.log -> field logs of this run=' + names.length + '\n' + names.map(n => '  ' + n).join('\n') + (names.length ? '\n' : '');
+}
 function fieldLogStamp() { return (LOG_FILE.match(/OMORAY-bridge-debug-(.+)\.log$/) || [])[1] || ''; }
 function bridgeEnv() {
   const env = Object.assign({}, process.env);

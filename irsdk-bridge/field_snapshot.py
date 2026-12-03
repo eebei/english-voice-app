@@ -17,6 +17,7 @@
 import json
 import os
 import queue
+import re
 import threading
 import time
 
@@ -306,6 +307,58 @@ class RosterTracker:
         return {'roster': self.roster, 'race_id': self.race_id, 'roster_session_num': self.session, 'roster_update': self.update, 'confirmed': confirmed}
 
 
+# 315 ログ識別：ファイル名と header で、どのレースの記録かを開かずに分かるようにする（日付は先頭のまま）。
+IDENTITY_KEYS = ('track', 'track_layout', 'series_id', 'season_id', 'race_week', 'sub_session_id', 'event_type', 'build')
+LABEL_MAX = 80
+_BAD_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f\s]+')
+
+
+def log_identity(info, build):
+    """SessionInfo から識別に使う値だけを取る（個人名は入れない）。SDKに公式シリーズ名は無いので作らない。"""
+    info = info if isinstance(info, dict) else {}
+    return {'track': info.get('track_display') or info.get('track') or None,
+            'track_layout': info.get('track_layout') or None,
+            'series_id': info.get('series_id'), 'season_id': info.get('season_id'),
+            'race_week': info.get('race_week'), 'sub_session_id': info.get('sub_session_id'),
+            'event_type': info.get('event_type') or None, 'build': build}
+
+
+def _positive(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def identity_label(identity, race_instance_id, session_num):
+    """ファイル名用の短い識別子。識別できない間は ''（仮のまま・推測しない）。"""
+    if not isinstance(identity, dict) or not identity.get('track') or not isinstance(session_num, int):
+        return ''
+    def clean(text):
+        return _BAD_NAME.sub('_', str(text)).strip('._-')
+    track = clean(identity['track'])
+    if identity.get('track_layout'):
+        track += '_' + clean(identity['track_layout'])
+    series = 'series%d' % identity['series_id'] if _positive(identity.get('series_id')) else 'seriesNA'
+    # レースIDは記録行そのものの値を優先する（SessionInfoの更新が遅れても前のレースの番号を付けない）。
+    matched = re.fullmatch(r'sub:(\d+)', str(race_instance_id or ''))
+    if matched:
+        race = 'sub' + matched.group(1)
+    elif race_instance_id:
+        race = clean(race_instance_id)[-24:]
+    elif _positive(identity.get('sub_session_id')):
+        race = 'sub%d' % identity['sub_session_id']
+    else:
+        race = 'raceNA'
+    tail = '-%s-%s-s%d' % (series, race, session_num)
+    return track[:max(1, LABEL_MAX - len(tail))] + tail
+
+
+def _run_order(name):
+    """古い順：開始時刻（名前の先頭）→ part 番号。識別子の文字順には左右されない。"""
+    body = name[len('OMORAY-field-'):-len('.jsonl')]
+    stamp = body[:15]
+    part = body.rsplit('-p', 1)[-1]
+    return (stamp, int(part) if part.isdigit() else 0, name)
+
+
 class FieldRecorder:
     """JSONL 記録。別スレッド＋有界キュー。poll ループは put() だけ（ブロックしない・例外を出さない）。"""
 
@@ -335,6 +388,10 @@ class FieldRecorder:
         self._stop = threading.Event()
         self.files = []
         self.header_extra = {}
+        self.identity = None
+        self.label = ''
+        self.file_session = None
+        self.file_epoch = None
         self.declared = None   # 配列ごとの宣言型・要素数（pipelineが最初の読取で設定。各ファイルのヘッダに残す）
         self._ready = False
         try:
@@ -375,6 +432,9 @@ class FieldRecorder:
     def set_header_extra(self, **kw):
         self.header_extra.update(kw)
 
+    def set_identity(self, identity):
+        self.identity = dict(identity) if isinstance(identity, dict) else None
+
     def stats(self):
         return {'path': self.path, 'files': list(self.files), 'lines': self.lines, 'run_bytes': self.run_bytes, 'queue': self.q.qsize(),
                 'dropped_queue_full': self.dropped_queue_full, 'dropped_decimated': self.dropped_decimated, 'write_failures': self.write_failures,
@@ -399,10 +459,12 @@ class FieldRecorder:
 
     # ── 内部 ──
     def _filename(self):
-        return os.path.join(self.directory, 'OMORAY-field-%s-p%02d.jsonl' % (self.stamp, self.part + 1))
+        label = '-' + self.label if self.label else ''
+        return os.path.join(self.directory, 'OMORAY-field-%s%s-p%02d.jsonl' % (self.stamp, label, self.part + 1))
 
     def _prune(self):
-        names = sorted(n for n in os.listdir(self.directory) if n.startswith('OMORAY-field-') and n.endswith('.jsonl'))
+        names = sorted((n for n in os.listdir(self.directory) if n.startswith('OMORAY-field-') and n.endswith('.jsonl')),
+                       key=_run_order)
         excess = len(names) - self.keep_runs
         for n in names[:max(0, excess)]:
             try:
@@ -421,7 +483,11 @@ class FieldRecorder:
         self.files.append(os.path.basename(self.path))
         self.part += 1
         header = {'type': 'field_log_header', 'schema': SCHEMA, 'schema_version': SCHEMA_VERSION, 'part': self.part, 'stamp': self.stamp,
-                  'created_at': round(time.time(), 3), 'car_fields': CAR_FIELDS, 'declared_types': self.declared, **self.header_extra,
+                  'created_at': round(time.time(), 3), 'created_local': time.strftime('%Y-%m-%dT%H:%M:%S%z'),
+                  'identity': self.identity, 'series_name': None, 'series_name_source': 'not_provided_by_sdk',
+                  'race_instance_id': self.file_session[0] if self.file_session else None,
+                  'session_num': self.file_session[1] if self.file_session else None, 'process_epoch': self.file_epoch,
+                  'debug_log': 'OMORAY-bridge-debug-%s.log' % self.stamp, 'car_fields': CAR_FIELDS, 'declared_types': self.declared, **self.header_extra,
                   'note': '1Hz周期＋イベント。時間精度は標本間隔(sample_interval_s)。ok=false/gen!=consistent の行は有効観測として使わない。'}
         self._write_line(header, count=False)
 
@@ -460,7 +526,14 @@ class FieldRecorder:
                     self.stopped_reason = 'run_cap'
                     self._write_marker('recording_stopped', 'run_cap')
                     break
-                if self.fh is None or self.file_bytes >= self.file_max:
+                # 別のレース／セッション、または識別できるようになった時はファイルを分ける（混在させない）。
+                session = (snap.get('race_instance_id'), snap.get('session_num'))
+                label = identity_label(self.identity, *session)
+                changed = self.fh is not None and (label != self.label
+                                                   or (self.file_session is not None and session != self.file_session))
+                if self.fh is None or changed or self.file_bytes >= self.file_max:
+                    self.label, self.file_session = label, session
+                    self.file_epoch = snap.get('epoch')
                     self._open_next()
                 self._write_line(snap)
                 self.consecutive_failures = 0
