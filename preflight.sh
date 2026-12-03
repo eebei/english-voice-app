@@ -18,7 +18,7 @@ else
 fi
 
 echo "── JavaScript: 構文"
-for f in prompts.js server.js engineer-card.js desktop/memory-action-layer.js desktop/strategy-playbook.js desktop/pit-strategy-compare.js desktop/field-snapshot.js desktop/undercut-forecast.js desktop/fuel-window.js desktop/race-rules.js desktop/symptom-memory.js; do
+for f in prompts.js server.js engineer-card.js desktop/memory-action-layer.js desktop/strategy-playbook.js desktop/pit-strategy-compare.js desktop/field-snapshot.js desktop/undercut-forecast.js desktop/fuel-window.js desktop/race-rules.js desktop/symptom-memory.js desktop/rival-intent.js; do
   if node --check "$f" 2>&1 | head -3; then echo "   ✅ $f"; else echo "   ❌ $f"; fail=1; fi
 done
 
@@ -370,6 +370,9 @@ if out=$(node tests-b315-monza-cards.js 2>&1); then echo "   ✅ ${out##*=== }";
 
 echo "▶ Build 315：要らなくなった給油後の再停止案の取り下げ（実poll replay）"
 if out=$(python3 irsdk-bridge/tests_b315_withdraw.py 2>&1); then echo "   ✅ 合格"; else echo "   ❌ 不合格"; echo "$out"|tail -12; fail=1; fi
+
+echo "▶ Build 315：近い相手の停止時期の傾き（観測から更新・変化時だけ発話・質問へ回答）"
+if out=$(node tests-b315-rival-intent.js 2>&1); then echo "   ✅ ${out##*=== }"; else echo "   ❌ 不合格"; node tests-b315-rival-intent.js 2>&1|grep "❌"|head -8; fail=1; fi
 
 echo "▶ Build 315：給油後の症状を次のレースで思い出す（保存・照合・訂正・削除）"
 if out=$(node tests-b315-symptom-memory.js 2>&1); then echo "   ✅ ${out##*=== }"; else echo "   ❌ 不合格"; node tests-b315-symptom-memory.js 2>&1|grep "❌"|head -8; fail=1; fi

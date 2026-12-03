@@ -708,6 +708,7 @@ h2.sec-title{font-size:clamp(28px,4vw,42px);font-weight:800;line-height:1.1;marg
 <script src="memory-action-layer.js"></script>
 <script src="field-snapshot.js"></script>
 <script src="undercut-forecast.js"></script>
+<script src="rival-intent.js"></script>
 <script src="pit-strategy-compare.js"></script>
 <script src="fuel-window.js"></script>
 <script src="race-rules.js"></script>
@@ -3187,6 +3188,13 @@ async function sendMsg(inputSource, entry){
     const reply=isJapaneseEngineer()?(accepted?'了解。有効だった助言だけを次回条件へ残した。':'了解。この助言は次回へ残さない。'):(accepted?'Understood. I kept only the confirmed advice for next time.':'Understood. I will not carry this advice forward.');
     diagnosticLog('DRIVING_STYLE_CONFIRM',JSON.stringify({accepted,reason:out.reason}));
     addMsg('ai',reply);pushMsg({role:'assistant',content:reply});speak(reply,{prio:SPEAK_PRIO.P2_PROCEDURE,kind:'driving_style_confirmation'});return;
+  }
+  const rivalReply=priorityDriverIntent||typeof handleRivalIntentQuestion!=='function'?null:handleRivalIntentQuestion(text);
+  if(rivalReply){
+    usageCount(inputSource==='ptt'?'ptt':'typed');
+    addMsg('ai',rivalReply);pushMsg({role:'assistant',content:rivalReply});
+    speak(rivalReply,{prio:SPEAK_PRIO.P2_PROCEDURE,kind:'rival_intent_reply',dedupeKey:'rival_reply|'+Date.now()});
+    return;
   }
   const symptomReply=activeMemoryBrainTurn?.historicalRequest||typeof handleSymptomMemoryInput!=='function'?null:handleSymptomMemoryInput(text);
   if(symptomReply){
@@ -6928,6 +6936,50 @@ function fieldSnapshotStats(){return fieldSnapshotReceiver.stats();}
 //   名簿の全車を同時に観測できない間は、復帰先を「空いている」と言わない。相手の給油予定は仮定。提案は実行指示ではない（採用は既存のPlan/ACK）。
 const undercutTracker=PitwallUndercutForecast.createTracker();
 const undercutState={lastEventAt:0,proposalKey:null,proposalLapKey:'',proposals:[],skips:{}};
+// 315：近い相手の停止時期の傾き（観測した位置とペースから。確率・断定はしない）。変化した時だけ一言、聞かれたら答える。
+const rivalIntent={state:null,rivals:[],lap:null,race:'',spokenLap:null};
+function maybeRivalIntent(live){
+  const M=window.PitwallRivalIntent,U=window.PitwallUndercutForecast;
+  if(!M||!U||!live||selMode!=='race'||!live.race_instance_id) return;
+  const lap=Number(live.lap),scope=String(live.race_instance_id)+'|'+String(live.session_num);
+  if(!Number.isInteger(lap)||lap<2) return;
+  if(!rivalIntent.state) rivalIntent.state=M.createState();
+  if(rivalIntent.race!==scope) Object.assign(rivalIntent,{race:scope,rivals:[],lap:null,spokenLap:null});
+  if(rivalIntent.state.scope===scope&&rivalIntent.state.lap===lap) return;
+  const snap=currentFieldSnapshot({race_instance_id:live.race_instance_id,session_num:live.session_num,max_age_s:8,now_s:Date.now()/1000});
+  if(!snap) return;
+  const out=M.update(rivalIntent.state,U.buildView(undercutTracker,snap,{}),scope,lap);
+  if(rivalIntent.state.lap!==lap) return;
+  rivalIntent.rivals=out.rivals;rivalIntent.lap=lap;
+  if(out.outcomes.length){
+    let rows=[];try{rows=JSON.parse(localStorage.getItem('pw_rival_intent_outcomes_v1')||'[]');}catch{}
+    rows=(Array.isArray(rows)?rows:[]).concat(out.outcomes.map(o=>({...o,scope,track:lastTrack||'',at:new Date().toISOString()}))).slice(-100);
+    try{localStorage.setItem('pw_rival_intent_outcomes_v1',JSON.stringify(rows));}catch{}
+    for(const o of out.outcomes) diagnosticLog('RIVAL_INTENT',JSON.stringify({phase:'outcome',no:o.no,predicted:o.predicted,seen_lap:o.seen_stop_own_lap,basis:o.basis}));
+  }
+  if(out.rivals.length) diagnosticLog('RIVAL_INTENT',JSON.stringify({phase:'lap',lap,rivals:out.rivals.map(r=>[r.no,r.side,r.leaning,r.reasons[0]||null])}));
+  // 自発の一言：傾きが変わった時だけ。後ろの早め（脅威）を優先し、2周に1回まで。アンダーカット提案と同じ周には重ねない。
+  const rank=r=>(r.side==='behind'?0:2)+(r.leaning==='early'?0:1);
+  const change=[...out.changes].sort((a,b)=>rank(a)-rank(b))[0];
+  if(!change||spontaneousMuted()||live.on_track!==true||live.on_pit_road!==false||isSessionEndingLifecycle()) return;
+  if(rivalIntent.spokenLap!==null&&lap-rivalIntent.spokenLap<2) return;
+  if(undercutState.proposalLapKey===pitCompareScopeKey(live)+'|'+lap||postServiceRepitSuppressed(live,'undercut_proposal')) return;
+  rivalIntent.spokenLap=lap;
+  const text=M.sentence(change,isJapaneseEngineer()?'jp':'en');
+  addMsg('ai',text);pushMsg({role:'assistant',content:text});
+  speak(text,{prio:SPEAK_PRIO.P3_STRATEGY,kind:'rival_intent',dedupeKey:'rival_intent|'+scope+'|'+change.car_idx+'|'+change.leaning,
+    precheck:()=>{const st=undercutTracker.cars.get(change.car_idx);return !!lastTelemetry&&Math.abs(Number(lastTelemetry.lap)-lap)<=1&&lastTelemetry.on_pit_road!==true&&!!st&&!st.on_pit_now&&rivalIntent.race===scope;}});
+}
+function handleRivalIntentQuestion(text){
+  const M=window.PitwallRivalIntent;
+  if(!M||selMode!=='race'||!iracingLive||!lastTelemetry) return null;
+  const asked=M.question(text);
+  if(!asked) return null;
+  const scope=String(lastTelemetry.race_instance_id)+'|'+String(lastTelemetry.session_num);
+  const fresh=rivalIntent.race===scope&&rivalIntent.lap!==null&&Math.abs(Number(lastTelemetry.lap)-rivalIntent.lap)<=1;
+  diagnosticLog('RIVAL_INTENT',JSON.stringify({phase:'question',side:asked.side,no:asked.no,fresh}));
+  return M.answer(fresh?rivalIntent.rivals:[],asked,isJapaneseEngineer()?'jp':'en');
+}
 // Driverの停止依頼（Owner 2026-11-17：「黙っとけよ。もうピットないんだよ」「もうそれ喋らなくていいからさ」の後もU2提案が出続けた）。
 //   戦略の自発コール（アンダーカット提案・給油ウィンドウの見込み・給油後の確認）だけを止める。Driverが依頼した通知・質問への返答・安全(P0/P1)・反射は止めない。
 //   解除：別race/session、またはDriverが再開を頼んだ時。
@@ -6947,7 +6999,7 @@ function noteDriverMute(text){
   if(!DRIVER_MUTE_RE.test(t)) return {muted:false,closeTurn:false};
   const was=driverMute.active;
   driverMute.active=true;driverMute.raceKey=lastTelemetry?fuelWindowRaceKey(lastTelemetry):'';driverMute.since=Date.now();driverMute.phrase=t.slice(0,40);
-  const n=invalidateQueuedSpeech(['pit_undercut_proposal','fuel_window_forecast','pit_post_stop_fuel','pit_save_progress','pit_rival_update'],'driver_mute');
+  const n=invalidateQueuedSpeech(['pit_undercut_proposal','fuel_window_forecast','pit_post_stop_fuel','pit_save_progress','pit_rival_update','rival_intent'],'driver_mute');
   const hasQuestion=DRIVER_QUESTION_RE.test(t.replace(DRIVER_MUTE_RE,''));
   diagnosticLog('DRIVER_MUTE','set phrase='+JSON.stringify(driverMute.phrase)+' queued_dropped='+n+' question='+hasQuestion);
   // 止まった事実を短く返す（再開の案内つき）。
@@ -11652,6 +11704,7 @@ function maybeDeliverFuelWindowWatch(live){
   maybePostPitFuelUpdate(live);
   maybeSaveProgress(live,_newLap);
   if(typeof maybeSymptomCaution==='function') maybeSymptomCaution(live);
+  if(typeof maybeRivalIntent==='function') maybeRivalIntent(live);
   const selfFuelGuard=currentStrategyPlaybook()?.evidence?.luna_self_memory_tags?.includes('fuel_window_proactive')===true;
   if(selfFuelGuard&&!fuelWindowWatch.armed&&!fuelWindowWatch.announced&&!fuelWindowWatch.cancelled&&live&&live.race_instance_id){
     fuelWindowWatch={armed:true,sessionKey:String(lastSessionNum??''),raceKey:fuelWindowRaceKey(live),pitCompletions:ownPitObserver.completions,armedAt:Date.now(),announced:false,delivery:{state:'idle',attempts:0}};
