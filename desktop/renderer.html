@@ -10065,6 +10065,14 @@ function matchingHistoricalAverageLap(){
   }catch{}
   return medianFinite(samples);
 }
+function upcomingRaceReply(jp){
+  const race=raceDetailForPlaybook();
+  const time=String(race?.session_time||'').match(/^\s*(\d+(?:\.\d+)?)\s*sec/i);
+  if(time&&Number(time[1])>=60){ const m=Math.round(Number(time[1])/60); return jp?`決勝は${m}分。`:`The race is ${m} minutes.`; }
+  const laps=Number(race?.session_laps);
+  if(Number.isInteger(laps)&&laps>0&&laps<10000) return jp?`決勝は${laps}周。`:`The race is ${laps} laps.`;
+  return jp?'決勝の長さは、今のデータでは確認できない。':'I cannot confirm the race length from the current data.';
+}
 function raceDetailForPlaybook(){
   const details=lastWeekendAuthority?.session_details||{};
   const current=details[String(lastSessionNum)];
@@ -11257,6 +11265,8 @@ function noteRaceRulesTurn(text){
     diagnosticLog('RACE_RULES','driver margin laps='+marg.laps+' liters='+(L===null?'-':L));
     const lapsText=marg.laps===0.5?'半周':(marg.laps===1?'1周':marg.laps+'周');
     reply=jp?`了解、燃料の余裕は${lapsText}分で見る${L!==null?`（約${L.toFixed(1)}L）`:''}。`:`Copy, fuel margin is ${marg.laps} lap(s)${L!==null?` (about ${L.toFixed(1)} L)`:''}.`;
+  }else if(R.isFormatQuestion&&R.isFormatQuestion(text)&&/決勝|次(?:の|は)?.{0,8}レース/.test(text)&&!/race/i.test(String(lastSessionType||lastTelemetry?.session_type||'race'))){
+    reply=upcomingRaceReply(jp);   // 予選・練習中の「次の決勝は何分？」に、今のセッションの形式を返さない
   }else if(R.isFormatQuestion&&R.isFormatQuestion(text)){
     reply=R.formatReadback(currentRaceRules(lastTelemetry),lang);
   }else if(R.isRefuelCountQuestion(text)){

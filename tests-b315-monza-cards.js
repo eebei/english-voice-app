@@ -1,0 +1,46 @@
+#!/usr/bin/env node
+'use strict';
+// Build 315：Monza実走（12/3）で定型返答へ誤って落ちた発話。サーバー側カード・画面側ルーターを直接通す。有料APIは使わない。
+const cards = require('./engineer-card');
+let pass = 0, fail = 0;
+const check = (label, ok, detail) => {
+  (ok ? console.log : console.error)((ok ? '✅ ' : '❌ ') + label + (ok || detail === undefined ? '' : '  -> ' + JSON.stringify(detail)));
+  ok ? pass++ : fail++;
+};
+const race = { session_type: 'Race', damage_s: 0, player_class_position: 6, class_pos: 6, gap_ahead: 2.5, gap_behind: 5.8 };
+const quali = { ...race, session_type: 'Lone Qualify' };
+const go = (text, live = race) => cards.route(text, live, 'ja', { race: true, recentText: '' });
+const topic = (text, live) => go(text, live)?.card.topic || null;
+
+check('#6 予選の「暫定の順位」は今の順位', topic('暫定の順位わかる？', quali) === 'current_position', go('暫定の順位わかる？', quali));
+check('レース中の「暫定の順位」は従来通り', topic('暫定の順位わかる？') === 'rejoin', topic('暫定の順位わかる？'));
+check('ピット後の暫定順位は予選でも復帰予測', topic('ピット後の暫定順位は？', quali) === 'rejoin', topic('ピット後の暫定順位は？', quali));
+for (const t of ['今ピート 入っても後方の集団に飲み込まれるよな。', 'ピット入ったら後ろの集団に埋まる？'])
+  check(`#15 入った後の集団は復帰の話：${t.slice(0, 12)}`, topic(t) === 'rejoin', topic(t));
+check('今の集団の質問は従来通り', topic('後ろの集団はどう？') === 'traffic_status', topic('後ろの集団はどう？'));
+for (const t of ['50枚ぐらいの？あのアンダーとかあって何だったんだろう？', 'さっきのアンダー、原因は何？'])
+  check(`#26 原因の問いに部品変更の定型を返さない：${t.slice(-10)}`, go(t) === null, go(t));
+const setup = go('アンダーが強い。どうしたらいい？');
+check('レース中の対策は走り方、部品変更を指示しない', setup?.card.topic === 'handling_setup_advice' && /進入/.test(setup.reply) && !/アンチロール|車高|1段/.test(setup.reply), setup);
+const garage = go('アンダーが強い。どうしたらいい？', { ...race, session_type: 'Practice' });
+check('練習ではセットの案を今まで通り出す', /アンチロールバー/.test(garage?.reply || ''), garage);
+const under = go('なんだよ。これ アンダーばっか出やがって 本当に よ。この車。');
+check('#23 アンダーの訴えはハンドリングの会話', under?.card.topic === 'handling_report' && /フロント/.test(under.reply), under);
+const dmg = go('これどっか壊れてるだろ？フロントとかちょっと調べて。');
+check('#24 損傷の相談に次の確かめ方を添える', /修理残り0\.0秒/.test(dmg?.reply || '') && /ピットで見よう/.test(dmg.reply), dmg);
+const undercut = 'アンダーカットを警戒したためだね。 ところが やっぱり そのアンダーカット されちゃったね。その2台に。';
+check('#27 されたアンダーカットの振り返りを今の戦略照会にしない', go(undercut) === null, go(undercut));
+check('これからのアンダーカットの質問は従来通り', topic('アンダーカットされたらどうする？') !== null, go('アンダーカットされたらどうする？'));
+const complaint = 'あとさ 後方から来る早い車の、そのギャップのリポートが全然なんだろう。ブラックボックスのタイム差と君が言う差が違うんだよ。';
+check('#31 GAP報告への指摘を「確認できない」で打ち切らない', go(complaint) === null, go(complaint));
+check('前との差の質問は従来通り', topic('LUNA、前との差を教えて欲しい') === 'position_gap', topic('LUNA、前との差を教えて欲しい'));
+
+// 画面側ルーター（読込はrendererと同じfile）。
+const router = require('./desktop/local-intent-router.js');
+const local = (text, extra = {}) => router.route({ text, lang: 'ja', live: race, ...extra });
+check('#23 画面側もアンダーの訴えを「落ち着いて」で終えない', local('なんだよ。これ アンダーばっか出やがって 本当に よ。この車。')?.intent !== 'race_comment_ack', local('なんだよ。これ アンダーばっか出やがって 本当に よ。この車。'));
+check('周りへの愚痴は従来通り', local('もうめちゃくちゃだな')?.intent === 'race_comment_ack', local('もうめちゃくちゃだな'));
+check('#27 画面側も振り返りを戦略比較にしない', !/^strategy_/.test(local(undercut)?.intent || ''), local(undercut));
+
+console.log(`\n=== b315 monza cards: ${pass} passed, ${fail} failed ===`);
+process.exit(fail ? 1 : 0);

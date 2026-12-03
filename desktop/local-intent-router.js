@@ -235,6 +235,8 @@
   function matchQuestionCandidate(raw) {
     const text=normalizeSttText(String(raw||'').trim());
     if(/前回|前戦|昨日|前のレース|last race|previous race/i.test(text))return null;
+    // 「アンダーカットされた」は起きた事の報告・振り返り。今の作戦比較の依頼にしない。
+    if(/(?:アンダー|オーバー)\s*カット.{0,12}(?:され|られ)(?:ちゃ|てしまっ|ちまっ)?(?:っ)?(?:た|ました)(?!ら)|(?:got|were|was) (?:under|over)cut/i.test(text)&&!/[?？]|どう|べき|should/i.test(text))return null;
     const under=/アンダー\s*カット|under\s*cut/i.test(text);
     const over=/オーバー\s*カット|over\s*cut/i.test(text);
     const normal=/(?:通常|基準|予定通り).{0,8}(?:ピット|ボックス|プラン)|(?:normal|baseline|scheduled).{0,8}(?:pit|stop|plan)/i.test(text);
@@ -815,7 +817,15 @@
             const requiredWith=finishNeed+reserve;
             const additional=Math.max(0,requiredWith-(e.fuel_l===null?0:e.fuel_l));
             const finishShort=e.fuel_l!==null?Math.max(0,finishNeed-e.fuel_l):null;
-            if(e.fuel_l!==null&&finishShort>0.05){
+            // 本人が量を挙げて「足りる？」と聞いた時は、その量を足した場合の終了時残量で答える。
+            const stated=text.match(/([0-9]+(?:\.[0-9]+)?)\s*(?:リッター|リットル|L(?![a-z])|lit(?:er|re)s?)[^。.?？]{0,6}(?:足り|たり|大丈夫|いけ|もつ|持つ|enough|make it)/i);
+            const addL=stated?Number(stated[1]):null;
+            if(e.fuel_l!==null&&addL>0){
+              const left=e.fuel_l+addL-finishNeed;
+              if(left<-0.05)reply+=jp?`${addL}L足してもゴールまで約${(-left).toFixed(1)}L足りない。${marginName}込みなら追加${additional.toFixed(1)}L。`:`Adding ${addL} L is still about ${(-left).toFixed(1)} L short. With the margin add ${additional.toFixed(1)} L. `;
+              else if(left+0.05<reserve)reply+=jp?`${addL}L足せば届くが、終了時の残りは約${Math.max(0,left).toFixed(1)}L。${marginName}には約${(reserve-left).toFixed(1)}L足りない。`:`Adding ${addL} L reaches the finish with about ${Math.max(0,left).toFixed(1)} L left, ${(reserve-left).toFixed(1)} L under the margin. `;
+              else reply+=jp?`${addL}L足せば足りる。終了時の残りは約${left.toFixed(1)}L、${marginName}込み。`:`${addL} L is enough: about ${left.toFixed(1)} L left at the finish, margin included. `;
+            }else if(e.fuel_l!==null&&finishShort>0.05){
               reply+=jp?`ゴールまで約${finishShort.toFixed(1)}L足りない。${marginName}込みで追加${additional.toFixed(1)}Lを推奨。`:`About ${finishShort.toFixed(1)} L short of the finish. Recommend ${additional.toFixed(1)} L additional including the margin. `;
               if(e.laps_with_reserve!==null){
                 const lap=integer(live.lap),target=lap!==null?lap+Math.max(0,e.laps_with_reserve-1):null;
@@ -1380,7 +1390,8 @@
     if (!/[?？]/.test(text) && /(?:無事.{0,6}完走|完走.{0,6}目指|インシデント.{0,6}ゼロ|bring it home|finish clean)/i.test(text)) {
       return answer('race_goal_ack', isJP(lang) ? '了解。完走を優先しよう。' : 'Copy. Let us prioritise bringing it home.');
     }
-    if (!/(?:改善|会話|返答|回答|答え|エンジニア|君|あなた|ルナ|LUNA|engineer|your answer|not improved)/i.test(text)&&!/[?？]/.test(text) && /(?:全く|ひどい|荒れて|めちゃくちゃ|ばっか|祭り|危なすぎ|what a mess|this is chaos)/i.test(text)) {
+    // 車の挙動の訴え（アンダー等）は荒れた周りへの愚痴と分ける。ハンドリングの会話へ渡す。
+    if (!/アンダー|オーバー(?!カット|テイク)|滑る|曲がらない|グリップ|understeer|oversteer|\bgrip\b/i.test(text)&&!/(?:改善|会話|返答|回答|答え|エンジニア|君|あなた|ルナ|LUNA|engineer|your answer|not improved)/i.test(text)&&!/[?？]/.test(text) && /(?:全く|ひどい|荒れて|めちゃくちゃ|ばっか|祭り|危なすぎ|what a mess|this is chaos)/i.test(text)) {
       return answer('race_comment_ack', isJP(lang) ? '了解。落ち着いていこう。' : 'Copy. Stay calm and keep it clean.');
     }
     return { handled:false };

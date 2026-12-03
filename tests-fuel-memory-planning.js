@@ -105,6 +105,18 @@ const agreedReply=Router.route({text:'燃料足りる？',lang:'ja',live:{...pla
  strategy:{state:agreedProjection.state(),api:agreedProjection.api}});
 function plainFuelLive(){return {cust_id:315555,track:identity.track,car_model:identity.car,race_plan:{kind:'timed',session_state:4}};}
 check(agreedReply.reply.includes('推奨')&&!agreedReply.reply.includes('未登録')&&agreedProjection.api.pitPlan().lap===20,'fuel estimate preserves and truthfully describes an already agreed Plan');
+// Build 315（Monza 12/3 #20）：本人が量を挙げて「足りる？」と聞いたら、その量を足した終了時残量で答える。
+const askAmount=(text,fuel)=>Router.route({text,lang:'ja',live:{...plainFuelLive(),fuel,finish_crossings_authority:6},sessionMemory:Memory,memoryIdentity:identity,fuelHistory:history,raceHistory:history,
+ strategy:{state:agreedProjection.state(),api:agreedProjection.api}}).reply;
+const needFull=Memory.fuelPlanningEstimate({...plainFuelLive(),fuel:5,finish_crossings_authority:6},ev,Date.now());
+const finishNeed=needFull.required_l-(needFull.reserve_l||0);
+const shortAdd=Math.floor(finishNeed-5-2),enough=Math.ceil(finishNeed-5+needFull.reserve_l+2),thin=Math.ceil(finishNeed-5);
+const shortReply=askAmount(`悠々 ${shortAdd}リッターで足りる。`,5);
+check(shortReply.includes(`${shortAdd}L足してもゴールまで約${(finishNeed-5-shortAdd).toFixed(1)}L足りない`),'stated amount that falls short is compared: '+shortReply);
+const okReply=askAmount(`${enough}リッターで足りる？`,5);
+check(okReply.includes(`${enough}L足せば足りる`)&&okReply.includes(`残りは約${(5+enough-finishNeed).toFixed(1)}L`),'stated amount that is enough gives finish remaining: '+okReply);
+const thinReply=askAmount(`${thin}リッターで大丈夫？`,5);
+check(thinReply.includes(`${thin}L足せば届くが`)&&thinReply.includes('足りない'),'stated amount reaching without margin is said as thin: '+thinReply);
 // Anonymous legacy data is a last-resort device reference, never personal.
 const deviceRows=[{track:identity.track,car:identity.car,avgFuelPerLap:4,avgLap:115,unverified_owner:true}];
 const device=Memory.fuelPlanningEvidence(deviceRows,identity);

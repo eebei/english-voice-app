@@ -167,6 +167,10 @@ function classify(text, options = {}) {
     if (PIT_INTERROGATIVE.some((re) => re.test(q))) return false;
     return PIT_COMMAND.some((re) => re.test(q));
   };
+  // 起きた事の報告・振り返り（アンダーカットされた）と、LUNAの報告の仕方への指摘は、今の値の照会にしない。会話へ渡す。
+  if (/(?:アンダー|オーバー)\s*カット.{0,12}(?:され|られ)(?:ちゃ|てしまっ|ちまっ)?(?:っ)?(?:た|ました)(?!ら)|(?:got|were|was) (?:under|over)cut/i.test(t) && !/[?？]|どう|べき|should/i.test(t)) return null;
+  if (/君|きみ|あなた|お前|ルナ|エンジニア/.test(t) && /差|ギャップ|タイム|数字|リポート|レポート|報告|情報/.test(t)
+      && /違う|ちがう|違って|いい加減|全然|仕事|言うな|不正確|ずれ|ズレ/.test(t)) return null;
   const blendOrTrafficTalk = /ブレンド|集団|車群|トラフィック|クリアエア|blend|pack\b|traffic|clear ?air/i.test(t);
   if (!blendOrTrafficTalk
       && /^(?:ボックス|box)[。.!！?？]*$|次のピット.{0,6}(?:タイミング|いつ|何周)|(?:次|この)(?:の)?(?:周|ラップ).{0,8}(?:ピット|ボックス)|ピット.{0,8}(?:入ろう|入るかな|タイミング|いつ)|ボックス\s*(?:する|入る|入れ)|ピット\s*(?:する|入る|入れ|判断)|ピットに(?:入れ|行け|向か)|今\s*ピットに[。.!！?？]*$|入れなかった|入れなかっ|入れない|入るべき|ステイアウト|もう(?:1|一)周|この(?:ラップ|周|週|州).{0,10}(?:入|ピット|判断)|(?:この|ディス|this)(?:ラップ|周|週|州|lap).{0,8}(?:ボックス|box)|判断してくれ|box or|pit or|stay out|should .*pit|もう.{0,4}入る|ピットイン(?:して|する|だ)|box this lap|boxing|pitting|coming in|pit now/i.test(t)) return { topic: TOPIC.PIT_DECISION, confidence: 0.97, driverCommand: isDriverPitCommand(t) };
@@ -180,6 +184,8 @@ function classify(text, options = {}) {
   const groupPitReport = /集団|車群|pack|traffic/i.test(t)
     && /ピット(?:イン)?(?:して|した)|ピット.{0,6}入っ|\bpitt(?:ing|ed)\b/i.test(t)
     && !/したら|入ったら|入ると|ピット後|after.{0,12}pit|if.{0,12}pit|rejoin/i.test(t);
+  // 「今入っても集団に飲まれる？」は今の前後差ではなく、入った後の復帰先の話。
+  if (!groupPitReport && blendOrTrafficTalk && /(?:ピ[ッー]?ト|ボックス).{0,8}(?:入っても|入ったら|入ると|入れば)|if.{0,12}(?:pit|box)/i.test(t)) return { topic: TOPIC.REJOIN, confidence: 0.96 };
   if (!groupPitReport&&/トラフィック|集団|クリアエア|前方.*(?:集団|車群)|traffic|pack|clear air/i.test(t)) return { topic: TOPIC.TRAFFIC_STATUS, confidence: 0.96 };
   if (/ペース|タイム.*上げ|上げて|プッシュ|攻め|飛ば|push|pace|speed up/i.test(t)) return { topic: TOPIC.PACE, confidence: 0.97 };
 
@@ -209,6 +215,8 @@ function classify(text, options = {}) {
   // 「方向」「変えたい」「意見」等は単独では弱いので、症状と組み合わせて判定する。
   const setupIntent = /方向性|方向|変えたい|変更したい|振り|アドバイス|意見|どうすれば|balance/i.test(t);
   const handlingSymptom = /アンダー(?:ステア)?|オーバー(?:ステア)?|タイヤ.{0,6}(?:持たない|もたない|垂れ|タレ|厳しい|きつい)|グリップ.{0,6}(?:ない|落ち|不足)|曲がらない|滑る|フロント.{0,6}(?:食わない|入らない)|リア.{0,12}(?:出る|流れる|踏ん張り|グリップ).{0,8}(?:欲しい|ほしい|ない|不足)?|understeer|oversteer|grip|traction|slide|loose|push/i.test(t);
+  // 症状の原因・振り返りの問い（「あのアンダーは何だったんだろう」）は、部品を変える依頼ではない。会話へ渡す。
+  if (!setupNoun && !setupIntent && handlingSymptom && /何だった|なんだった|原因|なぜ|なんで|どうして|what was|\bwhy\b/i.test(t)) return null;
   if (setupNoun || (setupIntent && handlingSymptom)
       || (handlingSymptom && /どう|なに|何|対策|解決|直|なおし|改善|what should|how do i|any (?:advice|ideas?|suggestions?)|fix|help/i.test(t))) {
     return { topic: TOPIC.HANDLING_SETUP_ADVICE,
@@ -944,7 +952,8 @@ function buildDamageStatus(live, lang) {
   const seconds = finite(live && live.damage_s);
   if (seconds == null) return ja(lang) ? 'SDK修理時間は取得できない。' : 'SDK repair time is unavailable.';
   if (seconds > 0) return ja(lang) ? `SDKの修理残り${seconds.toFixed(1)}秒。` : `${seconds.toFixed(1)}s SDK repair time remaining.`;
-  return ja(lang) ? 'SDKの修理残り0.0秒。空力損傷なしとは断定しない。' : 'SDK repair time is 0.0s; that does not prove zero aero damage.';
+  return ja(lang) ? 'SDKの修理残り0.0秒。空力損傷なしとは断定しない。直線の伸びとハンドルのズレが続くならピットで見よう。'
+    : 'SDK repair time is 0.0s; that does not prove zero aero damage. If top speed or steering stays off, check it in the pits.';
 }
 
 function buildWeatherStatus(live, lang) {
@@ -1010,6 +1019,14 @@ const SETUP_DIRECTIONS = {
   },
 };
 
+const RACE_HANDLING = {
+  rear_grip:        { ja: '今は出口でアクセルを丁寧に開けよう。セットは次のガレージで。', en: 'For now, feed the throttle in on exit. Setup can wait for the garage.' },
+  oversteer:        { ja: '今は出口でアクセルを丁寧に開けよう。セットは次のガレージで。', en: 'For now, feed the throttle in on exit. Setup can wait for the garage.' },
+  understeer:       { ja: '今は進入を少し手前で落として、舵を足し過ぎないで。セットは次のガレージで。', en: 'For now, slow a touch earlier on entry and avoid adding lock. Setup can wait for the garage.' },
+  tyre_degradation: { ja: '今は舵角とアクセルを抑えてタイヤを守ろう。セットは次のガレージで。', en: 'For now, protect the tyres with less lock and smoother throttle. Setup can wait for the garage.' },
+  unspecified:      { ja: 'アンダーとオーバー、どっちが強い？', en: 'Which is stronger, understeer or oversteer?' },
+};
+
 function buildHandlingSetupAdvice(live, lang, card) {
   const isJa = ja(lang);
   const symptom = (card && card.symptom) || 'unspecified';
@@ -1028,6 +1045,11 @@ function buildHandlingSetupAdvice(live, lang, card) {
   //     - 症状名を復唱しない（直前に本人が言っている）
   //   二手目は、続けて聞かれた時（文脈引き継ぎ）に出す。同じ答えを繰り返さない。
   //   部品名は略さず正式名称で言う（Yuji指示・8/19）。
+  // レース中は足回りを組み替えられない。走り方の一手だけを返し、セットはガレージへ回す。
+  if (/race/i.test(String(live && live.session_type || ''))) {
+    const drive = RACE_HANDLING[symptom] || RACE_HANDLING.unspecified;
+    return isJa ? drive.ja : drive.en;
+  }
   const move = followUp && directions[1] ? directions[1] : directions[0];
   const lead = isJa ? (followUp && directions[1] ? '次は' : 'まず')
                     : (followUp && directions[1] ? 'Then ' : 'First ');
@@ -1125,6 +1147,10 @@ function build(card, live, lang = 'en') {
 function route(text, live, lang = 'en', options = {}) {
   const cards = classifyAll(text, options);
   if (!cards.length) return null;
+  // 予選・練習の「暫定の順位」は今の順位の事。ピットの復帰予測にしない。
+  const sessionType = String(live && live.session_type || '');
+  if (cards.length === 1 && cards[0].topic === TOPIC.REJOIN && /暫定/.test(text) && !/ピット|ボックス|復帰|戻/.test(text)
+      && sessionType && !/race/i.test(sessionType)) cards[0] = { topic: TOPIC.CURRENT_POSITION, confidence: 0.95 };
   if (cards.length === 1) {
     const card = cards[0];
     const reply = build(card, live || {}, lang);

@@ -53,6 +53,17 @@ async function turn(prior, text) {
   check('ベスト更新はタイム→更新→改善量の順', best.length === 1 && /^1:48\.086。ベスト更新。0\.35アップ。$/.test(best[0]), best);
   h.dom.window.close();
 
+  // #10：予選中の「次の決勝は何分？」に、今のセッションの形式を返さない。
+  const q = H.boot({ chat: () => ({ text: '了解。' }) });
+  await q.sleep(300);
+  q.enterRace({ track: 'Autodromo Nazionale Monza', car: 'Mercedes-AMG GT3 2020' });
+  q.w.eval(`lastSessionType='Lone Qualify'; lastSessionNum=1; lastWeekendAuthority={session_details:{1:{session_type:'Lone Qualify'},2:{session_type:'Race',session_time:'2700.0000 sec',session_laps_text:'unlimited'}}}`);
+  await q.say('次は 決勝 レース 何分のレース かわかる？ 何分のレースなのか？');
+  await q.sleep(200);
+  const quali = q.diag(/\[LunaJP\]/).join('\n');
+  check('#10 予選中の次の決勝の質問は決勝の長さで答える', /決勝は45分/.test(quali) && !/今は周回レース/.test(quali), quali);
+  q.dom.window.close();
+
   console.log(`\n=== b315 monza conversation: ${pass} passed, ${fail} failed ===`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

@@ -365,6 +365,9 @@ if out=$(python3 irsdk-bridge/tests_b315_relative_gap.py 2>&1); then echo "   �
 echo "▶ Build 315：未確認の数値の手前の文は捨てない（実renderer）"
 if out=$(node tests-b315-truth-discard.js 2>&1); then echo "   ✅ ${out##*=== }"; else echo "   ❌ 不合格"; node tests-b315-truth-discard.js 2>&1|tail -8; fail=1; fi
 
+echo "▶ Build 315：定型返答へ誤って落ちた会話（カード・画面側ルーター）"
+if out=$(node tests-b315-monza-cards.js 2>&1); then echo "   ✅ ${out##*=== }"; else echo "   ❌ 不合格"; node tests-b315-monza-cards.js 2>&1|grep "❌"|head -8; fail=1; fi
+
 echo "▶ 9月Luna-only表示：他キャラクターは2027年予定・選択不可"
 if out=$(node tests-luna-2027-ui.js 2>&1); then echo "   ✅ ${out##*[}"; else echo "   ❌ 不合格"; node tests-luna-2027-ui.js 2>&1|tail -8; fail=1; fi
 
