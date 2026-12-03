@@ -819,7 +819,8 @@
             const finishShort=e.fuel_l!==null?Math.max(0,finishNeed-e.fuel_l):null;
             // 本人が量を挙げて「足りる？」と聞いた時は、その量を足した場合の終了時残量で答える。
             const stated=text.match(/([0-9]+(?:\.[0-9]+)?)\s*(?:リッター|リットル|L(?![a-z])|lit(?:er|re)s?)[^。.?？]{0,6}(?:足り|たり|大丈夫|いけ|もつ|持つ|enough|make it)/i);
-            const addL=stated?Number(stated[1]):null;
+            // 節約量・燃費・残量として挙げた数字は、給油量にしない。
+            const addL=stated&&!/節約|セーブ|燃費|消費|落と|抑え|減ら|削|残|周あたり|\/周|\bsav|consum|per lap|\bleft\b|remain/i.test(text)?Number(stated[1]):null;
             if(e.fuel_l!==null&&addL>0){
               const left=e.fuel_l+addL-finishNeed;
               if(left<-0.05)reply+=jp?`${addL}L足してもゴールまで約${(-left).toFixed(1)}L足りない。${marginName}込みなら追加${additional.toFixed(1)}L。`:`Adding ${addL} L is still about ${(-left).toFixed(1)} L short. With the margin add ${additional.toFixed(1)} L. `;

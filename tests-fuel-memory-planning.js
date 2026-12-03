@@ -117,6 +117,8 @@ const okReply=askAmount(`${enough}リッターで足りる？`,5);
 check(okReply.includes(`${enough}L足せば足りる`)&&okReply.includes(`残りは約${(5+enough-finishNeed).toFixed(1)}L`),'stated amount that is enough gives finish remaining: '+okReply);
 const thinReply=askAmount(`${thin}リッターで大丈夫？`,5);
 check(thinReply.includes(`${thin}L足せば届くが`)&&thinReply.includes('足りない'),'stated amount reaching without margin is said as thin: '+thinReply);
+for(const text of ['あと1リットル節約できれば足りる？','もし燃費を2.0Lに落とせたら足りるかな','残り5Lで足りる？']){
+ const reply=askAmount(text,5);check(!/L足(?:せば|しても)/.test(reply),'saving, burn or remaining litres are not read as an add amount: '+text+' -> '+reply);}
 // Anonymous legacy data is a last-resort device reference, never personal.
 const deviceRows=[{track:identity.track,car:identity.car,avgFuelPerLap:4,avgLap:115,unverified_owner:true}];
 const device=Memory.fuelPlanningEvidence(deviceRows,identity);

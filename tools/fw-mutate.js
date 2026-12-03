@@ -242,6 +242,7 @@ const M = [
   ['FW266', 'desktop/renderer.html', "        const msg=base+staleRecoveryGapNow();", "        const msg=base;\n        const unused=staleRecoveryGapNow;", 'repair', '聞き直しに前後差を添えない'],
   ['FW267', 'desktop/local-intent-router.js', "      return answer('retire_ack',", "      if(false) return answer('retire_ack',", 'cards', 'リタイア意思を受けない'],
   ['FW268', 'engineer-card.js', "  if (live && live.on_pit_road === true) {\n    const now", "  if (false) {\n    const now", 'cards', '退出中に今入ったらの順位を返す'],
+  ['FW269', 'desktop/local-intent-router.js', "const addL=stated&&!/節約|", "const addL=stated&&!/XXXX|", 'fuelmem', '節約量を給油量として読む'],
 ];
 let surv = 0;
 const ONLY = process.argv.slice(2);
