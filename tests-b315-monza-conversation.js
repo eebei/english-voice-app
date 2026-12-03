@@ -1,0 +1,45 @@
+#!/usr/bin/env node
+'use strict';
+// Build 315：Monza実走（12/3）の会話を実renderer経由で再生する。有料API・実音声は使わない。
+const H = require('./tests-fullrenderer-harness.js');
+let pass = 0, fail = 0;
+const check = (label, ok, detail) => {
+  (ok ? console.log : console.error)((ok ? '✅ ' : '❌ ') + label + (ok || detail === undefined ? '' : '  -> ' + JSON.stringify(detail)));
+  ok ? pass++ : fail++;
+};
+
+async function turn(prior, text) {
+  const h = H.boot({ chat: () => ({ text: 'インシデント11、了解。ここからは接触を避けていこう。' }) });
+  await h.sleep(300);
+  h.enterRace({ track: 'Autodromo Nazionale Monza', car: 'Mercedes-AMG GT3 2020' });
+  for (const line of prior) h.w.eval(`addMsg('ai',${JSON.stringify(line)})`);
+  const before = h.diag(/DISPUTE_/).length;
+  await h.say(text);
+  await h.sleep(200);
+  const out = { dispute: h.diag(/DISPUTE_/).slice(before), chats: h.state.chats.length,
+    said: h.diag(/\[LunaJP\]/).join('\n') };
+  h.dom.window.close();
+  return out;
+}
+
+(async () => {
+  // #25：インシデント数を述べていない直前発話しか無い所へ、Driverが数を報告した。
+  for (const [label, text] of [
+    ['実走の言い方', 'ちょっとインシデントが増えちゃったな。今 11 あるよ。インシデント 11。'],
+    ['言い換え', 'インシデントもう9だよ'],
+  ]) {
+    const r = await turn(['接触が続いてる。冷静に。', '前6.2秒。'], text);
+    check(`#25 ${label}：報告は訂正にせず、取り消すと言わない`,
+      r.dispute.length === 0 && /インシデント11、了解/.test(r.said) && !/取り消す/.test(r.said), { dispute: r.dispute, said: r.said });
+    check(`#25 ${label}：発話は会話の返答まで届く`, r.chats === 1, { chats: r.chats });
+  }
+  // 逆側：Lunaが数を述べた後の言い直しは、今まで通り訂正。
+  const c = await turn(['インシデント9。'], 'インシデント11だよ。');
+  check('述べた数への言い直しは訂正のまま', c.dispute.some(t => /DISPUTE_DETECTED/.test(t) && /incidents/.test(t)), c.dispute);
+  // 逆側：否定を伴えば、Lunaが述べていない軸でも訂正のまま。
+  const n = await turn(['前6.2秒。'], '違う、インシデントは11だよ');
+  check('否定を伴う指摘は訂正のまま', n.dispute.some(t => /DISPUTE_DETECTED/.test(t)), n.dispute);
+
+  console.log(`\n=== b315 monza conversation: ${pass} passed, ${fail} failed ===`);
+  process.exit(fail ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(1); });

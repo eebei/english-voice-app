@@ -352,6 +352,9 @@ if out=$(node tests-build298-race-replay.js 2>&1); then echo "   ✅ ${out##*[}"
 echo "▶ 訂正検出の境界（Codex Gate 4 反例・独立オラクル）"
 if node tests-dispute-boundaries.js >/dev/null 2>&1; then echo "   ✅ 15ケース合格"; else echo "   ❌ 不合格"; node tests-dispute-boundaries.js 2>&1|tail -5; fail=1; fi
 
+echo "▶ Build 315：Monza実走の会話再生"
+if out=$(node tests-b315-monza-conversation.js 2>&1); then echo "   ✅ ${out##*=== }"; else echo "   ❌ 不合格"; node tests-b315-monza-conversation.js 2>&1|tail -8; fail=1; fi
+
 echo "▶ 9月Luna-only表示：他キャラクターは2027年予定・選択不可"
 if out=$(node tests-luna-2027-ui.js 2>&1); then echo "   ✅ ${out##*[}"; else echo "   ❌ 不合格"; node tests-luna-2027-ui.js 2>&1|tail -8; fail=1; fi
 

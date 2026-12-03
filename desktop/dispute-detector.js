@@ -267,6 +267,9 @@ function detect(driverText, context = {}) {
   // 値だけの言い直し（型5）は、Luna が同じ軸を述べていた時だけ訂正と見る。
   // そうでなければ単なる報告なので、下の candidate へ落とす。
   if (BARE_VALUE.test(text) && !NEGATION.test(text) && !axis) return null;
+  // 315（Monza 12/3 #25）：否定も言い直しの打消しも無く数値を述べただけで、Lunaがその軸を一度も
+  //   述べていない時は、取り消す対象が無い＝Driverの報告。別の話題の発話を撤回しない。
+  if (restated && !negated && !soft && resolved.source === 'driver_stated_axis_no_match') return null;
   if (axis && (negated || restated || soft)) {
     return {
       axis,
