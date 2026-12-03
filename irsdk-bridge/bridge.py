@@ -52,6 +52,7 @@ import session_race_state as session_race_state_mod
 import session_authority as session_authority_mod
 import gap_authority
 import relative_gap as relative_gap_mod
+import pit_command as pit_command_mod
 import pit_loss_calibrator as pit_loss_calibrator_mod
 import field_snapshot as field_snapshot_mod
 import pit_exit_forecaster as pit_exit_forecaster_mod
@@ -1771,6 +1772,10 @@ def _consume_strategy_decision_responses():
 
 _pending_strategy_delivery_reports = []
 
+# 315：Driverが承認したピット設定の実行器（iRacingへ送り、読み戻しで確認する）。
+_pit_command_runner = pit_command_mod.PitCommandRunner(None)
+
+
 # R-B314-4: 適用中の必須給油回数（Owner設定／Driver訂正）はDesktopが持つ。race/session付きで受け取り、
 #   同じレースの判定にだけ使う。
 _driver_refuel_requirement = None
@@ -1982,6 +1987,8 @@ ACTIVITY_ALLOWED_META_TYPES = frozenset({
     'ptt', 'ptt_text', 'ptt_audio', 'ptt_error', 'ptt_diagnostic',
     'ptt_set', 'ptt_mismatch', 'ptt_config',
     'vol_set',
+    # 315：Driverが承認したピット設定の結果（本人の操作への返事。ガレージ中でも届ける）。
+    'pit_setting_result',
     # 接続状態
     'iracing_connected', 'iracing_disconnected', 'telemetry_error',
     'session_info',
@@ -4982,6 +4989,14 @@ def poll_iracing():
         #   再読込せずに使う——同じframeの根拠であることを保証するため。
         _source_frame_sequence += 1
         _this_frame_race_instance_id = resolve_race_instance_id(info, race_instance_fallback_id)
+        if _pit_command_runner.queue or _pit_command_runner.active:
+            if _pit_command_runner.sender is None:
+                _pit_command_runner.sender = pit_command_mod.windows_sender()
+            for _pit_result in _pit_command_runner.step(
+                    time.time(), race_instance_id=_this_frame_race_instance_id, session_num=cur_snum,
+                    flags=reader.read_int('PitSvFlags'), fuel=reader.read_float('PitSvFuel')):
+                log("PIT SETTING: " + json.dumps(_pit_result, ensure_ascii=False))
+                broadcast(_pit_result)
         # ★WO-002：driver_pit_sequenceは「race_instance_id/session_numが実際に
         #   変わったか」だけを見てresetする。上の複数リセット経路の"どれが今回
         #   発火したか"には依存しない——reconnectでlast_session_sigが強制的に
@@ -10882,6 +10897,8 @@ async def handler(websocket):
                         % msg.get('command_id'))
                 elif cmd == 'fuel_reference_request':
                     _queue_fuel_reference(msg)
+                elif cmd == 'pit_setting':
+                    _pit_command_runner.submit(msg, time.time())
                 elif cmd == 'refuel_requirement':
                     if _set_driver_refuel_requirement(msg):
                         log('REFUEL REQUIREMENT: required=%s session_num=%s'

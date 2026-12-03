@@ -709,6 +709,7 @@ h2.sec-title{font-size:clamp(28px,4vw,42px);font-weight:800;line-height:1.1;marg
 <script src="field-snapshot.js"></script>
 <script src="undercut-forecast.js"></script>
 <script src="rival-intent.js"></script>
+<script src="pit-voice-command.js"></script>
 <script src="pit-strategy-compare.js"></script>
 <script src="fuel-window.js"></script>
 <script src="race-rules.js"></script>
@@ -2913,6 +2914,55 @@ function maybeSymptomCaution(live){
   diagnosticLog('SYMPTOM_MEMORY',JSON.stringify({phase:'caution',memory_id:id,differences:found.differences,lap}));
 }
 
+// ── 315：音声のピット設定（復唱→明示承認→Bridge→iRacing→読み戻し）。既定は無効：実機の読み戻しを確認するまでは試験用。 ──
+const PIT_VOICE_KEY='pw_voice_pit_control';
+const pitVoice={pending:null,sent:null};
+function pitVoiceEnabled(){try{return localStorage.getItem(PIT_VOICE_KEY)==='1';}catch{return false;}}
+function pitVoiceScope(){return lastTelemetry?String(lastTelemetry.race_instance_id)+'|'+String(lastTelemetry.session_num):'';}
+function handlePitVoiceInput(text){
+  const V=window.PitwallPitVoiceCommand;
+  if(!V) return null;
+  const jp=isJapaneseEngineer(),flip=V.toggle(text);
+  if(flip!==null){
+    try{localStorage.setItem(PIT_VOICE_KEY,flip?'1':'0');}catch{}
+    if(!flip) pitVoice.pending=null;
+    diagnosticLog('PIT_VOICE',JSON.stringify({phase:'toggle',enabled:flip}));
+    return flip?(jp?'音声ピット操作を試験用に有効にした。実機では未確認なので、設定はブラックボックスでも確かめて。':'Voice pit control is on for testing. It is unverified on a real car, so check the black box too.')
+      :(jp?'音声ピット操作を無効にした。':'Voice pit control is off.');
+  }
+  if(!pitVoiceEnabled()) return null;
+  if(pitVoice.pending&&(Date.now()-pitVoice.pending.at>V.PENDING_MS||pitVoice.pending.scope!==pitVoiceScope())) pitVoice.pending=null;
+  const command=V.parse(text);
+  if(command){
+    if(!iracingLive||!lastTelemetry?.race_instance_id) return jp?'iRacingのセッションを確認できないので、設定は送れない。':'I cannot verify the session, so I will not send it.';
+    pitVoice.pending={command,at:Date.now(),scope:pitVoiceScope(),race:lastTelemetry.race_instance_id,session:lastTelemetry.session_num};
+    diagnosticLog('PIT_VOICE',JSON.stringify({phase:'readback',...command}));
+    return V.readback(command,jp);
+  }
+  const p=pitVoice.pending;
+  if(!p) return null;
+  const answer=V.approval(text,pendingConfirmationKinds().length>0);
+  if(answer===null){pitVoice.pending=null;return null;}   // 別の話になったら依頼は捨てる
+  if(answer==='ambiguous') return jp?'確認が重なっている。ピット設定なら「実行して」と言って。':'Two confirmations are open. Say "do it" for the pit setting.';
+  pitVoice.pending=null;
+  if(answer==='no') return jp?'了解。送らない。':'Understood. I will not send it.';
+  if(!irBridge||irBridge.readyState!==1) return jp?'Bridgeに繋がっていないので、送れない。':'The Bridge is not connected, so I cannot send it.';
+  const id='pit-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);
+  pitVoice.sent={id,command:p.command,timer:setTimeout(()=>{ if(pitVoice.sent?.id===id) handlePitSettingResult({command_id:id,outcome:'no_result'}); },6000)};
+  irBridge.send(JSON.stringify({cmd:'pit_setting',command_id:id,approved:true,action:p.command.action,litres:p.command.litres??null,race_instance_id:p.race,session_num:p.session}));
+  diagnosticLog('PIT_VOICE',JSON.stringify({phase:'sent',command_id:id,...p.command}));
+  return jp?'送った。読み戻しを確認する。':'Sent. Checking the readback.';
+}
+function handlePitSettingResult(data){
+  const V=window.PitwallPitVoiceCommand,sent=pitVoice.sent;
+  if(!V||!sent||data.command_id!==sent.id) return;
+  clearTimeout(sent.timer);pitVoice.sent=null;
+  const text=V.resultLine(sent.command,data.outcome,isJapaneseEngineer());
+  diagnosticLog('PIT_VOICE',JSON.stringify({phase:'result',command_id:sent.id,outcome:data.outcome,reason:data.reason||null,readback:data.readback||null}));
+  addMsg('ai',text);pushMsg({role:'assistant',content:text});
+  speak(text,{prio:SPEAK_PRIO.P2_PROCEDURE,kind:'pit_setting_result',dedupeKey:'pit_result|'+sent.id});
+}
+
 // ── Send message ──
 // The displayed suggestions use the router's own catalog and the ordinary
 // composer/send path. Selecting a question is never consent to a pit action.
@@ -3159,6 +3209,14 @@ async function sendMsg(inputSource, entry){
   maybeQuietMode(text);          // ★「静かにして」を構造で受ける（安全項目には効かない）
   pushMsg({role:'user',content:text});
   turns++; sessionMsgCount++;
+  // 315：試験用の音声ピット操作は、レース規則や定型の解釈より先に見る（無効なら何も取らない）。
+  const pitVoiceReply=typeof handlePitVoiceInput==='function'?handlePitVoiceInput(text):null;
+  if(pitVoiceReply){
+    usageCount(inputSource==='ptt'?'ptt':'typed');
+    addMsg('ai',pitVoiceReply);pushMsg({role:'assistant',content:pitVoiceReply});
+    speak(pitVoiceReply,{prio:SPEAK_PRIO.P2_PROCEDURE,kind:'pit_voice_reply',dedupeKey:'pit_voice|'+Date.now()});
+    return;
+  }
   try{const _mute=noteDriverMute(text);if(_mute.closeTurn){diagnosticLog('DRIVER_MUTE','turn_closed (ack only)');return;}}catch(e){diagnosticLog('DRIVER_MUTE','error '+String(e&&e.message||e));}   // 戦略の自発コールを止める（安全・依頼した通知・質問への返答は止めない）。停止だけの発話は受領1回でターンを閉じる
   try{if(!(typeof window!=='undefined'&&window.PitwallToolEvidence?.needsTool(text))&&noteRaceRulesTurn(text).closeTurn){diagnosticLog('RACE_RULES','turn_closed (deterministic reply)');return;}}catch(e){diagnosticLog('RACE_RULES','error '+String(e&&e.message||e));}
   // Every driver turn enters the same memory search before intent-specific
@@ -6117,6 +6175,7 @@ function connectBridge(){
         //   boxAuthorityTransportと同じ「生きている間ずっと再送を試みる」
         //   出口へ、strategyResponseOutbox/strategyDeliveryOutboxも揃える。
         flushStrategyResponseOutbox();flushStrategyDeliveryOutbox();}if(typeof syncCanonicalStrategyProjection==='function')syncCanonicalStrategyProjection();boxAuthorityTransport.tick();return;}
+      if(data.type==='pit_setting_result'){if(typeof handlePitSettingResult==='function')handlePitSettingResult(data);return;}
       // U1：全車snapshot。検証して保持するだけ（音声・LLM・戦略計算には渡さない）。世代混在/未知キー/重複は採用しない。
       if(data.type==='field_snapshot'){try{const _fr=fieldSnapshotReceiver.receive(data);if(_fr&&_fr.accepted)onFieldSnapshotAccepted(data);}catch(_){}return;}
       if(['telemetry_live','box_authority_snapshot'].includes(data.type)||data.trigger==='strategy_plan_box_call'){if(!canonicalLifecycleCache.matches(data))return;}
