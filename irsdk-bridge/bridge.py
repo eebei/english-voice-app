@@ -7029,7 +7029,7 @@ def poll_iracing():
                 elif delta >= 2:
                     msg = random.choice([
                         'Watch it. Bring it back.',
-                        'Spin. Collect yourself. We are okay.',
+                        'Incident. Collect yourself.',
                         'Easy. Settle it down.'])
                     _publish_or_stage({'type': 'radio', 'trigger': 'incident', 'delta': delta, 'recent': recent,
                         'message': msg})

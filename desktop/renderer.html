@@ -3657,7 +3657,8 @@ function telemetryTruthFallback(live, userText, isJP){
     // フィーリングまで否定する定型文にはしない（8/16実走フィードバック）。
     if(/完走|finish|チェッカー|checkered/i.test(String(userText||''))) return 'うん、完走しよう。インシデントゼロでいこう。';
     if(/フロント.*(?:食わ|入ら|ない)|曲がら|アンダー|オーバー|ステア|grip|understeer|oversteer/i.test(String(userText||''))) return '了解。無理に押さず、次の確認でフロントの状態を見よう。';
-    const looksLikeQuestion=/[?？]|(?:いくつ|何|どう|どこ|いつ|わかる|分かる|わかります|分かります|教えて|入って|来て|取れて|届いて)/i.test(asked);
+    // 315（Monza #7）：「俺わかるよ。6番手」は申告。「わかる」は問いの形の時だけ問いと見る。
+    const looksLikeQuestion=/[?？]|(?:いくつ|何|どう|どこ|いつ|(?:わかる|分かる)(?:の|か|かな|$|。$)|わかります|分かります|教えて|入って|来て|取れて|届いて)/i.test(asked);
     if(!looksLikeQuestion) return '了解。';
     // ★2026-08-30 修正2 P0：汎用の「その数値は確認できない」を標準応答にしない。
     //   何を聞かれたのか・なぜ未確定なのかを、実測の言葉で返す。
@@ -3685,6 +3686,17 @@ function telemetryTruthFallback(live, userText, isJP){
   return enSubject
     ? `I don't have a live measurement for ${enSubject} right now, so I won't quote a number. Anything else you're noticing?`
     : ((typeof globalThis!=='undefined'&&globalThis.PitwallFailureReply)?globalThis.PitwallFailureReply.deadEnd('en'):"Copy! Sorry, I honestly don't have that answer right now. Any other ideas?");
+}
+
+// 315：本文を文に分け、最初に claim に当たる文の手前までを返す（後ろの文は、落とした主張に寄りかかり得るので残さない）。
+function sentencesBeforeClaim(text,isClaim){
+  const parts=String(text||'').match(/[^。．！？!?\n]*[。．！？!?\n]/g)||[];
+  let kept='';
+  for(const part of parts){ if(isClaim(part)||isClaim(kept+part)) break; kept+=part; }
+  return kept;
+}
+function isEmptyTruthFallback(text){
+  return /^(?:了解。|Copy\.)$/.test(text)||/今の実測が取れていない|don't have a live measurement/.test(text)||!!window.PitwallFailureReply?.matches(text);
 }
 
 function currentPlanReplyDependsOn(text,pending){
@@ -4452,11 +4464,17 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
         truthBlocked=true;
         // R-B314-9：道具の発話は、道具の結果の短い返答で答える（現在値の定型・行き詰まり文にしない。結果も代案も無い時だけ従来の返し）。
         truthFallback=(typeof _toolEvidence!=='undefined'&&_toolEvidence&&_toolEvidence.summary)||telemetryTruthFallback(lastTelemetry, latestUserText, isJP);
+        // 315（Monza 12/3 #9・#19）：止めるのは未確認の主張を含む文から後ろ。その前の文は捨てない。
+        //   作り直した事実の答えがある時は続けて言う。行き詰まり文・相づちしか無い時は、前の文だけで返す。
+        const _kept=sentencesBeforeClaim(full, s=>(hasTelemetryOwnedVehicleClaim(s, true, _pitCompareNumbers)&&(typeof _toolMask!=='function'||hasTelemetryOwnedVehicleClaim(_toolMask(s), true, _pitCompareNumbers)))||(_pitCompareNumbers&&window.PitwallPitStrategyCompare.hasUncoveredPositionClaim(s,_pitCompareNumbers))||(_pitCompareAtRequest&&_pitCompareAtRequest.valid&&window.PitwallPitStrategyCompare.hasUnobservedClearClaim(s,_pitCompareAtRequest.packet))||!!window.PitwallReflexEvents?.containsReflexClaim(s));
+        const _unsaid=_kept.slice(spokenLen).trim();
+        const _empty=isEmptyTruthFallback(truthFallback);
+        const _say=_kept.trim()?(_empty?_unsaid:(_unsaid+truthFallback)):truthFallback;
+        if(_kept.trim()) truthFallback=_empty?_kept.trim():(_kept.trim()+truthFallback);
         if(typeof noteFailureReply==='function') noteFailureReply('discarded','llm',{reason:'truth_gate',reply:truthFallback,turn_id:_turn&&_turn.turnId});
         if(bubble) bubble.textContent=truthFallback;
         if(!truthFallbackSpoken){
-          speak(truthFallback, true);
-          if(_turn&&lastQueuedSpeakItem)_turn.auxItems.push(lastQueuedSpeakItem);
+          if(_say){ speak(_say, true); if(_turn&&lastQueuedSpeakItem)_turn.auxItems.push(lastQueuedSpeakItem); }
           truthFallbackSpoken=true;
         }
         diagnosticLog('TELEMETRY_TRUTH_GATE','blocked LLM vehicle-state claim: '
@@ -6282,7 +6300,7 @@ function oishiRadio(d, forSpeech=false){
   const diff=(d.diff!==undefined)?d.diff:'';
   const pos=(d.pos!==undefined)?d.pos:'';
   switch(d.trigger){
-    case 'personal_best':  return `ベスト更新。${t}。${diff}アップ。`;
+    case 'personal_best':  return `${t}。ベスト更新。${diff}アップ。`;
     case 'first_lap':      return `${t}。基準ラップ。`;
     case 'session_best':   return `セッションベスト。${t}。`;
     case 'lap_consistent': return `${t}。安定している。`;
@@ -6308,9 +6326,10 @@ function oishiRadio(d, forSpeech=false){
     // ★2026-07-24 towing 削除（Yuji方針）：牽引中はドライバー自発の会話に任せる。反射も判定も廃止。
     case 'incident': {
       const d4=(d.delta||0)>=4, r3=(d.recent||0)>=3;
-      if(r3) return [`インシデントが多い。集中しよう。`,`接触が続いてる。冷静に。`][Math.floor(Math.random()*2)];
-      if(d4) return [`接触。落ち着いて。`,`大きい接触。冷静に。`][Math.floor(Math.random()*2)];
-      return [`インシデント。立て直そう。`,`接触。リセットしよう。`][Math.floor(Math.random()*2)];
+      // 315（Monza 12/3）：インシデント点の増加はコース外・スピンでも起きる。接触と言い切らない。
+      if(r3) return [`インシデントが多い。集中しよう。`,`インシデントが続いてる。冷静に。`][Math.floor(Math.random()*2)];
+      if(d4) return [`大きいインシデント。落ち着いて。`,`大きいインシデント。冷静に。`][Math.floor(Math.random()*2)];
+      return [`インシデント。立て直そう。`,`インシデント。リセットしよう。`][Math.floor(Math.random()*2)];
     }
     case 'position_up':    return [`P${pos}。`,`P${pos}。ナイスパス。`,`順位アップ。P${pos}。`][Math.floor(Math.random()*3)];
     case 'position_down':  return `P${pos}。1つ後退。`;

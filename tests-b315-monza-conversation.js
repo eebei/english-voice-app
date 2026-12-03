@@ -40,6 +40,19 @@ async function turn(prior, text) {
   const n = await turn(['前6.2秒。'], '違う、インシデントは11だよ');
   check('否定を伴う指摘は訂正のまま', n.dispute.some(t => /DISPUTE_DETECTED/.test(t)), n.dispute);
 
+  // インシデント点の増加を接触と言い切らない／ベストはタイム→更新→改善量。実bridge messageから実画面の文を作る。
+  const h = H.boot({});
+  await h.sleep(300);
+  h.enterRace({ track: 'Autodromo Nazionale Monza', car: 'Mercedes-AMG GT3 2020' });
+  const lines = (data) => { const out = new Set(); for (let i = 0; i < 60; i++) out.add(h.w.eval(`oishiRadio(${JSON.stringify(data)},false)`)); return [...out]; };
+  for (const [label, data] of [['連続', { delta: 2, recent: 3 }], ['大きい', { delta: 4, recent: 1 }], ['通常', { delta: 2, recent: 1 }]]) {
+    const got = lines({ trigger: 'incident', ...data });
+    check(`インシデント（${label}）は接触と言い切らない`, got.length > 0 && got.every(t => /インシデント/.test(t) && !/接触/.test(t)), got);
+  }
+  const best = lines({ trigger: 'personal_best', time: '1:48.086', diff: 0.35 });
+  check('ベスト更新はタイム→更新→改善量の順', best.length === 1 && /^1:48\.086。ベスト更新。0\.35アップ。$/.test(best[0]), best);
+  h.dom.window.close();
+
   console.log(`\n=== b315 monza conversation: ${pass} passed, ${fail} failed ===`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });
