@@ -355,6 +355,10 @@ if node tests-dispute-boundaries.js >/dev/null 2>&1; then echo "   ✅ 15ケー�
 echo "▶ Build 315：Monza実走の会話再生"
 if out=$(node tests-b315-monza-conversation.js 2>&1); then echo "   ✅ ${out##*=== }"; else echo "   ❌ 不合格"; node tests-b315-monza-conversation.js 2>&1|tail -8; fail=1; fi
 
+echo "▶ Build 315：給油後の残り周回の中心／上側と、給油前の待機音声の失効"
+if out=$(python3 irsdk-bridge/tests_b315_post_stop_count.py 2>&1); then echo "   ✅ ${out##*Ran }"; else echo "   ❌ 不合格"; echo "$out"|tail -8; fail=1; fi
+if out=$(node tests-b315-pit-expiry.js 2>&1); then echo "   ✅ ${out##*=== }"; else echo "   ❌ 不合格"; node tests-b315-pit-expiry.js 2>&1|tail -8; fail=1; fi
+
 echo "▶ 9月Luna-only表示：他キャラクターは2027年予定・選択不可"
 if out=$(node tests-luna-2027-ui.js 2>&1); then echo "   ✅ ${out##*[}"; else echo "   ❌ 不合格"; node tests-luna-2027-ui.js 2>&1|tail -8; fail=1; fi
 

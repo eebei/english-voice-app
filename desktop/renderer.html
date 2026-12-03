@@ -11346,17 +11346,19 @@ function observeOwnPitCompletion(live){
   return true;
 }
 function onOwnPitCompleted(live,gained){
-  const dropped=invalidateQueuedSpeech(['pit_undercut_proposal','fuel_window_watch','pit_post_stop_fuel','pit_save_progress','fuel_window_forecast','pit_rival_update'],'own_pit_completed');
+  // 315：給油前の残量で作った停止案・基準案・箱コール・燃料警告も、待機中なら鳴らさない（給油後の結論は実残量から作り直す）。
+  const dropped=invalidateQueuedSpeech(['pit_undercut_proposal','fuel_window_watch','pit_post_stop_fuel','pit_save_progress','fuel_window_forecast','pit_rival_update',
+    'initial_strategy_plans','strategy_plan_decision','strategy_plan_box_call','bridge_strategy_proposal','canonical_strategy_briefing','fuel_strategy_warning','fuel_warning','fuel_margin_hold','fuel_strategy_safe'],'own_pit_completed');
   diagnosticLog('OWN_PIT_COMPLETED','n='+ownPitObserver.completions+' lap='+ownPitObserver.lastCompletedLap+' refuel_l='+(Number.isFinite(gained)?gained.toFixed(1):'-')+' fuel='+(Number.isFinite(Number(live.fuel))?Number(live.fuel).toFixed(1):'-')+' queued_dropped='+dropped);
   if(fuelWindowWatch.armed) releaseFuelWindowWatch('pit_completed');
   // 旧い比較・提案を失効：次のLapまで古い「入る周」の提案を出さない。新しい計算は次のtelemetryで残量から出す。
   undercutState.proposalKey=null;undercutState.proposalLapKey='pit_completed|'+ownPitObserver.completions;
   pitCompareState.packet=null;pitCompareState.lapKey='';
-  postPitFuel.pendingFor=ownPitObserver.completions;
+  postPitFuel.pendingFor=ownPitObserver.completions;postPitFuel.added_l=gained;
   fuelForecast.prev=null;fuelForecast.inflight=null;   // 旧い見込みは音声まで失効（給油後は実残量からの再計算だけ）
 }
 // 給油後：実際の残量からチェッカーまでを計算し直し、新しい結論がある時だけ一文で伝える（同じ内容は繰り返さない）。
-const postPitFuel={pendingFor:0,announcedFor:0};
+const postPitFuel={pendingFor:0,announcedFor:0,added_l:null};
 // ★B314 #2：給油を確認した後の再ピット自発案内の抑止。真の燃料不足警告（fuel_warning等）は止めない。長耐久の複数回停止の予告は対象外。
 function postServiceRepitSuppressed(live,kind){
   try{
@@ -11417,7 +11419,9 @@ function maybePostPitFuelUpdate(live){
   const need=res.need_l,margin=res.margin_l;
   // 設定の給油回数を済ませているのに足りない時は、設定との衝突を明示する（監督 2026-11-18）。
   const rr=currentRaceRules(live),req=rr&&rr.applies?rr.refuels_required:null,conflict=req!==null&&refuelsDone()>=req;
-  const text=window.PitwallFuelFinish.postStopSentence(res,jp?'jp':'en',conflict?req:null);
+  // 315：実際に増えた量を添え、同じ判定からゴール時の余裕／不足まで一度で伝える（もう一度入る案内の文は変えない）。
+  const base=window.PitwallFuelFinish.postStopSentence(res,jp?'jp':'en',conflict?req:null),added=postPitFuel.added_l;
+  const text=!Number.isFinite(added)?base:jp?base.replace(/^給油完了/,`約${added.toFixed(1)}L入れて給油完了`):base.replace(/^Fuel done/,`Added about ${added.toFixed(1)} L. Fuel done`);
   const key=ownPitObserver.completions+'|'+res.verdict;
   postPitFuel.announcedFor=postPitFuel.pendingFor;   // 完了ごとに一度だけ（同じ完了では繰り返さない）
   // いま伝えた内容を節約の進捗の起点にする（直後の周に同じことを繰り返さない）。

@@ -221,7 +221,9 @@ class Crossings(unittest.TestCase):
         self.assertEqual(self.timed(fuel_strategy={'estimated_crossings_to_finish': 10, 'evaluated_lap': 16}),
                          (10, 11), 'central re-evaluated mid-lap, upper still from lap 15')
         self.assertEqual(self.timed(fuel_strategy={'provisional_laps_to_time_expiry': 8, 'evaluated_lap': 16}),
-                         (8, 8))
+                         (7, 8), 'the provisional count already holds one possible final lap: it is the upper one')
+        self.assertEqual(self.timed(fuel_strategy={'provisional_laps_to_time_expiry': 1, 'evaluated_lap': 16}),
+                         (1, 1))
         self.assertEqual(bridge.repeat_stop_crossings(
             is_time_race=False, lap_crossings=(6, 6), fuel_strategy=None, timed_evaluation=None,
             current_lap=20), (6, 6))

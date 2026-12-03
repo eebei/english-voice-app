@@ -1811,7 +1811,10 @@ def repeat_stop_crossings(*, is_time_race, lap_crossings, fuel_strategy,
     # 中心と上側は評価した周がずれることがあるので、それぞれ自分の評価周から数え直す。
     upper_evaluated = timed.get('evaluated_lap', evaluated)
     if not isinstance(predicted, int):
-        predicted, upper = live.get('provisional_laps_to_time_expiry'), None
+        # 315（Monza 12/3）：暫定値は「タイムアップまでの周回＋起こり得る1周」＝上側の数。停止の要否は中心予測で決めるので、
+        # 足した1周を外した数を中心、暫定値を上側にする。中心で停止を決めると、足りている車へ停止を指示した。
+        upper, upper_evaluated = live.get('provisional_laps_to_time_expiry'), evaluated
+        predicted = upper - 1 if isinstance(upper, int) and upper >= 2 else upper
 
     def now(count, at):
         passed = (max(0, int(current_lap) - at)
