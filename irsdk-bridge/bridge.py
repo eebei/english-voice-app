@@ -51,6 +51,7 @@ import plan_fuel_authority as plan_fuel_authority_mod
 import session_race_state as session_race_state_mod
 import session_authority as session_authority_mod
 import gap_authority
+import relative_gap as relative_gap_mod
 import pit_loss_calibrator as pit_loss_calibrator_mod
 import field_snapshot as field_snapshot_mod
 import pit_exit_forecaster as pit_exit_forecaster_mod
@@ -3583,6 +3584,11 @@ def parse_session_info(yaml_str):
                     current_driver['car_model'] = (
                         stripped.split(':', 1)[1].strip()
                         .strip('"').strip("'"))
+                elif stripped.startswith('CarClassEstLapTime:'):
+                    try:
+                        current_driver['class_est_lap_s'] = float(stripped.split(':')[1].strip())
+                    except:
+                        pass
                 elif stripped.startswith('CarClassRelSpeed:'):
                     try:
                         current_driver['class_rel_speed'] = int(stripped.split(':')[1].strip())
@@ -3898,6 +3904,7 @@ def poll_iracing():
     sessions_map = {}           # SessionNum -> SessionType（現在のセッション種別判定用）
     session_details_map = {}    # SessionNum -> configured duration/lap contract
     car_relspeed_map = {}       # car_idx -> rel speed
+    car_class_est_map = {}      # car_idx -> iRacingのクラス基準ラップ秒（相対秒差用）
     car_irating_map = {}        # car_idx -> iRating（危険ドライバー警告用）
     car_sr_map = {}             # car_idx -> Safety Rating値（例 2.34）
     car_number_map = {}         # car_idx -> ゼッケン（危険ドライバー警告での認識度向上用）
@@ -4664,6 +4671,8 @@ def poll_iracing():
                             car_number_map[d['car_idx']] = d['car_number']
                         if 'car_idx' in d and 'class_rel_speed' in d:
                             car_relspeed_map[d['car_idx']] = d['class_rel_speed']
+                        if 'car_idx' in d and 'class_est_lap_s' in d:
+                            car_class_est_map[d['car_idx']] = d['class_est_lap_s']
                         if 'car_idx' in d and 'irating' in d:
                             car_irating_map[d['car_idx']] = d['irating']
                         if 'car_idx' in d and 'lic_level' in d:
@@ -8179,6 +8188,7 @@ def poll_iracing():
         nearest_ahead_idx = None
         nearest_behind_idx = None
         _same_class_main = set()
+        _rel_est_times = reader.read_float_array('CarIdxEstTime', 64)
         if (player_car_idx >= 0 and onTrack and not onPit and not in_formation
                 and not is_qualifying_session):
             car_f2_times   = reader.read_float_array('CarIdxF2Time', 64)
@@ -8615,7 +8625,13 @@ def poll_iracing():
                             _pd = _opct - _ppct
                             if _pd > 0.5: _pd -= 1.0
                             elif _pd < -0.5: _pd += 1.0
-                            _mcgap = -_pd * player_last_lap   # 正=後方(迫っている) / 負=前方(抜かれ済み)
+                            # 315（Monza 12/3）：秒差はSDKの推定到達時間から（速いクラスは後ろの車の基準）。
+                            #   距離×自分の直前ラップは、SDKの値が無い時だけの代わりにする。正=後方 / 負=前方。
+                            _mcgap = relative_gap_mod.relative_gap_s(
+                                player_car_idx, _mi, _rel_est_times, car_dist_pct, car_class_est_map)
+                            _mc_source = 'sdk_est_time'
+                            if _mcgap is None:
+                                _mcgap, _mc_source = -_pd * player_last_lap, 'distance_estimate'
                             # ★観測窓は広く、発話は準備6秒/直前3秒。
                             if _mcgap <= 0 or _mcgap > MC_OBSERVE_SEC:
                                 multiclass_gap_history.pop(_mi, None)
@@ -8643,7 +8659,8 @@ def poll_iracing():
                                 'class_pos': (_cls_pos_mc[_mi]
                                               if _cls_pos_mc and _mi < len(_cls_pos_mc)
                                               else None),
-                                'closing_rate': _closing_rate, 'eta': _eta})
+                                'closing_rate': _closing_rate, 'eta': _eta,
+                                'source': _mc_source, 'distance_s': -_pd * player_last_lap})
 
                         _seen_classes = set()
                         for _cn, _candidates in _mc_groups.items():
@@ -8663,6 +8680,13 @@ def poll_iracing():
                             if (_stg > multiclass_stage.get((_cn,_primary['car_idx']), 0)
                                     and (_stg==2 or _gap_radio_budget.allows(time.time()))):
                                 _shape, _clusters = _describe_traffic(_gaps)
+                                # 実機でブラックボックスと照合するための生の値（秒差の出所を残す）。
+                                log('REL GAP CHECK multiclass idx=%s source=%s gap=%.2f distance_estimate=%.2f '
+                                    'est_player=%s est_other=%s class_lap_player=%s class_lap_other=%s' % (
+                                        _primary['car_idx'], _primary['source'], _primary['gap'], _primary['distance_s'],
+                                        relative_gap_mod._at(_rel_est_times, player_car_idx),
+                                        relative_gap_mod._at(_rel_est_times, _primary['car_idx']),
+                                        car_class_est_map.get(player_car_idx), car_class_est_map.get(_primary['car_idx'])))
                                 log("MC fire class=%s nearest=%.1fs gaps=%s shape=%s clusters=%s stage=%d"
                                     % (_cn, _near, [round(g,1) for g in _gaps], _shape, _clusters, _stg))
                                 _publish_or_stage({'type': 'radio', 'trigger': 'multiclass',
@@ -8724,8 +8748,12 @@ def poll_iracing():
                         # arbitrary class-position questions, but on long tracks it
                         # can remain unchanged for minutes and must not be narrated as
                         # the current nearest-car gap.
-                        _physical_signed = None
-                        if (car_dist_pct and player_car_idx < len(car_dist_pct)
+                        # 315：まずSDKの推定到達時間による相対秒差。SDKの値が無い時だけ距離からの推定。
+                        _physical_signed = (relative_gap_mod.relative_gap_s(
+                            player_car_idx, _si, _rel_est_times, car_dist_pct, car_class_est_map)
+                            if _si != player_car_idx else None)
+                        if (_physical_signed is None
+                                and car_dist_pct and player_car_idx < len(car_dist_pct)
                                 and _si < len(car_dist_pct)
                                 and isinstance(player_last_lap, (int, float))
                                 and player_last_lap > 20):

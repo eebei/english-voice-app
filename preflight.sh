@@ -359,6 +359,9 @@ echo "▶ Build 315：給油後の残り周回の中心／上側と、給油前�
 if out=$(python3 irsdk-bridge/tests_b315_post_stop_count.py 2>&1); then echo "   ✅ ${out##*Ran }"; else echo "   ❌ 不合格"; echo "$out"|tail -8; fail=1; fi
 if out=$(node tests-b315-pit-expiry.js 2>&1); then echo "   ✅ ${out##*=== }"; else echo "   ❌ 不合格"; node tests-b315-pit-expiry.js 2>&1|tail -8; fail=1; fi
 
+echo "▶ Build 315：前後の秒差はSDKの推定到達時間から（実poll replay）"
+if out=$(python3 irsdk-bridge/tests_b315_relative_gap.py 2>&1); then echo "   ✅ ${out##*Ran }"; else echo "   ❌ 不合格"; echo "$out"|tail -8; fail=1; fi
+
 echo "▶ 9月Luna-only表示：他キャラクターは2027年予定・選択不可"
 if out=$(node tests-luna-2027-ui.js 2>&1); then echo "   ✅ ${out##*[}"; else echo "   ❌ 不合格"; node tests-luna-2027-ui.js 2>&1|tail -8; fail=1; fi
 
