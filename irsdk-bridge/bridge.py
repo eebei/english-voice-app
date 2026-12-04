@@ -52,7 +52,6 @@ import session_race_state as session_race_state_mod
 import session_authority as session_authority_mod
 import gap_authority
 import relative_gap as relative_gap_mod
-import pit_command as pit_command_mod
 import pit_loss_calibrator as pit_loss_calibrator_mod
 import field_snapshot as field_snapshot_mod
 import pit_exit_forecaster as pit_exit_forecaster_mod
@@ -623,7 +622,9 @@ def _finish_ptt_capture(capture_id, frames, dev_idx, sample_width, wav_dir=None)
 #   5. ドライバーの「静かにして」は P3〜P5 の予算を絞るだけ。P0/P1 には効かせない
 PRIORITY = {
     # P0 安全・即時（0.1秒が命。絶対に落とさない）
-    'stopped_ahead': 0, 'side_by_side': 0, 'crash_check': 0, 'incident': 0, 'damage_report': 0,
+    'stopped_ahead': 0, 'side_by_side': 0, 'crash_check': 0, 'damage_report': 0,
+    # 315：インシデント点の通知は接触と限らない。読み上げ中でも左右の反射(P0)が割り込めるようP1（予算・ダッキングは対象外のまま）。
+    'incident': 1,
     # 黄旗はコース閉塞の宣言そのもの。停止車両と同格で扱う（2026-08-30 修正2）。
     'yellow_flag': 0,
     # P1 安全・文脈（Yuji仕様：GT3は最も遅いクラス＝速い車の接近は危険。必ず報告する）
@@ -1772,10 +1773,6 @@ def _consume_strategy_decision_responses():
 
 _pending_strategy_delivery_reports = []
 
-# 315：Driverが承認したピット設定の実行器（iRacingへ送り、読み戻しで確認する）。
-_pit_command_runner = pit_command_mod.PitCommandRunner(None)
-
-
 # R-B314-4: 適用中の必須給油回数（Owner設定／Driver訂正）はDesktopが持つ。race/session付きで受け取り、
 #   同じレースの判定にだけ使う。
 _driver_refuel_requirement = None
@@ -1987,8 +1984,6 @@ ACTIVITY_ALLOWED_META_TYPES = frozenset({
     'ptt', 'ptt_text', 'ptt_audio', 'ptt_error', 'ptt_diagnostic',
     'ptt_set', 'ptt_mismatch', 'ptt_config',
     'vol_set',
-    # 315：Driverが承認したピット設定の結果（本人の操作への返事。ガレージ中でも届ける）。
-    'pit_setting_result',
     # 接続状態
     'iracing_connected', 'iracing_disconnected', 'telemetry_error',
     'session_info',
@@ -4170,6 +4165,7 @@ def poll_iracing():
     field_pipeline = None
     field_stat_log_at = 0.0
     field_files_logged = 0
+    rel_gap_log_at = 0.0
     field_roster = field_snapshot_mod.RosterTracker(log=log)   # 名簿・race id・SessionNum印・更新番号を同じ解析1回分として持つ
     try:
         if os.environ.get('PITWALL_FIELD_LOG', '1') != '0':
@@ -4989,14 +4985,6 @@ def poll_iracing():
         #   再読込せずに使う——同じframeの根拠であることを保証するため。
         _source_frame_sequence += 1
         _this_frame_race_instance_id = resolve_race_instance_id(info, race_instance_fallback_id)
-        if _pit_command_runner.queue or _pit_command_runner.active:
-            if _pit_command_runner.sender is None:
-                _pit_command_runner.sender = pit_command_mod.windows_sender()
-            for _pit_result in _pit_command_runner.step(
-                    time.time(), race_instance_id=_this_frame_race_instance_id, session_num=cur_snum,
-                    flags=reader.read_int('PitSvFlags'), fuel=reader.read_float('PitSvFuel')):
-                log("PIT SETTING: " + json.dumps(_pit_result, ensure_ascii=False))
-                broadcast(_pit_result)
         # ★WO-002：driver_pit_sequenceは「race_instance_id/session_numが実際に
         #   変わったか」だけを見てresetする。上の複数リセット経路の"どれが今回
         #   発火したか"には依存しない——reconnectでlast_session_sigが強制的に
@@ -8889,6 +8877,25 @@ def poll_iracing():
                     #   8/23実走で自発コールと質問回答が別の数字になり、対象車idxが
                     #   EstTime時点のまま取り残されていた。値・方向・対象車を同時に
                     #   確定し、順位と物理位置が食い違う時は喋らせない。
+                    # 315：同クラス前後の秒差も、画面と同時刻に照合できるよう出所と元の値を10秒ごとに残す。
+                    if class_pos and class_pos > 0 and time.time() - rel_gap_log_at >= 10.0:
+                        for _side, _near_pos in (('ahead', class_pos - 1), ('behind', class_pos + 1)):
+                            _row = standings_by_pos.get(_near_pos)
+                            if not _row:
+                                continue
+                            _ni = _row['car_idx']
+                            _sdk = relative_gap_mod.relative_gap_s(
+                                player_car_idx, _ni, _rel_est_times, car_dist_pct, car_class_est_map)
+                            rel_gap_log_at = time.time()
+                            log('REL GAP CHECK same_class side=%s idx=%s session_num=%s session_time=%s source=%s '
+                                'gap=%.2f f2_gap=%.2f est_player=%s est_other=%s class_lap_player=%s class_lap_other=%s' % (
+                                    _side, _ni, cur_snum, reader.read_double('SessionTime'),
+                                    'sdk_est_time' if _sdk is not None
+                                    else ('distance_estimate' if _row['source_kind'] == 'physical_traffic_gap' else 'f2_time'),
+                                    _row['signed_gap_s'], _f2_arr[_ni] - _player_f2,
+                                    relative_gap_mod._at(_rel_est_times, player_car_idx),
+                                    relative_gap_mod._at(_rel_est_times, _ni),
+                                    car_class_est_map.get(player_car_idx), car_class_est_map.get(_ni)))
                     if class_pos and class_pos > 0:
                         gap_authority_records, _applied, _gap_traces = (
                             gap_authority.apply_same_class_records(
@@ -10897,8 +10904,6 @@ async def handler(websocket):
                         % msg.get('command_id'))
                 elif cmd == 'fuel_reference_request':
                     _queue_fuel_reference(msg)
-                elif cmd == 'pit_setting':
-                    _pit_command_runner.submit(msg, time.time())
                 elif cmd == 'refuel_requirement':
                     if _set_driver_refuel_requirement(msg):
                         log('REFUEL REQUIREMENT: required=%s session_num=%s'

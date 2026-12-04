@@ -94,6 +94,22 @@ async function turn(prior, text) {
   check('前後の車を聞いていなければ添えない', f.w.eval('staleRecoveryGapNow()') === '');
   f.dom.window.close();
 
+  // インシデント点の通知を読んでいる最中でも、左右の反射は待たされない。優先度はbridgeの表から読む。
+  const bridgeSource = require('fs').readFileSync(require('path').join(__dirname, 'irsdk-bridge/bridge.py'), 'utf8');
+  const prioOf = k => Number(bridgeSource.slice(bridgeSource.indexOf('PRIORITY = {')).match(new RegExp(`'${k}': *(\\d)`))[1]);
+  const r = H.boot({});
+  await r.sleep(300);
+  r.enterRace({ track: 'Autodromo Nazionale Monza', car: 'Mercedes-AMG GT3 2020' });
+  r.w.eval(`speak('インシデント。立て直そう。',{prio:${prioOf('incident')},kind:'incident'})`);
+  await r.sleep(50);
+  const during = r.w.eval('[isSpeaking,currentSpeakItem&&currentSpeakItem.kind]');
+  r.w.eval(`speak('左に車。',{prio:${prioOf('side_by_side')},kind:'side_by_side'})`);
+  await r.sleep(50);
+  const after = r.w.eval('currentSpeakItem&&currentSpeakItem.kind');
+  check('インシデント通知の読み上げ中でも左右の反射が割り込む', during[0] === true && during[1] === 'incident' && after === 'side_by_side', { during, after });
+  check('安否確認は最優先のまま', prioOf('crash_check') === 0 && prioOf('incident') === 1);
+  r.dom.window.close();
+
   console.log(`\n=== b315 monza conversation: ${pass} passed, ${fail} failed ===`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

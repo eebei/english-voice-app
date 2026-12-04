@@ -116,6 +116,15 @@ class RealPoll(unittest.TestCase):
         self.assertTrue(live)
         self.assertAlmostEqual(live[-1], 0.10 * 108.0, delta=0.15)     # distance x last lap would say 11.2
 
+    def test_the_same_class_gap_is_recorded_with_its_sdk_source(self):
+        result, _ = multiclass_replay(True)
+        lines = result.logs_containing('REL GAP CHECK same_class side=behind')
+        self.assertTrue(lines)
+        self.assertIn('idx=2 ', lines[-1])
+        self.assertIn('source=sdk_est_time', lines[-1])
+        self.assertIn('class_lap_other=108.0', lines[-1])
+        self.assertAlmostEqual(float(lines[-1].split(' gap=')[1].split()[0]), 0.10 * 108.0, delta=0.15)
+
 
 if __name__ == '__main__':
     unittest.main()
