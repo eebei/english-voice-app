@@ -110,6 +110,32 @@ async function turn(prior, text) {
   check('安否確認は最優先のまま', prioOf('crash_check') === 0 && prioOf('incident') === 1);
   r.dom.window.close();
 
+  // R-B315-3：Lunaが数値を言った直後でも、本人の言い切りは取り消し扱いにしない（実renderer）。
+  for (const prior of ['ベスト更新。1:48.086。', '24周目にピット、給油設定4リットル。']) {
+    const t = H.boot({ chat: () => ({ text: '了解。' }) });
+    await t.sleep(300);
+    t.enterRace({ track: 'Autodromo Nazionale Monza', car: 'Mercedes-AMG GT3 2020' });
+    t.set('lastTelemetry', { cust_id: 7, race_instance_id: 'sub:2002', session_num: 2, session_type: 'Race' });
+    t.w.eval(`addMsg('ai',${JSON.stringify(prior)})`);
+    await t.say('いや、もう このレース 諦めよう。リタイアするで 次のレースやろ。');
+    await t.sleep(200);
+    const said = t.diag(/\[LunaJP\]/).join('\n');
+    check(`#4 実画面：直前が「${prior}」でも意思を受け、取り消すと言わない`, /ここまでにしよう/.test(said) && !/取り消す/.test(said) && t.diag(/DISPUTE_/).length === 0, { said, dispute: t.diag(/DISPUTE_/) });
+    t.dom.window.close();
+  }
+  // R-B315-2・4：打ち消し・質問・走りの話は、固定の受理にせず会話へ届く（実renderer）。
+  for (const line of ['まだリタイアする気はない', 'リタイアするの', 'タイヤを大事にして走るね']) {
+    const t = H.boot({ chat: () => ({ text: 'わかった。' }) });
+    await t.sleep(300);
+    t.enterRace({ track: 'Autodromo Nazionale Monza', car: 'Mercedes-AMG GT3 2020' });
+    t.set('lastTelemetry', { cust_id: 7, race_instance_id: 'sub:2002', session_num: 2, session_type: 'Race' });
+    await t.say(line);
+    await t.sleep(200);
+    const said = t.diag(/\[LunaJP\]/).join('\n');
+    check(`実画面：${line} は会話へ届く`, t.state.chats.length === 1 && !/ここまでにしよう|ピット設定を変えられない/.test(said), { chats: t.state.chats.length, said });
+    t.dom.window.close();
+  }
+
   console.log(`\n=== b315 monza conversation: ${pass} passed, ${fail} failed ===`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

@@ -24,6 +24,17 @@ const E = (o) => F.evaluate(o);
   const m = F.postStopSentence(c, 'jp', null), s = F.postStopSentence(E({ fuel_l: 14.4, burn_l: 3.8, crossings: 4 }), 'jp', null);
   ck('U8 ぎりぎりの時は「足りる」と言い切らず、チェッカー増と節約の次の行動を添える', /ぎりぎり/.test(m) && /1周増えると足りない/.test(m) && /節約/.test(m) && !/このままゴールまで足りる/.test(m), m);
   ck('U9 節約で届く時は再ピットを勧めず、1周あたりの節約量を言う', /節約で届く/.test(s) && /1周あたり約0\.20L/.test(s) && !/入る必要がある/.test(s), s);
+  // R-B315-5：中心の予測が「節約で届く」でも、1周増えた場合の不足を落とさない（検査の再生の実数値）。
+  const lost = E({ fuel_l: 28.4, burn_l: 2.9, crossings: 11, crossings_upper: 12, lap_dist_pct: 0.99 });
+  const lt = F.postStopSentence(lost, 'jp', null);
+  ck('U9b 1周増えると節約で届かない時は、不足量を言い、もう一度入らないと言い切らない', lost.verdict === 'save' && lost.upper.verdict === 'stop_needed' && /3\.5L足りず/.test(lt) && /節約だけでは届かないかもしれない/.test(lt) && !/もう一度入らず|節約でいこう/.test(lt), lt);
+  const upperSave = { ready: true, verdict: 'save', margin_l: -0.2, save_per_lap_l: 0.02, upper: { ready: true, verdict: 'save', margin_l: -1.5, save_per_lap_l: 0.15 } };
+  const us = F.postStopSentence(upperSave, 'jp', null);
+  ck('U9c 1周増えても節約で届く時は、その場合の不足と節約量を言う', /1\.5L足りない/.test(us) && /0\.15L/.test(us) && !/もう一度入る/.test(us), us);
+  const prog = F.saveProgress(lost), pt = F.saveProgressSentence(prog, null, 'jp');
+  ck('U9d 給油後の節約の進捗でも、1周増える側の不足を落とさない', prog.kind === 'save' && /1周増えると約3\.5L足りず/.test(pt), pt);
+  const marginalOver = F.postStopSentence({ ready: true, verdict: 'marginal', margin_l: 0.5, upper: { ready: true, verdict: 'stop_needed', margin_l: -3.0 } }, 'jp', null);
+  ck('U9e 予測どおりなら届くが1周増えると節約で届かない時もそう言う', /節約だけでは届かないかもしれない/.test(marginalOver) && !/節約していこう/.test(marginalOver), marginalOver);
   const rs = (v, extra = {}) => F.repitSuppression({ refuels_done: 1, result: v ? { ready: true, verdict: v } : null, kind: 'undercut_proposal', ...extra });
   ck('U10 給油後の再ピット抑止：能動の追越し提案は enough/marginal/save/unknown で抑止、stop_needed は抑止しない。給油前・長耐久の複数回停止は対象外', ['enough', 'marginal', 'save', null].every(v => !!rs(v)) && rs('stop_needed') === null && F.repitSuppression({ refuels_done: 0, result: { ready: true, verdict: 'enough' } }) === null && rs('enough', { multi_stop: true }) === null);
   const pl = (extra) => F.repitSuppression({ refuels_done: 1, kind: 'initial_strategy_plans', result: { ready: true, verdict: 'marginal', margin_l: 1 }, ...extra });

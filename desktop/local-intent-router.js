@@ -268,6 +268,36 @@
   const PREVIOUS_FUEL_RE=/(?:前回|前の|この前).{0,10}(?:給油|ガソリン|フューエル|fuel)|(?:前回|前の|この前).{0,10}ピット.{0,12}(?:給油|何リットル|リットル|リッター|量)|last.*fuel|prev.*refuel/i;
 
   // One semantic decision is shared by the public command API and sendMsg.
+  // R-B315-2：本人がやめると言い切った発話だけを受ける。文の一部の「リタイアする」には反応せず、
+  //   発話の全部が「前置き・言い切り・次へ切り替える一言」でできている時に限る。打ち消し・質問・
+  //   他車の話・条件の話は、余った言葉があるので受理しない（迷う時は会話へ）。
+  const RETIRE_FILLER = '(?:いや|うん|よし|じゃあ?|ごめん|あー|もう|もうね|これは|今回は?|ここは|(?:もう)?(?:無理|むり|だめ|ダメ)(?:だ|や|やわ|だわ)?)';
+  const RETIRE_SUBJECT = '(?:(?:俺|僕|私|自分)は?)?(?:もう)?(?:(?:この|今回の)?レース(?:は|を)?)?(?:もう)?';
+  const RETIRE_CORE = '(?:(?:リタイア|リタイヤ|棄権)(?:する(?:わ|で|よ|ね|ぞ|か。)?|します(?:わ|ね|よ)?|しよう(?:か。)?|だ(?:わ|な|ね)?)|(?:(?:この|今回の)?レース)(?:は|を)?(?:もう)?(?:諦め|あきらめ|捨て)(?:よう|る(?:わ|で|よ|ね)?|ます))';
+  const RETIRE_NEXT = '(?:次(?:の)?(?:レース)?(?:へ|に)?(?:行こう|いこう|行くわ|やろうか?|やろ|切り替えよう)?|切り替えよう|切り替えるわ|ピット(?:に|へ)(?:戻る(?:わ|ね)?|戻ろう)|お疲れ(?:様|さま)?)';
+  const RETIRE_JA = new RegExp('^(?:' + RETIRE_FILLER + ')*' + RETIRE_SUBJECT + RETIRE_CORE
+    + '(?:' + RETIRE_FILLER + '|' + RETIRE_SUBJECT + RETIRE_CORE + '|' + RETIRE_NEXT + ')*$');
+  const RETIRE_EN = /^(?:(?:ok(?:ay)?|no|that'?s it|well)[\s,.]+)*(?:i(?:'m| am) retiring|let'?s retire)(?: (?:from )?(?:this|the) race)?[\s.!]*$/i;
+  function isRetireDeclaration(raw) {
+    const text = String(raw || '').trim();
+    if (!text || /[?？]/.test(text)) return false;
+    return RETIRE_EN.test(text) || RETIRE_JA.test(text.replace(/[\s、。,.！!…]/g, ''));
+  }
+
+  // R-B315-4：ピット作業を変える「頼み」だけ。作業名のすぐ後ろ（本数・左右・助詞だけ）に頼みの動詞が来る時に限る
+  //   （「タイヤを大事にして」「気にして」「気をつけて」「レインにしては」は走りの話なので会話へ）。
+  const PIT_PART = '(?:(?:レイン|ウェット|ドライ|スリック)?タイヤ|レイン|ウェット|ドライ(?!バー|ブ)|スリック)';
+  const PIT_SCOPE = '(?:は|を|も|の|に|へ)?(?:(?:4|四|４)本|全部|全輪|左右|右側?|左側?|フロント|リア|前|後ろ)?(?:とも|全部)?(?:は|を|も|に|へ)?';
+  const PIT_SERVICE_JA = new RegExp(PIT_PART + PIT_SCOPE + '(?:交換して|交換にして|替えて|変えて|外して|はずして)(?!は|も|から|る|た|ない)'
+    + '|(?:レイン|ウェット|ドライ|スリック)(?:タイヤ)?(?:に|へ)して(?!は|も|から|る|た|ない)'
+    + '|(?:ティアオフ|ファストリペア|ファスト\\s*リペア)(?:は|を|も)?(?:交換して|付けて|つけて|外して|はずして|して)(?!は|も|から|る|た|ない)');
+  const PIT_SERVICE_EN = /\b(?:change|switch|put on|fit)\b.{0,16}\b(?:tyres?|tires?|wets?|slicks|tear[- ]?off)\b/i;
+  function isPitServiceRequest(raw) {
+    const text = String(raw || '');
+    return (PIT_SERVICE_JA.test(text.replace(/[\s、]/g, '')) || PIT_SERVICE_EN.test(text))
+      && !/[?？]|どう|べき|かな|運転|走り|言い方|音量|\bshould\b/i.test(text);
+  }
+
   function classifyDriverIntent(raw) {
     const text=normalizeSttText(String(raw||'').trim());
     const windowTopic=/(?:ウ[ィイ]?ンド(?:ウ)?|ウインド(?:ウ)?|window)/i.test(text);
@@ -1389,13 +1419,11 @@
     // old Turn-1 briefing.  Questions and operational requests still fall
     // through to the deterministic cards / conversational engineer.
     // タイヤ等のピット作業を「変えて」と頼まれた時は、操作できないことと手順を端末内で答える（AIの空応答で接続エラーにしない）。
-    if (/(?:(?:タイヤ|レイン|ウェット|ドライ(?!バー|ブ)|ティアオフ|ファストリペア|ファスト\s*リペア).{0,14}(?:交換して|交換にして|替えて|変えて|にして|付けて|つけて|外して|はずして))|\b(?:change|switch|put on|fit)\b.{0,16}\b(?:tyres?|tires?|wets?|slicks|tear[- ]?off)\b/i.test(text)
-        && !/[?？]|どう|べき|かな|運転|走り|言い方|音量|\bshould\b/i.test(text)) {
+    if (isPitServiceRequest(text)) {
       return answer('pit_service_request_unsupported', isJP(lang) ? '了解。ただ今の版は音声でピット設定を変えられない。ブラックボックスのタイヤ画面で切り替えて。' : 'Copy, but this version cannot change pit settings by voice. Set it on the tyre black box.');
     }
-    // 本人がやめると言い切った時は受ける。迷い・質問・打ち消しは会話へ。
-    if (live && /race/i.test(String(live.session_type||'')) && !/[?？]|かな|べき|どう|しない|したくない|させない|相手|あいつ|他の車/.test(text)
-        && /(?:リタイア|リタイヤ|棄権)(?:する|しよう|します|するわ|するで|するよ|だ)|(?:このレース|レース).{0,6}(?:諦め|あきらめ|捨て)(?:よう|る)|\b(?:i(?:'m| am) retiring|let'?s retire)\b/i.test(text)) {
+    // 本人がやめると言い切った時は受ける。迷い・質問・打ち消し・他車の話は会話へ。
+    if (live && /race/i.test(String(live.session_type||'')) && isRetireDeclaration(text)) {
       return answer('retire_ack', isJP(lang) ? '了解、このレースはここまでにしよう。安全にピットへ戻って。次に切り替えよう。' : 'Copy, we stop here. Bring it back to the pits safely, then on to the next one.');
     }
     if (!/[?？]/.test(text) && /(?:無事.{0,6}完走|完走.{0,6}目指|インシデント.{0,6}ゼロ|bring it home|finish clean)/i.test(text)) {
@@ -1524,5 +1552,5 @@
   }
 
   return { route, QUESTION_CANDIDATES, matchQuestionCandidate, formatDuration, formatLapTime, fuelWindowStatus, normalizeLapWords,
-    driverPlanCommand, classifyDriverIntent };
+    driverPlanCommand, classifyDriverIntent, isRetireDeclaration, isPitServiceRequest };
 }));

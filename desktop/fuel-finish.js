@@ -44,8 +44,19 @@
       const um = Math.abs(U.margin_l).toFixed(1);
       if (U.margin_l >= 0) return jp ? `給油完了。ゴールまで届く見込み。ただチェッカーが1周増える可能性があって、その場合の余裕は約${um}Lしかない。少し節約していこう。`
         : `Fuel done. It should reach the finish, but there may be one extra lap, leaving only about ${um} L. Save a little.`;
+      if (U.verdict === 'stop_needed') return jp ? `給油完了。予測どおりなら届くけど、チェッカーが1周増える可能性があって、その場合は約${um}L足りず、節約だけでは届かないかもしれない。もう一度入る可能性も残しておこう。`
+        : `Fuel done. On the forecast it reaches the finish, but one possible extra lap would leave us about ${um} L short, maybe more than saving covers. Another stop is still possible.`;
       return jp ? `給油完了。予測どおりなら届くけど、チェッカーが1周増える可能性があって、その場合は約${um}L足りない。節約していこう。`
         : `Fuel done. On the forecast it reaches the finish, but one possible extra lap would leave us about ${um} L short. Save fuel.`;
+    }
+    // R-B315-5：中心の予測が「節約で届く」でも、1周増えた場合の不足を落とさない。節約で届かないなら言い切らない。
+    if (U && U.ready && res.verdict === 'save' && U.margin_l < 0) {
+      const um = Math.abs(U.margin_l).toFixed(1), s = res.save_per_lap_l.toFixed(2);
+      if (U.verdict === 'stop_needed') return jp ? `給油完了。予測どおりなら約${m}L足りず、1周約${s}Lの節約で届く。ただチェッカーが1周増えると約${um}L足りず、節約だけでは届かないかもしれない。もう一度入る可能性も残しておこう。`
+        : `Fuel done. On the forecast we are about ${m} L short and saving about ${s} L per lap covers it. One extra lap would leave us about ${um} L short, maybe more than saving covers. Another stop is still possible.`;
+      const us = U.save_per_lap_l.toFixed(2);
+      return jp ? `給油完了。約${m}L足りないけど、1周約${s}Lの節約で届く見込み。チェッカーが1周増えると約${um}L足りないから、その場合は1周約${us}Lの節約が要る。`
+        : `Fuel done. About ${m} L short; saving about ${s} L per lap covers it. With one extra lap we would be about ${um} L short and need about ${us} L per lap.`;
     }
     if (res.verdict === 'enough') return jp ? `給油完了、このままゴールまで足りる（余裕約${m}L）。` : `Fuel done, enough to the finish (about ${m} L spare).`;
     if (res.verdict === 'marginal') return jp ? `給油完了。ゴールまで届く見込みだけど、余裕は約${m}Lでぎりぎり。チェッカーが1周増えると足りないから、少し節約していこう。`
@@ -81,7 +92,11 @@
   function saveProgress(res) {
     if (!res || !res.ready || res.verdict === 'stop_needed') return null;
     const U = res.upper;
-    if (res.verdict === 'save') return { kind: 'save', short_l: -res.margin_l, target_l: res.burn_l - res.save_per_lap_l };
+    if (res.verdict === 'save') {
+      const out = { kind: 'save', short_l: -res.margin_l, target_l: res.burn_l - res.save_per_lap_l };
+      if (U && U.ready && U.verdict === 'stop_needed') out.upper_over_l = -U.margin_l;   // 1周増えると節約で届かない
+      return out;
+    }
     if (U && U.ready && U.margin_l < 0) return { kind: U.verdict === 'save' ? 'upper_save' : 'upper_over', short_l: -U.margin_l, target_l: res.burn_l + U.margin_l / U.laps_left };
     return { kind: 'clear', short_l: null, target_l: null };
   }
@@ -98,6 +113,9 @@
     if (now.kind === 'clear') return jp ? '節約の分は足りた。このまま完走できる見込み。' : 'The saving is done. We should reach the finish from here.';
     const m = now.short_l.toFixed(1), t = now.target_l.toFixed(2);
     const last = u === null || !(u > 0) ? '' : jp ? `前の周は${u.toFixed(2)}L。` : ` Last lap used ${u.toFixed(2)} L.`;
+    if (now.kind === 'save' && now.upper_over_l > 0) { const o = now.upper_over_l.toFixed(1);
+      return (jp ? `予測どおりならゴールまで約${m}L不足で、1周${t}L以内なら届く。ただ1周増えると約${o}L足りず、節約だけでは届かないかもしれない。`
+        : `On the forecast we are about ${m} L short; ${t} L per lap covers it. One extra lap would be about ${o} L short, maybe more than saving covers.`) + last; }
     if (now.kind === 'save') return (jp ? `ゴールまで約${m}L足りない。1周${t}L以内で走れば届く。` : `About ${m} L short to the finish. Keep each lap within ${t} L.`) + last;
     if (now.kind === 'upper_save') return (jp ? `予測どおりなら届く。1周増えると約${m}L足りないから、1周${t}L以内が安全。` : `On the forecast we make it. One extra lap would be about ${m} L short, so ${t} L per lap is safe.`) + last;
     // 入庫の案内は約束しない（追加の周が終盤で決まると、入れる時点を過ぎることがある）。

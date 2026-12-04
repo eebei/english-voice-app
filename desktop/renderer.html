@@ -3172,7 +3172,9 @@ async function sendMsg(inputSource, entry){
   if(cmBox && typeof window.PitwallConversationMemoryBox!=='undefined'){
     window.PitwallConversationMemoryBox.addTurn(cmBox,{who:'driver',text,at:Date.now()});
   }
-  const disputeHit=(!_afterFinish && !(typeof _hypothetical!=='undefined'&&_hypothetical) && !historicalRecallTurn && cmBox && window.PitwallDisputeDetector)
+  // R-B315-3：本人がやめると言い切った発話の「いや」は、直前の数値への訂正ではない。
+  const retireDeclared=!!window.PitwallLocalIntentRouter?.isRetireDeclaration?.(text);
+  const disputeHit=(!retireDeclared && !_afterFinish && !(typeof _hypothetical!=='undefined'&&_hypothetical) && !historicalRecallTurn && cmBox && window.PitwallDisputeDetector)
     ? window.PitwallDisputeDetector.detect(text,{
         lunaTurns:window.PitwallConversationMemoryBox.turnContext(cmBox,Date.now())
           .filter(t=>t.who==='luna'),
@@ -6387,7 +6389,7 @@ function oishiRadio(d, forSpeech=false){
       if(!b.fuel_window_open) return baseline;
       return `${baseline}アンダーカットの窓は${timing(b.target_in_laps)}。前走車とのペース差と復帰位置が揃えば出す。`;
     }
-    case 'repeat_stop_withdrawn': return '今の残量でゴールまで届く。さっきの再ピット案は取り下げる。';
+    case 'repeat_stop_withdrawn': return '今の燃料なら、案を立てた時の燃費でもゴールまで届く見込み。さっきの再ピット案は取り下げる。';
     case 'strategy_plan_decision': {
       const selected=(d.selected_plan==='B'||d.selected_plan==='C')?d.selected_plan:'A';
       const plan=(d.strategy_options&&d.strategy_options[`plan_${selected.toLowerCase()}`])||{};

@@ -1892,14 +1892,36 @@ def repeat_stop_withdrawable(record, *, pit_events_store, requirement, race_inst
             and isinstance(requirement.get('refuels_required'), int)
             and count_refuels(pit_events_store) < requirement['refuels_required']):
         return False
-    values = (fuel_level_l, avg_fuel_per_lap_l, lap_dist_pct)
+    # R-B315-1：節約・黄旗・追走で下がった直後の平均では取り下げない。案を作った時の消費と大きい方で見る。
+    planned = planned_burn_of(record)
+    values = (fuel_level_l, avg_fuel_per_lap_l, planned, lap_dist_pct)
     if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in values) or avg_fuel_per_lap_l <= 0:
         return False
+    burn = max(avg_fuel_per_lap_l, planned)
     if not isinstance(crossings, int) or crossings < 1:
         return False
     upper = crossings_upper if isinstance(crossings_upper, int) and crossings_upper > crossings else crossings
-    spare = fuel_level_l - avg_fuel_per_lap_l * (upper - lap_dist_pct)
-    return spare >= max(1.0, 0.3 * avg_fuel_per_lap_l)
+    spare = fuel_level_l - burn * (upper - lap_dist_pct)
+    return spare >= max(1.0, 0.3 * burn)
+
+
+def planned_burn_of(record):
+    """The per-lap burn the Plan was built on, or None when the record does not carry it."""
+    snapshot = getattr(record, 'options_snapshot', None)
+    value = snapshot.get('avg_fuel_per_lap_l') if hasattr(snapshot, 'get') else None
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
+
+
+def gate_after_withdrawal(verdict, planned_burn, fuel_level_l, avg_fuel_per_lap_l, crossings, lap_dist_pct):
+    """R-B315-1：取り下げた後は「節約すれば届く」を理由に停止案を止めない。今の消費で節約なしに届かなく
+    なったら 'short'（確認時間の後に作り直し）。planned_burn が None＝取り下げていないので何もしない。"""
+    if planned_burn is None or verdict is not True:
+        return verdict
+    values = (fuel_level_l, avg_fuel_per_lap_l, lap_dist_pct, crossings)
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in values) or avg_fuel_per_lap_l <= 0:
+        return verdict
+    burn = max(avg_fuel_per_lap_l, planned_burn)
+    return 'short' if fuel_level_l < burn * (crossings - lap_dist_pct) else verdict
 
 
 def step_repeat_stop_withdrawal(since, decision_id, withdrawable, session_time_s):
@@ -4198,6 +4220,7 @@ def poll_iracing():
     strategy_options_box_call_sent = False
     _repeat_stop_gate = (False, None)  # R-B314-4: (給油後の再停止Planを保留中, 不足を確認し始めた時刻)
     _repeat_stop_withdraw_since = None  # 315: (取下げ候補のdecision_id, 要らないと確認し始めた時刻)
+    _withdrawn_mark = None  # R-B315-1: (race_instance_id, session_num, driver_pit_sequence, 取り下げた案の消費)
     latest_endurance_plan = None
     driving_style_aggregator = driving_style_mod.DrivingStyleAggregator()
     pit_entry_announced_stop = False  # SDK接近境界で先行通知済みか（1ストップ1回）
@@ -9435,18 +9458,24 @@ def poll_iracing():
                     is_time_race=_is_time_race, lap_crossings=(_milestone_laps, _lap_finish_upper),
                     fuel_strategy=_fuel_strategy_live, timed_evaluation=_timed_final_eval,
                     current_lap=lap)
+                _gate_verdict = hold_repeat_fuel_stop(
+                    pit_events_store=_driver_pit_event_store,
+                    requirement=_driver_refuel_requirement,
+                    race_instance_id=_race_facts_snapshot.get('race_instance_id'),
+                    session_num=cur_snum, fuel_level_l=fuel,
+                    avg_fuel_per_lap_l=(_fuel_strategy_live or {}).get('avg_fuel_per_lap'),
+                    crossings=_gate_crossings,
+                    crossings_upper=None,
+                    lap_dist_pct=(_wo008_inputs or {}).get('lap_dist_pct'),
+                    multi_stop=(latest_endurance_plan or {}).get('multi_stop'))
+                _gate_verdict = gate_after_withdrawal(
+                    _gate_verdict,
+                    _withdrawn_mark[3] if _withdrawn_mark is not None and _withdrawn_mark[:3] == (
+                        _race_facts_snapshot.get('race_instance_id'), cur_snum, driver_pit_sequence) else None,
+                    fuel, (_fuel_strategy_live or {}).get('avg_fuel_per_lap'), _gate_crossings,
+                    (_wo008_inputs or {}).get('lap_dist_pct'))
                 _repeat_stop_gate, _gate_block, _gate_event = step_repeat_stop_gate(
-                    _repeat_stop_gate, hold_repeat_fuel_stop(
-                        pit_events_store=_driver_pit_event_store,
-                        requirement=_driver_refuel_requirement,
-                        race_instance_id=_race_facts_snapshot.get('race_instance_id'),
-                        session_num=cur_snum, fuel_level_l=fuel,
-                        avg_fuel_per_lap_l=(_fuel_strategy_live or {}).get('avg_fuel_per_lap'),
-                        crossings=_gate_crossings,
-                        crossings_upper=None,
-                        lap_dist_pct=(_wo008_inputs or {}).get('lap_dist_pct'),
-                        multi_stop=(latest_endurance_plan or {}).get('multi_stop')),
-                    _race_facts_snapshot['source_frame']['session_time_s'])
+                    _repeat_stop_gate, _gate_verdict, _race_facts_snapshot['source_frame']['session_time_s'])
                 if _gate_event == 'held':
                     log('REPEAT STOP HELD: saving reaches the finish after refuel snapshot_id=%s'
                         % strategy_options.get('snapshot_id'))
@@ -9498,10 +9527,12 @@ def poll_iracing():
                     strategy_options_box_call_sent = False
                     strategy_options_decision_sent = True   # 同じ給油の後に、要らないと分かった案を作り直さない
                     _repeat_stop_gate = (True, None)
+                    _withdrawn_mark = (_race_facts_snapshot.get('race_instance_id'), cur_snum,
+                                       driver_pit_sequence, planned_burn_of(_withdraw_record))
                     _publish_or_stage({
                         'type': 'radio', 'trigger': 'repeat_stop_withdrawn',
                         'decision_id': _withdraw_record.decision_id,
-                        'message': 'The fuel on board now reaches the finish. The extra stop plan is withdrawn.'})
+                        'message': 'At the planned fuel burn, the fuel on board reaches the finish. The extra stop plan is withdrawn.'})
             if (not _plan_gate_reason and not _driver_target_constraint and not any(fuel_reference_mod.reference_of(r) for r in _race_strategy_state.plan_records.values() if r.phase in ('active','awaiting_driver')) and isinstance(strategy_options, dict)
                     and strategy_options.get('available')
                     and not _gate_block
