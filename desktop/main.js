@@ -122,7 +122,7 @@ function ipcDiagnosticsSetup() {
           names.slice(-40).map(n => { let sz = -1; try { sz = fs.statSync(path.join(fdir, n)).size; } catch (_) {} return n + ' ' + sz + 'B'; }).join('\n') + '\n';
       } catch (e) { fieldSection = '\n=== FIELD LOGS unavailable ===\n'; }
       observabilitySection += fieldSection;   // 既存の書出し行は変えない（WO019 K23 anchor）
-      observabilitySection += fieldRunSection(fieldLogDir(), fieldLogStamp());
+      try { observabilitySection += fieldRunSection(fieldLogDir(), fieldLogStamp()); } catch (_) {}   // 対応表の失敗でサポート出力を落とさない
       fs.writeFileSync(destination, header + redactDiagnosticText(raw) + redactDiagnosticText(observabilitySection));
       try { shell.showItemInFolder(destination); } catch (_) {}
       log('diagnostic package exported: ' + destination);

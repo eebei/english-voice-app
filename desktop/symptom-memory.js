@@ -25,9 +25,13 @@
     ['off_track', /コースアウト|飛び出し|スピン|spun|went off|off track/i],
   ];
   const NEGATED = /(?:アンダー|オーバー|滑り|コースアウト|スピン).{0,8}(?:ない|なくな|なかった|してない|出てない|直っ|大丈夫|治っ)|no (?:under|over)steer/i;
-  const NOT_A_REPORT = /(?:かな|かも)?[?？]\s*$|かな[。]?$|なぜ|なんで|どうして|原因|何だった|もし|したら|どうなる|ならないように|気をつけ|why|what if/i;
+  const NOT_A_REPORT = /なぜ|なんで|どうして|原因|何だった|もし|したら|どうなる|ならないように|気をつけ|why|what if/i;
   const AFTER_FUEL_WORDS = /(?:給油|ピット)(?:の|した|して)?(?:後|あと)|アウトラップ|after (?:the )?(?:stop|refuel|pit)/i;
   const OTHER_TIME = /前回|この前|昨日|last (?:time|race)/i;
+
+  const QUESTION_SENTENCE = /[?？]\s*$|かな[。]?\s*$/;
+  /** 問いかけの文を除いた、言い切りの部分。「…回した。タイヤが冷えたのかな」は前の文が申告。 */
+  const statements = t => (t.match(/[^。！!？?]+[。！!？?]*/g) || []).filter(s => !QUESTION_SENTENCE.test(s)).join('');
 
   function offTrackClaim(text) {
     const t = norm(text).replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
@@ -50,13 +54,14 @@
   function reportFromDriver(text, pit) {
     const t = norm(text);
     if (!t || NEGATED.test(t) || NOT_A_REPORT.test(t) || OTHER_TIME.test(t)) return null;
-    const kinds = KINDS.filter(([, re]) => re.test(t)).map(([k]) => k);
+    const stated = statements(t);
+    const kinds = KINDS.filter(([, re]) => re.test(stated)).map(([k]) => k);
     if (!kinds.length) return null;
     if (!pit || !(pit.completions >= 1)) return null;
     const since = num(pit.lap) !== null && num(pit.exitLap) !== null ? pit.lap - pit.exitLap : null;
     const said = AFTER_FUEL_WORDS.test(t);
     if (!said && !(since !== null && since >= 0 && since <= AFTER_PIT_LAPS)) return null;
-    return { kinds, offTrack: offTrackClaim(t), strong: /強|ひど|ばっか|すごい|かなり|badly|massive/i.test(t),
+    return { kinds, offTrack: offTrackClaim(stated), strong: /強|ひど|ばっか|すごい|かなり|badly|massive/i.test(t),
       cause: claimedCause(t), link: said ? 'driver_said_after_stop' : 'reported_within_laps_of_stop',
       text: t.slice(0, 180) };
   }
