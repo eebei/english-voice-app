@@ -1199,7 +1199,10 @@ function buildSystem(p) {
     //   car_numberにも検証済みsourceが無いため、modern callerは全kindで
     //   常に質的表現に倒す（raw識別子をcanonical authorityへ昇格しない）。
     const _judgeDirBehind = j.kind === 'battle' || j.kind === 'defend';   // catchup以外は後方
-    const rcDirGap = rcAux ? (_judgeDirBehind ? rcAux.gap_behind : rcAux.gap_ahead) : null;
+    // 316：target_gap_s がある呼出元は、判定した相手本人の秒差だけを使う（auxは別の車のことがある）。無い旧版は従来どおり。
+    const _hasTargetGap = j.target_gap_s !== undefined;
+    const _targetGap = (typeof j.target_gap_s === 'number' && j.target_gap_s >= 0 && j.target_gap_s < 120) ? j.target_gap_s : null;
+    const rcDirGap = _hasTargetGap ? _targetGap : (rcAux ? (_judgeDirBehind ? rcAux.gap_behind : rcAux.gap_ahead) : null);
     const carTag = (!raceContextModern && j.car_number) ? (isJ ? j.car_number + '号車' : 'car #' + j.car_number)
                                 : (isJ ? '同クラスの車' : 'a same-class car');
     const gapTxt = raceContextModern
@@ -1252,7 +1255,7 @@ function buildSystem(p) {
       //   往復の間にgapは動きうる——他のcurrent quantityと同じく、同ref一致
       //   で検証済みの最新raceContext.auxiliary_observationsを優先し、
       //   不一致/未検証ならj.gapへ戻さず質的表現（接近中/closing）に倒す。
-      const dangerGap = rcAux ? (j.behind ? rcAux.gap_behind : rcAux.gap_ahead) : null;
+      const dangerGap = _hasTargetGap ? _targetGap : (rcAux ? (j.behind ? rcAux.gap_behind : rcAux.gap_ahead) : null);
       // ★WO014 round3修復：gapは既にround2でrcAux化済みだが、car_numberは
       //   同じ生judgeCall payload由来のまま残っていた。modern callerでは
       //   他のkindと同じく質的表現（番号を出さない）に倒す。

@@ -5192,6 +5192,7 @@ function speak(text, opts){
   const _textHash = stableTextHash(text);
   utteranceTrace(_uid,'generated',{source:_source,reason:null,textHash:_textHash,text:text,kind:kind,role:_source&&_source.role});
   const item = {text, prio, kind, boxAttemptId:o.boxAttemptId||null, ts:Date.now(), queuedAt:Date.now(), dedupeKey:o.dedupeKey||null,
+                supersedeKey:o.supersedeKey||null,
                 // ★WO015残条件「ID/sourceのscope/epoch/ref/role/domain/expiry、
                 // 凍結本文とhash」：opaque closure（onSpoken等）だけでなく、
                 // item自身から元sourceを検査できるようにする。本文(text)は
@@ -5239,6 +5240,14 @@ function speak(text, opts){
   typeof costRecord==='function'&&costRecord('queued', {id:item.costId, kind:kind});
   if(typeof speechLatencyTrace==='function') speechLatencyTrace('queued',item);
 
+  // 316：同じ対象の新しい内容は、待機中の古い内容と入れ替える。
+  if(item.supersedeKey){
+    for(const old of speakQueue.filter(q=>q.supersedeKey===item.supersedeKey&&q.dedupeKey!==item.dedupeKey)){
+      speakQueue.splice(speakQueue.indexOf(old),1);
+      finalizeUtterance(old,'dropped',null,'superseded_by_newer');
+      typeof costRecord==='function'&&costRecord('discarded', {id:old.costId, kind:old.kind, reason:'superseded_by_newer'});
+    }
+  }
   // 同一ハザードの重複は捨てる（「必ず届ける」は「毎サンプル喋る」ではない＝Codex指摘）
   if(item.dedupeKey && speakQueue.some(q=>q.dedupeKey===item.dedupeKey)){
     typeof costRecord==='function'&&costRecord('discarded', {id:item.costId, kind:kind, reason:'duplicate_dedupe_key'});
@@ -6251,7 +6260,10 @@ function connectBridge(){
       if(data.type==='pit_sample_invalidated'){
         diagnosticLog('PIT_SAMPLE_INVALIDATED',JSON.stringify({ok:data.ok,sample_id:data.sample_id}));
         const ja=isJapaneseEngineer();
-        sayPitData(data.ok?(ja?'直近のピット記録を比較から外した。':'The last pit record is out of the comparison.'):(ja?'外せるピット記録が無かった。':'There was no pit record to drop.'),'pit_sample_invalidated');
+        if(data.ok){pitCompareState.packet=null;pitCompareState.lapKey='';pitOutcomeState.pending=null;}   // 外した記録に基づく予測は使わない
+        sayPitData(!data.ok?(ja?'外せるピット記録が無かった。':'There was no pit record to drop.')
+          :data.already?(ja?'直近のピット記録はもう比較から外してある。':'The last pit record is already out of the comparison.')
+          :(ja?'直近のピット記録を比較から外した。':'The last pit record is out of the comparison.'),'pit_sample_invalidated');
         return;
       }
       // 316：秒差つきのコールは、車・出所・受信時刻を残す（録画・REL GAP CHECK・再生開始の記録と突き合わせる）。
@@ -7076,15 +7088,39 @@ function pitCompareInputFromLive(live){
 // ══ 316：監視する相手1台 ═══════════════════════════════════════════
 //   Driverが番号で指定した車を優先。無ければ自車ピット進入前に前後10秒以内で一番近い同クラス車。選んだら保持し、
 //   自車がピットレーンにいる間は選び直さず、進入前の信頼できる秒差を残す。
-const pitWatchState={scope:'',target:null};
+const pitWatchState={scope:'',target:null,ownWasInPit:false,ownExitLap:null};
+const PIT_WATCH_RANGE_S=10,PIT_WATCH_RESULT_LAPS=5;
 function pitWatchRows(live){return (Array.isArray(live?.competitors)?live.competitors:[]).filter(c=>c&&Number.isInteger(c.car_idx));}
+// 自動で選んだ監視車を手放す理由。Driver指定は手放さない。
+function pitWatchRelease(t,row,live,ownInPit){
+  if(t.source!=='nearest_within_10s'||ownInPit) return null;
+  const waiting=typeof pitOutcomeState!=='undefined'&&pitOutcomeState.pending?.car_idx===t.car_idx&&pitOutcomeState.pending.own_pitted;
+  if(pitWatchState.ownExitLap!==null){   // 自車ピット後：結果待ちの間(上限あり)だけ残し、それ以外は選び直す
+    if(waiting&&Number(live.lap)-pitWatchState.ownExitLap<=PIT_WATCH_RESULT_LAPS) return null;
+    return 'own_pit_done';
+  }
+  if(t.pit_state!=='on_track') return null;   // 相手が先に入った：離れても追い続ける
+  if(row&&row.on_pit===true) return null;
+  if(row&&Number.isFinite(row.rel_gap_s)) return Math.abs(row.rel_gap_s)>PIT_WATCH_RANGE_S?'out_of_range':null;
+  return t.trusted&&Number(live.lap)-t.trusted.lap<1?null:'not_observed';
+}
 function updatePitWatch(live){
   const scope=pitCompareScopeKey(live);
-  if(scope!==pitWatchState.scope){pitWatchState.scope=scope;pitWatchState.target=null;}
+  if(scope!==pitWatchState.scope){pitWatchState.scope=scope;pitWatchState.target=null;pitWatchState.ownWasInPit=false;pitWatchState.ownExitLap=null;}
   const rows=pitWatchRows(live),ownInPit=live.on_pit_road===true;
+  if(pitWatchState.ownWasInPit&&!ownInPit) pitWatchState.ownExitLap=Number(live.lap);
+  pitWatchState.ownWasInPit=ownInPit;
   let t=pitWatchState.target;
+  if(t){
+    const why=pitWatchRelease(t,rows.find(c=>c.car_idx===t.car_idx),live,ownInPit);
+    if(why){diagnosticLog('PIT_WATCH',JSON.stringify({event:'released',no:t.car_number,why}));
+      if(typeof pitOutcomeState!=='undefined'&&pitOutcomeState.pending?.car_idx===t.car_idx) pitOutcomeState.pending=null;
+      t=pitWatchState.target=null;}
+  }
+  if(!ownInPit&&(!t||t.source!=='nearest_within_10s')) pitWatchState.ownExitLap=null;
   if(!t&&!ownInPit){
-    const near=rows.filter(c=>Number.isFinite(c.rel_gap_s)&&Math.abs(c.rel_gap_s)<=10).sort((a,b)=>Math.abs(a.rel_gap_s)-Math.abs(b.rel_gap_s))[0];
+    pitWatchState.ownExitLap=null;
+    const near=rows.filter(c=>c.on_pit!==true&&Number.isFinite(c.rel_gap_s)&&Math.abs(c.rel_gap_s)<=PIT_WATCH_RANGE_S).sort((a,b)=>Math.abs(a.rel_gap_s)-Math.abs(b.rel_gap_s))[0];
     if(near) t=pitWatchState.target={car_idx:near.car_idx,car_number:near.car_number||null,driver_name:near.name||null,source:'nearest_within_10s',trusted:null,pit_state:'on_track'};
     if(t) diagnosticLog('PIT_WATCH',JSON.stringify({event:'selected',no:t.car_number,driver:t.driver_name,source:t.source}));
   }
@@ -7104,7 +7140,10 @@ function pitWatchView(live){
     rel_gap_s:t.trusted?t.trusted.rel_gap_s:null,gap_lap:t.trusted?t.trusted.lap:null}:null;
 }
 function noteDriverWatchTarget(text){
-  const m=String(text||'').match(/(\d{1,3})\s*番(?:の車)?\s*(?:を|に)?\s*(?:監視|マーク|ウォッチ|見て(?:て|おいて)|追って)|(?:watch|monitor)\s+(?:car\s*)?(?:number\s*|#)?(\d{1,3})\b/i);
+  const said=String(text||'').trim();
+  // 指示の形だけ。質問（追ってる？）・否定（監視しないで）は通常の会話へ渡す。
+  if(PIT_DATA_QUESTION_RE.test(said)) return null;
+  const m=said.match(/(\d{1,3})\s*番(?:の車)?\s*(?:を|に)?\s*(?:(?:監視|マーク|ウォッチ)(?:して(?:おいて|て|くれ|ください|ほしい)?|しといて|を?(?:お願い|頼む)(?:します)?)?|見てて|見ておいて|見といて|追って(?:おいて|て|くれ|ください)?)(?:ね|よ)?(?=$|[。！!、,\s])|^(?:please\s+)?(?:watch|monitor)\s+(?:car\s*)?(?:number\s*|#)?(\d{1,3})\b/i);
   if(!m||!lastTelemetry) return null;
   const no=m[1]||m[2],row=pitWatchRows(lastTelemetry).find(c=>String(c.car_number)===no);
   const ja=isJapaneseEngineer();
@@ -7163,11 +7202,20 @@ function sayPitData(text,kind){
   addMsg('ai',text);pushMsg({role:'assistant',content:text});
   speak(text,{prio:SPEAK_PRIO.P2_PROCEDURE,kind,dedupeKey:kind+'|'+Date.now()});
 }
+// 質問・相談・これからの予定は訂正や指示にしない（通常の会話へ渡す）。
+const PIT_DATA_QUESTION_RE=/[？?]|(?:か|かな|っけ|よね|だよね|でしょ|だろ)[。\s]*$|方がいい|ほうがいい|べき|どう(?:かな|思う)?[。\s]*$|^(?:should|do|did|are|is|can|could|would|why|what|how)\b/i;
+function isPitRecordCorrection(t){
+  if(PIT_DATA_QUESTION_RE.test(t)) return false;
+  // 記録を使うな、という指示
+  if(/(?:さっき|今|いま|前)の(?:ピット|給油)(?:の(?:記録|データ))?(?:は|を)?[^。]{0,20}(?:参考にしないで|参考にするな|使わないで|使うな|無効(?:にして|で)|取り消し(?:て|で)|除外して|外して)/.test(t)) return true;
+  if(/^(?:please\s+)?(?:ignore|discard|don'?t use) (?:that|the last) (?:pit )?stop\b/i.test(t)) return true;
+  // 済んだピットでタイヤ交換・修理があった、という過去の事実（否定・予定は含まない）
+  return /(?:さっき|今|いま|前)の(?:ピット|給油)(?:で)?(?:は)?[^。]{0,8}(?:タイヤ(?:も|を)?(?:交換(?:した|してた|していた|しちゃった|があった|も?した)|替えた|換えた|かえた)|修理(?:も|を|が)?(?:した|してた|入った|あった|入ってた))(?:んだ|よ|わ|から|ので|し)?(?:$|[。！!、,\s])/.test(t);
+}
 // Driverの訂正：直近の給油ピットの記録を比較から外す（消さない）。
 function noteDriverPitCorrection(text){
-  const t=String(text||'');
-  const m=t.match(/(?:さっき|今|いま|前)の(?:ピット|給油)(?:の(?:記録|データ))?(?:は|を)?.{0,8}(?:参考にしないで|使わないで|無効|取り消|除外)|(?:さっき|今|いま|前)の(?:ピット|給油).{0,12}(?:タイヤ(?:も)?(?:替え|換え|交換)|修理(?:も)?(?:し|入っ))|(?:ignore|discard|don'?t use) (?:that|the last) (?:pit )?stop/i);
-  if(!m) return null;
+  const t=String(text||'').trim();
+  if(!isPitRecordCorrection(t)) return null;
   const sent=sendPitMemory({cmd:'pit_sample_invalidate',reason:'driver_correction: '+t.slice(0,80)});
   const ja=isJapaneseEngineer();
   if(!sent) return ja?'今は記録を直せない。接続が戻ったらもう一度言って。':'I cannot update the record right now. Tell me again once connected.';
@@ -7507,20 +7555,26 @@ function injectRadio(data){
   //   停止車両・速いクラス接近・ピット手順まで「情報」と同列に扱われていた。
   // ★G2：GAP候補は完成文だけで queue へ入れない。どの車のどちら向きの、
   //   いつの値かを一緒に持たせ、TTS開始直前に最新snapshotと照合する。
+  // 316：速いクラスの接近は車と段階ごとに扱う。同じ車の新しい段階は待機中の古い秒数と入れ替え、待ちすぎた秒数は言わない。
+  const _mcKey=data.trigger==='multiclass'?'multiclass|'+(data.class_name||'')+'|'+(data.target_car_idx??data.target_car_number??''):null;
+  const _mcAt=Date.now();
   speak(spokenText||text, {displayEl:_radioEl, utteranceId:_uid,
                deferredRender:_isGapCandidate,
                lang:(sel==='Kanbe'||sel==='Oishi'||sel==='HajimeJP'||sel==='LunaJP')?'ja':'en',
                prio:(typeof data.prio==='number' ? data.prio : SPEAK_PRIO.P4_INFO),
                kind:data.trigger||'radio',
                gapIdentity:(data.gap_identity&&typeof data.gap_identity==='object')?data.gap_identity:null,
-               dedupeKey:(data.trigger||'') + (data.class_name||'') + (data.car_number||''),
+               dedupeKey:_mcKey?_mcKey+'|'+(data.stage??''):(data.trigger||'') + (data.class_name||'') + (data.car_number||''),
+               supersedeKey:_mcKey,
                strategyBinding,
                // 左右の反射は固定の文：音声を端末に保存して再利用する。再生の直前にも期限・より新しい同種・訂正を見直す（古い左右を流さない）。
                reflexAudio:!!_reflex&&data.trigger==='side_by_side',
                observedAtMs:_reflex&&!_reflex.source_timestamp_estimated?_reflex.source_timestamp:null,
                precheck:_reflex?()=>reflexSpeakDecision(_reflex).speak&&(!strategyBinding||strategyProjection.validBinding(strategyBinding))
-                 :(strategyBinding?()=>strategyProjection.validBinding(strategyBinding):null)});
+                 :(_mcKey?()=>Date.now()-_mcAt<=MULTICLASS_CALL_MAX_WAIT_MS
+                   :(strategyBinding?()=>strategyProjection.validBinding(strategyBinding):null))});
 }
+const MULTICLASS_CALL_MAX_WAIT_MS=3000;
 
 function buildActiveRaceFactsNote(isJP){
   return strategyProjection.raceFactsNote(isJP?'ja':'en');
@@ -7786,6 +7840,26 @@ function extractJudgeSpeech(reply, kind){
   return text;
 }
 
+// 316：追走・防御・背後接近・危険車のコールは、判定した相手本人の相対秒差だけを話す。
+//   undefined＝対象外の種類。null＝今その車の秒差が無い（数値を言わせない）。
+function judgeTargetGap(data,live){
+  if(!data||!['battle','catchup','defend','danger'].includes(data.kind)) return undefined;
+  const rows=Array.isArray(live?.competitors)?live.competitors:[];
+  const row=rows.find(c=>c&&(Number.isInteger(data.target_car_idx)?c.car_idx===data.target_car_idx:(!!data.car_number&&String(c.car_number)===String(data.car_number))));
+  const g=row?row.rel_gap_s:null;
+  if(!Number.isFinite(g)) return null;
+  const behind=data.kind==='battle'||data.kind==='defend'||(data.kind==='danger'&&data.behind===true);
+  if(g!==0&&(g>0)!==behind) return null;
+  return Math.round(Math.abs(g)*10)/10;
+}
+function judgeGapClaim(speech,targetGap){
+  if(targetGap===undefined) return {ok:true,claimed:false,rest:speech};
+  const re=/(\d+(?:\.\d+)?)\s*(?:秒|seconds?\b|secs?\b|s\b|Sekunden)/gi;
+  const found=[...String(speech).matchAll(re)].map(m=>Number(m[1]));
+  if(found.some(n=>targetGap===null||Math.abs(n-targetGap)>0.05)) return {ok:false,claimed:true,rest:speech};
+  return {ok:true,claimed:found.length>0,rest:String(speech).replace(re,'')};
+}
+
 async function runJudgeCall(data){
   // 最終周の通常バトル情報は、追い上げられている事実だけを伝えて
   // 不要なプレッシャーにしない。P0の横並び／停止車はbridgeから別経路で即時に来る。
@@ -7803,6 +7877,7 @@ async function runJudgeCall(data){
   const judgeFactsBindingAtRequest = strategyProjection.binding('facts');
   // ★WO015残条件「verifiedaux GAP/position」：同じ理由でrequest送信前に凍結capture。
   const judgeAuxAtRequest = captureVerifiedAuxBinding(buildCurrentRaceContext());
+  const targetGap = judgeTargetGap(data,lastTelemetry);   // 316：判定した相手本人の現在の相対秒差
   const authToken = localStorage.getItem('pw_auth_token');
   const headers = {'Content-Type':'application/json'};
   const body = {
@@ -7815,7 +7890,7 @@ async function runJudgeCall(data){
     sessionAuthority:lastSessionAuthority, driverState, driverActivity,
     carClass:lastCarClass,
     judgeCall:{kind:data.kind, car_number:data.car_number, class_name:data.class_name, class_pos:data.class_pos,
-      gap:data.gap, stage:data.stage, confident:data.confident, faster:data.faster, repeat:data.repeat,
+      gap:data.gap, target_gap_s:targetGap, stage:data.stage, confident:data.confident, faster:data.faster, repeat:data.repeat,
       behind:data.behind, reason:data.reason,              // danger用
       best_kind:data.best_kind, time:data.time, gain:data.gain,  // best_lap用
       lost:data.lost,                                       // time_loss 用（★2026-07-24 tow_time削除）
@@ -7843,7 +7918,12 @@ async function runJudgeCall(data){
   }
   // ★WO015：本文が燃料/周回の具体的数値を主張する場合は'facts'を追加でAND。
   const judgeFinalBinding=strategyProjection.bindAll([strategyNumericFactBinding(speech,judgeFactsBindingAtRequest),judgeBinding])||judgeBinding;
-  if(!strategyReplyBindingValid(judgeFinalBinding,speech,judgeAuxAtRequest,judgeBinding)){
+  const gapCheck=judgeGapClaim(speech,targetGap);
+  if(!gapCheck.ok){ diagnosticLog('JUDGE_CALL_SUPPRESSED','reason=gap_not_of_judged_car kind='+data.kind); return; }
+  // 相手本人の秒差と一致した数値は再生直前に同じ車で照合する。残りの本文は従来のGAP／順位の照合へ。
+  const gapStillValid=()=>{ if(!gapCheck.claimed) return true; const now=judgeTargetGap(data,lastTelemetry);
+    return typeof now==='number'&&Math.abs(now-targetGap)<=Math.max(1,targetGap*0.25); };
+  if(!gapStillValid()||!strategyReplyBindingValid(judgeFinalBinding,gapCheck.rest,judgeAuxAtRequest,judgeBinding)){
     diagnosticLog('JUDGE_CALL_SUPPRESSED','reason=stale_numeric_fact_binding kind='+data.kind);
     return;
   }
@@ -7857,7 +7937,7 @@ async function runJudgeCall(data){
   speak(speech, {prio:(JUDGE_PRIO[data.kind] ?? SPEAK_PRIO.P4_INFO), kind:data.kind,
                  dedupeKey:data.kind + (data.car_number||''),
                  strategyBinding:judgeFinalBinding,auxAtRequest:judgeAuxAtRequest,
-                 precheck:()=>strategyReplyBindingValid(judgeFinalBinding,speech,judgeAuxAtRequest)});
+                 precheck:()=>gapStillValid()&&strategyReplyBindingValid(judgeFinalBinding,gapCheck.rest,judgeAuxAtRequest)});
   pushRecentCall(data.kind + (data.car_number?' #'+data.car_number:''), speech);  // 実発話も保存
 }
 
@@ -9336,7 +9416,11 @@ function toReflexEvent(data){
     session_time:Number(data.session_time),
     now:Date.now(),
     payload:{side:data.side||null,car_idx:data.car_idx??null,car_number:data.car_number??null,
-      track_side:data.track_side||null,distance:Number(data.distance ?? data.delta),
+      track_side:data.track_side||null,
+      // 316：停止車両の秒数は相対秒差の時だけ。距離換算(distance)は発話へ渡さない。
+      distance:data.trigger==='stopped_ahead'
+        ?(data.gap_source==='sdk_est_time'&&typeof data.delta==='number'?data.delta:NaN)
+        :Number(data.distance ?? data.delta),
       stopped_timestamp:Number.isFinite(Number(data.stopped_timestamp))?Number(data.stopped_timestamp)*1000:null,
       flag_timestamp:Number.isFinite(Number(data.flag_timestamp))?Number(data.flag_timestamp)*1000:null,
       range_laps:Number(data.range_laps)}});

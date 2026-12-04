@@ -150,6 +150,18 @@ def _predict_stop(record, sample):
     return result
 
 
+def _rescore_predictions(record):
+    """訂正の後、残った記録の予測誤差を、外した記録を含まないモデルで採点し直す。"""
+    earlier = []
+    for sample in record.get("pit_samples", []):
+        if sample.get("invalidated"):
+            sample["prediction"] = None
+            continue
+        sample["prediction"] = _predict_stop(
+            {"pit_samples": earlier, "normal_samples": record.get("normal_samples", [])}, sample)
+        earlier.append(sample)
+
+
 def _fuel_service_summary(record):
     """Estimate stationary fuel-service time without assuming tyre status.
 
@@ -418,28 +430,36 @@ class PitLossCalibrator:
         return summarize_record(record)
 
     def invalidate_sample(self, track, car_model, reason, sample_id=None):
-        """Driverの訂正。指定の記録（省略時は直近の給油ピット）を比較から外す。消さずに理由を残す。"""
+        """Driverの訂正。指定の記録（省略時は直近の給油ピット）を比較から外す。消さずに理由を残す。
+
+        直近の記録が既に外れている時は already を返し、さらに古い記録へは進まない（同じ訂正の言い直し）。
+        """
         best = None
         for key, record in self.data.get("conditions", {}).items():
             if key.rsplit("|", 1)[0] + "|" != condition_key(track, car_model, "x").rsplit("|", 1)[0] + "|":
                 continue
             for sample in record.get("pit_samples", []):
-                if sample.get("invalidated"):
-                    continue
                 if sample_id is not None and sample.get("sample_id") != sample_id:
                     continue
-                if best is None or str(sample.get("timestamp")) > str(best[1].get("timestamp")):
+                if best is None or str(sample.get("timestamp")) >= str(best[1].get("timestamp")):
                     best = (record, sample)
         if best is None:
             return None
         record, sample = best
+        if sample.get("invalidated"):
+            return {"sample_id": sample.get("sample_id"), "already": True,
+                    "summary": summarize_record(record)}
         sample["invalidated"] = str(reason or "driver_correction")
+        _rescore_predictions(record)
+        # この記録以後の比較結果は、外した記録を含むモデルで予測している。
         for outcome in record.get("compare_outcomes", []):
-            if outcome.get("sample_id") == sample.get("sample_id"):
+            if (outcome.get("sample_id") == sample.get("sample_id")
+                    or str(outcome.get("timestamp")) >= str(sample.get("timestamp"))):
                 outcome["invalidated"] = True
         _reconcile_observed_losses(record)
         self._save()
-        return {"sample_id": sample.get("sample_id"), "summary": summarize_record(record)}
+        return {"sample_id": sample.get("sample_id"), "already": False,
+                "summary": summarize_record(record)}
 
     def record_compare_outcome(self, track, car_model, caution_state, outcome):
         """相手1台との前後の予測と実結果。次の同条件の比較へ渡す。"""

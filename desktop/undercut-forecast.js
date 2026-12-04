@@ -248,9 +248,12 @@
     const deadPos = (c, t, pace) => { const pc = (c.pace && c.pace.value) || pace; return c.seen.progress + (t - c.seen.t) / pc; };
     const posNow = c => c.state === 'observed' ? c.progress : (c.state === 'dead_reckoned' ? deadPos(c, view.t, L.value) : null);
     const behindAll = sameCls.filter(c => c.state !== 'unknown' && posNow(c) < p0 && (p0 - posNow(c)) <= 0.5);   // 同じ周内の後続（周回遅れは脅威にしない）
-    let rivals = (n.rivalIds ? sameCls.filter(c => n.rivalIds.includes(c.i)) : behindAll.slice().sort((a, b) => posNow(b) - posNow(a)).slice(0, n.rivalsBehind));
+    // 316：監視指定は「追加で見る1台」。後続の評価は外さない。指定車が前にいる場合は後続として扱わない。
+    const followers = behindAll.slice().sort((a, b) => posNow(b) - posNow(a)).slice(0, n.rivalsBehind);
+    const watched = n.rivalIds ? sameCls.filter(c => n.rivalIds.includes(c.i) && c.state !== 'unknown') : [];
+    const rivals = watched.concat(followers.filter(c => !watched.includes(c)));
     const classPaceOf = c => c.pace ? { value: c.pace.value, source: 'observed' } : (view.classMedian[c.cls] ? { value: view.classMedian[c.cls], source: 'assumed', note: '同クラスの観測ペースの中央値' } : { value: L.value, source: 'assumed', note: '未観測→自車のペースを仮定' });
-    const rivalInfo = rivals.map(c => { const pc = classPaceOf(c), x = posNow(c); return { id: 'car' + c.i, car_idx: c.i, no: c.no, state: c.state, progress: x, pace: pc, gap_now_s: r3((x - p0) * L.value), age_s: c.ageS, stops_done: c.stops_done, on_pit_now: c.on_pit_now, raw: c }; });
+    const rivalInfo = rivals.map(c => { const pc = classPaceOf(c), x = posNow(c); return { id: 'car' + c.i, car_idx: c.i, no: c.no, relation: x > p0 ? 'ahead' : 'behind', state: c.state, progress: x, pace: pc, gap_now_s: r3((x - p0) * L.value), age_s: c.ageS, stops_done: c.stops_done, on_pit_now: c.on_pit_now, raw: c }; });
     const unknownSameClass = sameCls.filter(c => c.state === 'unknown').length;
 
     // 3) 比較地点までの時刻・交通
@@ -342,7 +345,7 @@
     }
 
     // 4) 候補×相手の想定ごとの比較（給油後の共通ラインでの到達時刻差）。相手の復帰交通も同じ方法で入れる（自車だけを不利にしない）
-    const rivalRows = rivalInfo.map(r => ({ id: r.id, car_idx: r.car_idx, no: r.no, state: r.state, gap_now_s: r.gap_now_s, pace_s: r3(r.pace.value), pace_basis: r.pace.source, stops_done: r.stops_done, stops_inferred: (r.raw && r.raw.stops_inferred) || 0, on_pit_now: r.on_pit_now, age_s: r.age_s === null ? null : r1(r.age_s),
+    const rivalRows = rivalInfo.map(r => ({ id: r.id, car_idx: r.car_idx, no: r.no, relation: r.relation, state: r.state, gap_now_s: r.gap_now_s, pace_s: r3(r.pace.value), pace_basis: r.pace.source, stops_done: r.stops_done, stops_inferred: (r.raw && r.raw.stops_inferred) || 0, on_pit_now: r.on_pit_now, age_s: r.age_s === null ? null : r1(r.age_s),
       scenarios: scenarios.get(r.id).filter(sc => !sc.excluded).map(({ in_pit, ...sc }) => sc),
       excluded_scenarios: scenarios.get(r.id).filter(sc => sc.excluded) }));
     const perOption = new Map();
@@ -395,6 +398,8 @@
     //    相手の想定ごとの最良案が変わるなら、その条件を返す。後続が見えていない時は、後続のアンダーカットを評価していないと明示する。
     const liveOpts = options.filter(o => !o.excluded && !o.same_lap_as);
     const haveRivals = rivalRows.some(r => r.scenarios.length > 0);
+    const haveFollowers = rivalRows.some(r => r.relation === 'behind' && r.scenarios.length > 0);
+    const behindIds = new Set(rivalRows.filter(r => r.relation === 'behind').map(r => r.id));
     const worst = {}; for (const o of liveOpts) worst[o.id] = haveRivals && o.vs_rivals.length ? Math.max(...o.vs_rivals.map(x => x.gap_s)) : o.own_time_to_common_point_s;
     const prefOrder = ['next', 'limit', 'now'];
     const ranked = liveOpts.filter(o => o.id !== 'normal').sort((a, b) => (Math.abs(worst[a.id] - worst[b.id]) > DEFAULTS.tieEpsS ? worst[a.id] - worst[b.id] : 0) || ((prefOrder.indexOf(a.id) < 0 ? 9 : prefOrder.indexOf(a.id)) - (prefOrder.indexOf(b.id) < 0 ? 9 : prefOrder.indexOf(b.id))) || a.pit_lap - b.pit_lap);
@@ -406,16 +411,16 @@
       return { rival_id: rid, scenario: sid, best_option_id: top.o.id, best_pit_lap: top.o.pit_lap, best_gap_s: top.x.gap_s, margin_to_next_s: second ? r3(second.x.gap_s - top.x.gap_s) : null, recommended_gap_s: rec ? rec.x.gap_s : null, leads: top.x.leads_at_common_point }; });
     const flips = best ? bestByScenario.filter(b => b.best_option_id !== best.id && (b.recommended_gap_s === null || b.recommended_gap_s - b.best_gap_s > DEFAULTS.tieEpsS)).map(b => {
       const r = rivalRows.find(x => x.id === b.rival_id);
-      return { condition: '後続#' + (r ? r.no : b.rival_id) + 'が' + scenarioText(b.scenario), rival_id: b.rival_id, scenario: b.scenario, best_option_id: b.best_option_id, best_pit_lap: b.best_pit_lap, gain_vs_recommended_s: b.recommended_gap_s === null ? null : r3(b.recommended_gap_s - b.best_gap_s) }; }) : [];
+      return { condition: (r && r.relation === 'ahead' ? '前の#' : '後続#') + (r ? r.no : b.rival_id) + 'が' + scenarioText(b.scenario), rival_id: b.rival_id, scenario: b.scenario, best_option_id: b.best_option_id, best_pit_lap: b.best_pit_lap, gain_vs_recommended_s: b.recommended_gap_s === null ? null : r3(b.recommended_gap_s - b.best_gap_s) }; }) : [];
     // 「相手が先に入る」想定の脅威：その想定で、自車が後ろへ回る案
     const threats = [];
-    for (const o of liveOpts) for (const x of o.vs_rivals) if (x.scenario !== 'stays_out' && x.leads_at_common_point === 'rival') threats.push({ option_id: o.id, pit_lap: o.pit_lap, rival_id: x.rival_id, rival_no: x.rival_no, scenario: x.scenario, behind_by_s: x.gap_s, robust: x.leads_robust });
+    for (const o of liveOpts) for (const x of o.vs_rivals) if (behindIds.has(x.rival_id) && x.scenario !== 'stays_out' && x.leads_at_common_point === 'rival') threats.push({ option_id: o.id, pit_lap: o.pit_lap, rival_id: x.rival_id, rival_no: x.rival_no, scenario: x.scenario, behind_by_s: x.gap_s, robust: x.leads_robust });
     const decision = best ? { recommendation: { option_id: best.id, pit_lap: best.pit_lap, add_l: best.add_l, decide_by_lap: Math.max(lap, best.pit_lap), basis: haveRivals ? 'minimax_gap_at_common_point' : 'own_time_to_common_point_no_rival_tracked',
         worst_case_gap_s: haveRivals ? r3(worst[best.id]) : null, own_time_to_common_point_s: best.own_time_to_common_point_s,
         leads_in_all_assumptions: haveRivals ? best.vs_rivals.every(x => x.leads_at_common_point === 'own' && x.leads_robust) : null, success_probability: null, success_probability_note: '校正前のため出さない',
         stop_required_for_fuel: !fuelFinishNoStop, fuel_note: fuelFinishNoStop ? '燃料だけでも完走できる見込み（停止は燃料上は不要）。義務ピットの規則は未確認' : null },
       next_best: next ? { option_id: next.id, pit_lap: next.pit_lap, worst_case_gap_s: haveRivals ? r3(worst[next.id]) : null, own_time_to_common_point_s: next.own_time_to_common_point_s, behind_best_by_s: r3(worst[next.id] - worst[best.id]) } : null,
-      rival_threat_assessed: haveRivals, rival_threat_note: haveRivals ? null : '後続（同クラス・同じ周内）の位置が見えていないため、後続のアンダーカットは評価していない',
+      rival_threat_assessed: haveFollowers, rival_threat_note: haveFollowers ? null : '後続（同クラス・同じ周内）の位置が見えていないため、後続のアンダーカットは評価していない',
       flips_when: flips, rival_first_threats: threats, best_by_scenario: bestByScenario } : null;
 
     // 6b) 感度：燃料重量の係数と通過コストを振っても推奨が変わらないか。変わるなら条件としてLUNAへ渡す（未校正の暫定値に結論を預けない）
@@ -447,7 +452,7 @@
       race_rules: n.raceRules, own_refuels_done: n.ownRefuelsDone,
       coverage_detail: coverageDetail(view, own, rivals, sameCls, p0),
       finish_lap_range: { low: N.low, high: N.high },
-      rivals: rivalRows, rear_coverage: { tracked_behind: rivals.length, same_class_unobserved: unknownSameClass, note: unknownSameClass ? '同クラスに位置が見えていない車がいる。後続はここに出した車だけとは限らない' : null },
+      rivals: rivalRows, rear_coverage: { tracked_behind: rivalRows.filter(r => r.relation === 'behind').length, same_class_unobserved: unknownSameClass, note: unknownSameClass ? '同クラスに位置が見えていない車がいる。後続はここに出した車だけとは限らない' : null },
       options, decision, sensitivity, focus, action: decisionAction({ options, decision, focus, lap, fuelFinishNoStop, canReachNext: lap + 1 < Math.floor(N.low) && entryFuel(lap + 1, fpl.high) >= reserve, cov, planDeadline: n.normalSource==='plan_a' ? n.normalPitLap : null }), inputs: describeInputs(n, L), assumptions: assumptionList(n, nextAdd, cov), unmeasured: unmeasured(n, cov),
       driver_assumptions: n.driver_assumptions, expires: { valid_until_lap: lap + 1, decide_by_lap: decision ? decision.recommendation.decide_by_lap : null },
     });
@@ -584,7 +589,7 @@
     const dec = u.decision;
     return { id: u.calc_id, ver: u.version, comparable: u.comparable, blocking: u.blocking || undefined, lap: u.observed_at && u.observed_at.lap,
       coverage: u.coverage && { roster: u.coverage.roster_competitors, observed: u.coverage.observed_now, dead_reckoned: u.coverage.dead_reckoned, unknown: u.coverage.unknown, clear_claim_allowed: u.coverage.clear_claim_allowed },
-      rear: u.rivals && u.rivals.map(r => ({ no: r.no, gap_now_s: rd(r.gap_now_s), state: r.state, pace_s: rd(r.pace_s), stops_done: r.stops_done, on_pit_now: r.on_pit_now })),
+      rear: u.rivals && u.rivals.map(r => ({ no: r.no, ahead_of_own: r.relation === 'ahead' || undefined, gap_now_s: rd(r.gap_now_s), state: r.state, pace_s: rd(r.pace_s), stops_done: r.stops_done, on_pit_now: r.on_pit_now })),
       options: u.options && u.options.map(o => o.excluded ? { id: o.id, pit_lap: o.pit_lap, excluded: o.excluded } : o.same_lap_as ? { id: o.id, pit_lap: o.pit_lap, same_as: o.same_lap_as } : { id: o.id, pit_lap: o.pit_lap, add_l: o.add_l, pit_loss_s: rd(o.pit_loss_s && o.pit_loss_s.value), fuel_margin_laps_after_l: rd(o.fuel_margin_laps_after_l),
         traffic_loss_s: o.rejoin && [rd(o.rejoin.traffic_loss_s.low), rd(o.rejoin.traffic_loss_s.value), rd(o.rejoin.traffic_loss_s.high)], clear: o.rejoin && o.rejoin.clear, blend_gap: o.rejoin && o.rejoin.blend_gap, ahead_at_rejoin: o.rejoin && o.rejoin.ahead.length, behind_at_rejoin: o.rejoin && o.rejoin.behind.length,
         vs: o.vs_rivals.map(x => [x.rival_no, x.scenario, rd(x.gap_s), x.leads_robust || x.leads_at_common_point === 'close' ? x.leads_at_common_point : 'uncertain', x.common_point_lap, x.required_pace && rd(x.required_pace.faster_per_lap_s)]) }),

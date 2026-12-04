@@ -532,6 +532,10 @@ echo "▶ B316 ピット実測の保存（給油のみ適格・停止の二重�
 if out=$(python3 irsdk-bridge/tests_b316_pit.py 2>&1); then echo "   ✅ $(echo "$out"|tail -3|tr '\n' ' ')"; else echo "   ❌ 不合格"; echo "$out"|tail -15; fail=1; fi
 echo "▶ B316 ピット実測の戦略比較 通し（実renderer：初戦欠損・給油のみ・古い版の拒否・監視対象・訂正・予測と実結果）"
 if out=$(node tests-b316-pit-e2e.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep -E "❌|FATAL"|head -10; fail=1; fi
+echo "316 差戻し修復（実director・訂正の採点し直し）"
+if out=$(python3 irsdk-bridge/tests_b316_repair.py 2>&1); then echo "   ✅ $(echo "$out"|tail -3|tr '\n' ' ')"; else echo "   ❌ 不合格"; echo "$out"|tail -15; fail=1; fi
+echo "316 差戻し修復（実renderer入口）"
+if out=$(node tests-b316-repair-e2e.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep -E "❌|FATAL"|head -10; fail=1; fi
 
 echo ""
 if [ "$fail" -eq 0 ]; then echo "✅ source preflight合格（artifact・Windows・実走は別ゲート）"; else echo "❌ 出荷不可（上記を直すこと）"; fi

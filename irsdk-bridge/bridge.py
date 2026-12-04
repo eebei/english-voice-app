@@ -1743,6 +1743,7 @@ def _apply_pit_memory(calibrator, track, car_model, caution_state):
             done = calibrator.invalidate_sample(track, car_model, msg.get('reason'), msg.get('sample_id'))
             log('PIT MEMORY invalidate sample=%s' % (done and done['sample_id']))
             events.append({'type': 'pit_sample_invalidated', 'ok': done is not None,
+                           'already': bool(done and done.get('already')),
                            'sample_id': done and done['sample_id']})
         else:
             saved = calibrator.record_compare_outcome(track, car_model, caution_state, msg.get('outcome'))
@@ -2046,7 +2047,8 @@ def director_commit(prio, kind='radio'):
     try:
         now = time.time()
         _director['last_by_prio'][prio] = now
-        _director['recent'].append((now, prio))
+        if not (kind == 'multiclass' and prio == 4):       # 316：6秒コールは他の情報コールの予算を使わない
+            _director['recent'].append((now, prio))
         log("DIRECTOR spoke: %s (P%d)" % (kind, prio))
     except Exception:
         pass
@@ -2363,6 +2365,10 @@ def director_gate(event):
         #   イベント自体に載せて発話の最後まで運ぶ。
         event['prio'] = prio
         now = time.time()
+        if kind == 'multiclass' and event.get('stage') == 1:
+            # 316：6秒コールは車ごとの段階で重複を防ぐ。P4の発話予算と直前の3秒コール(P1)によるダックで落とさない。
+            log("DIRECTOR pass: %s (P%d) approach_prepare" % (kind, prio))
+            return True
         ok, why = _director_allows(kind, prio, now)
         if not ok:
             log("DIRECTOR drop: %s (P%d) reason=%s" % (kind, prio, why))
@@ -7087,6 +7093,7 @@ def poll_iracing():
             if car_est_times_roll and player_car_idx < len(car_est_times_roll):
                 player_t = car_est_times_roll[player_car_idx]
                 best_ahead = None  # 同クラスで最も近い前方車のギャップ
+                _roll_pct = reader.read_float_array('CarIdxLapDistPct', 64)
                 # ★2026-07-21 Codex指示R2：同クラス判定はclass_map.evaluate_class_map経由でfail-closed。
                 #   旧実装は car_class_map.get(idx2,-1) != player_class_id で、両者ともClassID不明(-1)の
                 #   時に「同クラス」と誤判定する穴があった。
@@ -7098,8 +7105,9 @@ def poll_iracing():
                         continue
                     if idx2 not in _same_class_roll:
                         continue
-                    d2 = et2 - player_t  # 前方はマイナス(est_timeが小さい)
-                    if -30 < d2 < 0:    # 前方30秒以内
+                    d2 = relative_gap_mod.relative_gap_s(   # 316：判定と発話は相対秒差。無ければ数えない
+                        player_car_idx, idx2, car_est_times_roll, _roll_pct, car_class_est_map)
+                    if d2 is not None and -30 < d2 < 0:    # 前方30秒以内
                         gap = abs(d2)
                         if best_ahead is None or gap < best_ahead:
                             best_ahead = gap
@@ -8588,7 +8596,7 @@ def poll_iracing():
                                 #   Yujiの「命令口調をやめる」方針に反していた（実走ログで4回発話）。
                                 #   危険予告は数秒かけて接近する＝判断の"間"がある。セッション中1台1回のまま。
                                 _judge_llm_gate('danger', judge_llm_call_times, time.time(), judge_llm_skip_log_last)  # 安全直結＝常にTrue。計測のためだけに通す
-                                _publish_or_stage({'type': 'judge_call', 'kind': 'danger',
+                                _publish_or_stage({'type': 'judge_call', 'kind': 'danger', 'target_car_idx': idx,
                                     'behind': bool(_behind),
                                     'gap': round(abs(_rgap), 1) if _rgap is not None else None,
                                     'reason': reason, 'car_number': num})
@@ -8630,7 +8638,7 @@ def poll_iracing():
                                         # ★v3 Codex P1：DISPATCHED のみ段階消費。HELD/DROPPED は消費しない。
                                         #   HELD は将来 flush_radio() が送るが judge_call は
                                         #   GATEABLE_TRIGGERS に含まれないため実際は HELD にならない。
-                                        _br = _publish_or_stage({'type': 'judge_call', 'kind': 'battle',
+                                        _br = _publish_or_stage({'type': 'judge_call', 'kind': 'battle', 'target_car_idx': idx,
                                                 'gap': round(_rgap, 1), 'faster': bool(pace_diff < -1.5),
                                                 'pace': round(abs(pace_diff), 2), 'repeat': is_repeat,
                                                 'car_number': num, 'class_pos': _bpos,
@@ -8707,7 +8715,7 @@ def poll_iracing():
                                     if _judge_llm_gate('catchup', judge_llm_call_times, time.time(), judge_llm_skip_log_last):
                                         # ★v3 Codex P1：DISPATCHED のみ段階消費。
                                         _log_rel_gap_call('catchup', idx, _num2, gap, cur_snum, reader, _source_frame_sequence)
-                                        _br = _publish_or_stage({'type': 'judge_call', 'kind': 'catchup', 'stage': stage,
+                                        _br = _publish_or_stage({'type': 'judge_call', 'kind': 'catchup', 'target_car_idx': idx, 'stage': stage,
                                                 'gap': round(gap, 1), 'car_number': _num2, 'class_name': _norm_class_name(car_class_name_map.get(idx)), 'class_pos': other_cls_pos, 'confident': confident,
                                                 'message': 'Ahead, ' + car_tag2 + 'within ' + _fmt_gap(gap) + '.'})
                                         if _br == BROADCAST_DISPATCHED:
@@ -8727,7 +8735,7 @@ def poll_iracing():
                                     if _judge_llm_gate('defend', judge_llm_call_times, time.time(), judge_llm_skip_log_last):
                                         # ★v3 Codex P1：DISPATCHED のみ段階消費。
                                         _log_rel_gap_call('defend', idx, _num2, gap, cur_snum, reader, _source_frame_sequence)
-                                        _br = _publish_or_stage({'type': 'judge_call', 'kind': 'defend', 'stage': stage,
+                                        _br = _publish_or_stage({'type': 'judge_call', 'kind': 'defend', 'target_car_idx': idx, 'stage': stage,
                                                 'gap': round(gap, 1), 'car_number': _num2, 'class_name': _norm_class_name(car_class_name_map.get(idx)), 'class_pos': other_cls_pos, 'confident': confident,
                                                 'message': 'Behind, ' + car_tag2 + 'within ' + _fmt_gap(gap) + '.'})
                                         if _br == BROADCAST_DISPATCHED:
