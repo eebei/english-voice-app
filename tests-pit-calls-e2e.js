@@ -122,7 +122,7 @@ async function finishAudio(h, n = 5) { for (let i = 0; i < n; i++) { await h.sle
   {
     const r = await scenario('inferred');
     ck('2a 見えなくなっている間(欠測)は、前後も「入った」も言わない（欠測のみで停止を断定しない）', r.mid === 0, said(r.h));
-    ck('2b 再び見えたら、推定の停止は「入ったようだ」＋実測の前後と差を一文で一度だけ（確度を区別：観測した停止の「入った」とは言わない）', r.n.length === 1 && /^12番は入ったようだ、いま約1\.5秒後ろ。$/.test(r.n[0]), r.n);
+    ck('2b 再び見えたら、推定の停止は「入ったようだ」＋実測の前後を一文（316：距離換算の秒数は言わない）で一度だけ（確度を区別：観測した停止の「入った」とは言わない）', r.n.length === 1 && /^12番は入ったようだ、いまは後ろ。$/.test(r.n[0]), r.n);
     ck('2c 半周以上離れた相手(#5)や、仮定を話していない相手については言わない', r.others.length === 0, r.others);
     ck('2d 診断ログに根拠(basis=inferred・差・前後)が残る', r.h.diag(/PIT_RIVAL_UPDATE\]/).some(t => /"basis":"inferred"/.test(t) && /"side":"後ろ"/.test(t)), r.h.diag(/PIT_RIVAL_UPDATE/));
     await field(r.h, 145, [{ i: 0, no: '27', prog: own(145, 9) }, { i: 1, no: '12', prog: own(145, 9) - 0.015 }, { i: 2, no: '5', prog: 9.9 + 0.45 }]);
@@ -132,7 +132,7 @@ async function finishAudio(h, n = 5) { for (let i = 0; i < n; i++) { await h.sle
   }
   {
     const r = await scenario('observed');
-    ck('2g ピットレーン上を観測した停止は「入った」（「入ったようだ」と推定の言い方にしない）＋実測の前後と差', r.n.length === 1 && /^12番は入った、いま約1\.5秒後ろ。$/.test(r.n[0]), r.n);
+    ck('2g ピットレーン上を観測した停止は「入った」（「入ったようだ」と推定の言い方にしない）＋実測の前後', r.n.length === 1 && /^12番は入った、いまは後ろ。$/.test(r.n[0]), r.n);
   }
   // ═══ 3. 提案を作った時と、音声を始める時の状態を分ける（検査Claude R-FW-5）：待機中に状態が変わったら再生せず、理由を残す ═══
   async function queuedProposal(variant) {

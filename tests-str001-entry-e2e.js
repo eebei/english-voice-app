@@ -46,7 +46,7 @@ const bridgeMsg = (h, snap, row, input) => {
   const comps = [];
   if (row.gap_ahead_s != null && row.gap_ahead_s > 0) comps.push({ car_idx: 11, car_number: '11', class_pos: Math.max(1, (row.pos || 2) - 1), gap_s: -row.gap_ahead_s, lap: row.lap, last_lap_s: null });
   if (row.gap_behind_s != null && row.gap_behind_s > 0) comps.push({ car_idx: 12, car_number: '12', class_pos: (row.pos || 1) + 1, gap_s: row.gap_behind_s, lap: row.lap, last_lap_s: null });
-  return { type: 'telemetry_live', lap: row.lap, fuel: row.fuel_l, pos: row.pos, class_pos: row.pos, last: row.last_lap_s, best: input && input.own.best_clean_lap_s ? input.own.best_clean_lap_s.value : null,
+  return { type: 'telemetry_live', pit_loss_calibration: require('./tests-b316-pit-fixture').fullPitCalibration(), lap: row.lap, fuel: row.fuel_l, pos: row.pos, class_pos: row.pos, last: row.last_lap_s, best: input && input.own.best_clean_lap_s ? input.own.best_clean_lap_s.value : null,
     driver_pace_median_s: input && input.own.lap_time_s ? input.own.lap_time_s.value : null, session_time_remaining_s: row.time_remaining_s,
     gap_ahead: row.gap_ahead_s, gap_behind: row.gap_behind_s, competitors: comps, cust_id: 7, session_type: 'Race', session_num: snap.session_num,
     track: 'Circuit Gilles Villeneuve', car_model: 'Mercedes-AMG GT3 2020', car_class: 'GT3', on_track: true, on_pit_road: false,

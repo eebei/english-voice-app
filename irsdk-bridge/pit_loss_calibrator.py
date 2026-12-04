@@ -1,4 +1,5 @@
 """Bridge-owned observed pit-loss calibration."""
+import hashlib
 import json
 import os
 import statistics
@@ -35,6 +36,120 @@ def _quartile(values, fraction):
     return round(values[lo] + (values[hi] - values[lo]) * (pos - lo), 3)
 
 
+def fuel_only_exclusion(sample):
+    """給油のみの適格な実測でなければ理由を返す。タイヤ・修理・ペナルティ・未確認を混ぜない。"""
+    if sample.get("invalidated"):
+        return "invalidated"
+    if sample.get("classification") in ("repair", "long_stop", "drive_through",
+                                        "fuel_delta_unknown_reference"):
+        return str(sample.get("classification"))
+    if (_num(sample.get("repair_s")) or 0.0) > 0.5:
+        return "repair"
+    if sample.get("black_flag") is True:
+        return "penalty"
+    if sample.get("tire_service") == "changed":
+        return "tyre_service"
+    if sample.get("tire_service") != "none":
+        return "tyre_service_unverified"
+    litres, stall_s = _num(sample.get("fuel_added_l")), _num(sample.get("stall_s"))
+    if litres is None or litres < 0.2 or stall_s is None or stall_s < 1.0:
+        return "no_fuel_stall_measurement"
+    return None
+
+
+def _lane_transit_samples(record, normal_median):
+    """入口→出口の実測から、通常走行の同区間と「その回の停止時間」を引いたレーン走行ぶん。
+
+    停止時間は回ごとに引くので、今回の停止を足す時に前回の停止を二重に数えない。
+    """
+    if normal_median is None:
+        return []
+    out = []
+    for sample in (record or {}).get("pit_samples", []):
+        lane, stall_s = _num(sample.get("lane_total_s")), _num(sample.get("stall_s"))
+        if (lane is None or stall_s is None or fuel_only_exclusion(sample) is not None):
+            continue
+        out.append((sample, round(lane - normal_median - stall_s, 3)))
+    return out
+
+
+def _spread(values):
+    return {"n": len(values), "median": _median(values),
+            "q1": _quartile(values, 0.25), "q3": _quartile(values, 0.75)}
+
+
+def pit_model(record):
+    """戦略比較が使う実測モデル。stage: none / service_only / full。"""
+    record = record or {}
+    eligible = [s for s in record.get("pit_samples", []) if fuel_only_exclusion(s) is None]
+    excluded = {}
+    for sample in record.get("pit_samples", []):
+        reason = fuel_only_exclusion(sample)
+        if reason:
+            excluded[reason] = excluded.get(reason, 0) + 1
+    normal_median = _median(
+        s.get("normal_segment_s") for s in record.get("normal_samples", []))
+    normal_count = len(record.get("normal_samples", []))
+    transit = [value for _, value in _lane_transit_samples(record, normal_median)]
+    service = _fuel_service_summary(record)
+    stage = "none"
+    if eligible:
+        stage = "service_only"
+    if service.get("available") and transit and normal_count >= 3:
+        stage = "full"
+    scored = [s.get("prediction") for s in eligible if isinstance(s.get("prediction"), dict)]
+    stall_errors = [p["stall_error_s"] for p in scored if _num(p.get("stall_error_s")) is not None]
+    loss_errors = [p["loss_error_s"] for p in scored if _num(p.get("loss_error_s")) is not None]
+    revision_source = json.dumps(
+        [[s.get("sample_id"), s.get("lane_total_s"), s.get("stall_s"), s.get("fuel_added_l")]
+         for s in eligible] + [normal_median], sort_keys=True)
+    last = eligible[-1] if eligible else None
+    return {
+        "stage": stage,
+        "revision": hashlib.sha1(revision_source.encode("utf-8")).hexdigest()[:12],
+        "fuel_only_sample_count": len(eligible),
+        "excluded_reasons": excluded,
+        "normal_sample_count": normal_count,
+        "normal_segment_s": normal_median,
+        "lane_transit_s": _spread(transit) if transit else None,
+        "fuel_service": service,
+        "last_fuel_only": None if last is None else {
+            key: last.get(key) for key in
+            ("sample_id", "fuel_added_l", "stall_s", "lane_total_s", "race_instance_id",
+             "session_num", "decision_id", "timestamp")},
+        "samples": [{"sample_id": s.get("sample_id"), "race_instance_id": s.get("race_instance_id"),
+                     "session_num": s.get("session_num"), "decision_id": s.get("decision_id"),
+                     "timestamp": s.get("timestamp")} for s in eligible[-8:]],
+        "prediction_error": {
+            "stall_s": _spread(stall_errors) if stall_errors else None,
+            "loss_s": _spread(loss_errors) if loss_errors else None,
+        },
+        "compare_outcomes": [o for o in record.get("compare_outcomes", [])
+                             if not o.get("invalidated")][-3:],
+    }
+
+
+def _predict_stop(record, sample):
+    """このピットを加える前のモデルで予測し、実測との差を残す（次の比較の幅に使う）。"""
+    if fuel_only_exclusion(sample) is not None:
+        return None
+    model = pit_model(record)
+    service = model["fuel_service"]
+    if not service.get("available"):
+        return None
+    stall = service["fixed_stall_s"] + service["fuel_rate_s_per_l"] * float(sample["fuel_added_l"])
+    result = {"basis_revision": model["revision"], "predicted_stall_s": round(stall, 3),
+              "actual_stall_s": sample.get("stall_s"),
+              "stall_error_s": round(float(sample["stall_s"]) - stall, 3),
+              "predicted_loss_s": None, "actual_loss_s": None, "loss_error_s": None}
+    if model["stage"] == "full":
+        loss = model["lane_transit_s"]["median"] + stall
+        actual = float(sample["lane_total_s"]) - model["normal_segment_s"]
+        result.update({"predicted_loss_s": round(loss, 3), "actual_loss_s": round(actual, 3),
+                       "loss_error_s": round(actual - loss, 3)})
+    return result
+
+
 def _fuel_service_summary(record):
     """Estimate stationary fuel-service time without assuming tyre status.
 
@@ -43,16 +158,9 @@ def _fuel_service_summary(record):
     ``stall_s``.  It is not strategy authority until tyre-service telemetry is
     explicitly verified.
     """
-    samples = []
-    for sample in (record or {}).get("pit_samples", []):
-        litres = _num(sample.get("fuel_added_l"))
-        stall_s = _num(sample.get("stall_s"))
-        repair_s = _num(sample.get("repair_s")) or 0.0
-        if (litres is None or litres < 0.2 or stall_s is None or stall_s < 1.0
-                or repair_s > 0.5
-                or sample.get("classification") in ("repair", "long_stop", "drive_through")):
-            continue
-        samples.append((litres, stall_s))
+    samples = [(_num(s.get("fuel_added_l")), _num(s.get("stall_s")))
+               for s in (record or {}).get("pit_samples", [])
+               if fuel_only_exclusion(s) is None]
     if len(samples) < 2:
         return {
             "available": False,
@@ -94,12 +202,14 @@ def _fuel_service_summary(record):
         "fuel_rate_s_per_l": round(rate, 3),
         "fixed_stall_s": round(max(0.0, fixed_s), 3),
         "median_abs_error_s": _median(residuals),
-        "service_mix": "tyre_status_unverified",
+        "service_mix": "fuel_only",
     }
 
 
 def _pit_exclusion_reason(sample):
     """Return a stable reason for a pit sample not entering calibration."""
+    if sample.get("invalidated"):
+        return "invalidated"
     if sample.get("reference_only", False):
         return "reference_only"
     if sample.get("classification") != "calibration":
@@ -129,6 +239,7 @@ def summarize_record(record):
     record = record or {}
     pits = [s for s in record.get("pit_samples", [])
             if s.get("classification") == "calibration"
+            and not s.get("invalidated")
             and not s.get("reference_only", False)
             and s.get("service_profile_version") == SERVICE_PROFILE_VERSION]
     normals = record.get("normal_samples", [])
@@ -181,6 +292,7 @@ def summarize_record(record):
         "observed_loss_q1_s": _quartile(losses, 0.25),
         "observed_loss_q3_s": _quartile(losses, 0.75),
         "fuel_service": _fuel_service_summary(record),
+        "pit_model": pit_model(record),
         "forecast_learning": learning,
         "calculator_version": CALCULATOR_VERSION,
     }
@@ -296,8 +408,50 @@ class PitLossCalibrator:
             "calculator_version": CALCULATOR_VERSION,
             "service_profile_version": SERVICE_PROFILE_VERSION,
         })
+        normalized["sample_id"] = sample.get("sample_id") or "|".join(str(x) for x in (
+            sample.get("race_instance_id"), sample.get("session_num"),
+            sample.get("driver_pit_sequence"), normalized["timestamp"]))
+        normalized["prediction"] = _predict_stop(record, normalized)
         record["pit_samples"] = (record["pit_samples"] + [normalized])[-MAX_SAMPLES:]
         _reconcile_observed_losses(record)
+        self._save()
+        return summarize_record(record)
+
+    def invalidate_sample(self, track, car_model, reason, sample_id=None):
+        """Driverの訂正。指定の記録（省略時は直近の給油ピット）を比較から外す。消さずに理由を残す。"""
+        best = None
+        for key, record in self.data.get("conditions", {}).items():
+            if key.rsplit("|", 1)[0] + "|" != condition_key(track, car_model, "x").rsplit("|", 1)[0] + "|":
+                continue
+            for sample in record.get("pit_samples", []):
+                if sample.get("invalidated"):
+                    continue
+                if sample_id is not None and sample.get("sample_id") != sample_id:
+                    continue
+                if best is None or str(sample.get("timestamp")) > str(best[1].get("timestamp")):
+                    best = (record, sample)
+        if best is None:
+            return None
+        record, sample = best
+        sample["invalidated"] = str(reason or "driver_correction")
+        for outcome in record.get("compare_outcomes", []):
+            if outcome.get("sample_id") == sample.get("sample_id"):
+                outcome["invalidated"] = True
+        _reconcile_observed_losses(record)
+        self._save()
+        return {"sample_id": sample.get("sample_id"), "summary": summarize_record(record)}
+
+    def record_compare_outcome(self, track, car_model, caution_state, outcome):
+        """相手1台との前後の予測と実結果。次の同条件の比較へ渡す。"""
+        if not track or not car_model or not isinstance(outcome, dict) or not outcome.get("calc_id"):
+            return None
+        record = self._record(track, car_model, caution_state or "unknown")
+        pits = record.get("pit_samples", [])
+        stored = dict(outcome, timestamp=datetime.now(timezone.utc).isoformat(),
+                      sample_id=pits[-1].get("sample_id") if pits else None)
+        kept = [o for o in record.get("compare_outcomes", [])
+                if o.get("calc_id") != stored["calc_id"]]
+        record["compare_outcomes"] = (kept + [stored])[-MAX_SAMPLES:]
         self._save()
         return summarize_record(record)
 

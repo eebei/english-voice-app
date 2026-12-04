@@ -43,7 +43,7 @@ const speakText = h => h.diag(/LunaJP\]/).map(t => t.replace(/^\[LunaJP\]\s*/, '
     h.set('selMode', 'race'); h.set('sel', 'LunaJP'); h.set('iracingLive', true); h.set('bridgeConnected', true);
     const shiftClock = ms => { h.w.Date.now = () => realNow() + ms; }, restoreClock = () => { h.w.Date.now = realNow; };   // 鮮度検査(max_age)の確認だけで使う
     let ptr = 0;
-    const tel = (snap, lap, row, pace) => ({ type: 'telemetry_live', lap, fuel: row.fuel_l, pos: row.pos || 40, class_pos: 35, last: row.last_lap_s, best: pace, driver_pace_median_s: pace, session_time_remaining_s: row.time_remaining_s,
+    const tel = (snap, lap, row, pace) => ({ type: 'telemetry_live', pit_loss_calibration: require('./tests-b316-pit-fixture').fullPitCalibration(), lap, fuel: row.fuel_l, pos: row.pos || 40, class_pos: 35, last: row.last_lap_s, best: pace, driver_pace_median_s: pace, session_time_remaining_s: row.time_remaining_s,
       gap_ahead: null, gap_behind: null, competitors: [], cust_id: 7, session_type: 'Race', session_num: 2, track: 'Suzuka International Racing Course', car_model: 'GT3', car_class: 'GT3', on_track: true, on_pit_road: false,
       race_instance_id: snap.race_instance_id, bridge_process_epoch: snap.bridge_process_epoch, canonical_snapshot_id: snap.snapshot_id, canonical_snapshot_sequence: snap.snapshot_sequence, source_frame_sequence: snap.source_frame.sequence });
     const paceUpTo = lap => { const v = OWN.laps.filter(r => r.lap <= lap && r.last_lap_s).map(r => r.last_lap_s); const lo = Math.min(...v.slice(-6)); const ok = v.filter(x => x <= lo * 1.08).sort((a, b) => a - b); return ok[ok.length >> 1]; };
@@ -214,7 +214,7 @@ const speakText = h => h.diag(/LunaJP\]/).map(t => t.replace(/^\[LunaJP\]\s*/, '
       await hf.sleep(300);
       hf.set('selMode', 'race'); hf.set('sel', 'LunaJP'); hf.set('iracingLive', true); hf.set('bridgeConnected', true);
       const input = cases[name].input, snap = input.snapshot, RID = snap.race_instance_id;
-      const feedTel = async (lap, fuel, remaining) => { const sn = hf.raceSnap({ race: RID, epoch:snap.bridge_process_epoch, driver: 7, session: 2, lap, fuel }); await hf.bridge({ type: 'telemetry_live', lap, fuel, pos: 3, class_pos: 3, last: FC.L, best: FC.L, driver_pace_median_s: FC.L, session_time_remaining_s: remaining, gap_ahead: 20, gap_behind: 3, competitors: [],
+      const feedTel = async (lap, fuel, remaining) => { const sn = hf.raceSnap({ race: RID, epoch:snap.bridge_process_epoch, driver: 7, session: 2, lap, fuel }); await hf.bridge({ type: 'telemetry_live', pit_loss_calibration: require('./tests-b316-pit-fixture').fullPitCalibration(), lap, fuel, pos: 3, class_pos: 3, last: FC.L, best: FC.L, driver_pace_median_s: FC.L, session_time_remaining_s: remaining, gap_ahead: 20, gap_behind: 3, competitors: [],
         cust_id: 7, session_type: 'Race', session_num: 2, track: 'Fuji Speedway', car_model: 'GT3', car_class: 'GT3', on_track: true, on_pit_road: false, race_instance_id: sn.race_instance_id, bridge_process_epoch: sn.bridge_process_epoch,
         canonical_snapshot_id: sn.snapshot_id, canonical_snapshot_sequence: sn.snapshot_sequence, source_frame_sequence: sn.source_frame.sequence }); };
       await feedTel(0, FC.startFuel, null);

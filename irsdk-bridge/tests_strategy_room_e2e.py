@@ -20,8 +20,8 @@ QUESTIONS=[('normal','通常ピットの作戦を教えて。'),('under','アン
 
 def calibrate(path):
  c=PitLossCalibrator(str(path))
- for lane in (31.3,27.,33.3):
-  c.add_pit_sample(dict(track='road atlanta',car_model='Mercedes-AMG GT3 2020',caution_state='green',pit_entry_pct=.9827,pit_exit_pct=.0576,lane_total_s=lane,classification='calibration',stall_s=7,fuel_added_l=13,tire_service='unknown',repair_s=0))
+ for lane,litres,stall in ((31.3,13,7),(27.,8,5),(33.3,18,9)):   # 316：給油のみ（タイヤ無し）で量の違う停止がある時だけ、固定時間とレートを分けられる
+  c.add_pit_sample(dict(track='road atlanta',car_model='Mercedes-AMG GT3 2020',caution_state='green',pit_entry_pct=.9827,pit_exit_pct=.0576,lane_total_s=lane,classification='calibration',stall_s=stall,fuel_added_l=litres,tire_service='none',repair_s=0))
  for base in (100,200,300):
   prev=.97
   for pct,delta in ((.99,0),(.02,4),(.06,7.2)):

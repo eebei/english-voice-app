@@ -409,10 +409,10 @@
       return { condition: '後続#' + (r ? r.no : b.rival_id) + 'が' + scenarioText(b.scenario), rival_id: b.rival_id, scenario: b.scenario, best_option_id: b.best_option_id, best_pit_lap: b.best_pit_lap, gain_vs_recommended_s: b.recommended_gap_s === null ? null : r3(b.recommended_gap_s - b.best_gap_s) }; }) : [];
     // 「相手が先に入る」想定の脅威：その想定で、自車が後ろへ回る案
     const threats = [];
-    for (const o of liveOpts) for (const x of o.vs_rivals) if (x.scenario !== 'stays_out' && x.leads_at_common_point === 'rival') threats.push({ option_id: o.id, pit_lap: o.pit_lap, rival_id: x.rival_id, rival_no: x.rival_no, scenario: x.scenario, behind_by_s: x.gap_s });
+    for (const o of liveOpts) for (const x of o.vs_rivals) if (x.scenario !== 'stays_out' && x.leads_at_common_point === 'rival') threats.push({ option_id: o.id, pit_lap: o.pit_lap, rival_id: x.rival_id, rival_no: x.rival_no, scenario: x.scenario, behind_by_s: x.gap_s, robust: x.leads_robust });
     const decision = best ? { recommendation: { option_id: best.id, pit_lap: best.pit_lap, add_l: best.add_l, decide_by_lap: Math.max(lap, best.pit_lap), basis: haveRivals ? 'minimax_gap_at_common_point' : 'own_time_to_common_point_no_rival_tracked',
         worst_case_gap_s: haveRivals ? r3(worst[best.id]) : null, own_time_to_common_point_s: best.own_time_to_common_point_s,
-        leads_in_all_assumptions: haveRivals ? best.vs_rivals.every(x => x.leads_at_common_point === 'own') : null, success_probability: null, success_probability_note: '校正前のため出さない',
+        leads_in_all_assumptions: haveRivals ? best.vs_rivals.every(x => x.leads_at_common_point === 'own' && x.leads_robust) : null, success_probability: null, success_probability_note: '校正前のため出さない',
         stop_required_for_fuel: !fuelFinishNoStop, fuel_note: fuelFinishNoStop ? '燃料だけでも完走できる見込み（停止は燃料上は不要）。義務ピットの規則は未確認' : null },
       next_best: next ? { option_id: next.id, pit_lap: next.pit_lap, worst_case_gap_s: haveRivals ? r3(worst[next.id]) : null, own_time_to_common_point_s: next.own_time_to_common_point_s, behind_best_by_s: r3(worst[next.id] - worst[best.id]) } : null,
       rival_threat_assessed: haveRivals, rival_threat_note: haveRivals ? null : '後続（同クラス・同じ周内）の位置が見えていないため、後続のアンダーカットは評価していない',
@@ -587,13 +587,13 @@
       rear: u.rivals && u.rivals.map(r => ({ no: r.no, gap_now_s: rd(r.gap_now_s), state: r.state, pace_s: rd(r.pace_s), stops_done: r.stops_done, on_pit_now: r.on_pit_now })),
       options: u.options && u.options.map(o => o.excluded ? { id: o.id, pit_lap: o.pit_lap, excluded: o.excluded } : o.same_lap_as ? { id: o.id, pit_lap: o.pit_lap, same_as: o.same_lap_as } : { id: o.id, pit_lap: o.pit_lap, add_l: o.add_l, pit_loss_s: rd(o.pit_loss_s && o.pit_loss_s.value), fuel_margin_laps_after_l: rd(o.fuel_margin_laps_after_l),
         traffic_loss_s: o.rejoin && [rd(o.rejoin.traffic_loss_s.low), rd(o.rejoin.traffic_loss_s.value), rd(o.rejoin.traffic_loss_s.high)], clear: o.rejoin && o.rejoin.clear, blend_gap: o.rejoin && o.rejoin.blend_gap, ahead_at_rejoin: o.rejoin && o.rejoin.ahead.length, behind_at_rejoin: o.rejoin && o.rejoin.behind.length,
-        vs: o.vs_rivals.map(x => [x.rival_no, x.scenario, rd(x.gap_s), x.leads_at_common_point, x.common_point_lap, x.required_pace && rd(x.required_pace.faster_per_lap_s)]) }),
+        vs: o.vs_rivals.map(x => [x.rival_no, x.scenario, rd(x.gap_s), x.leads_robust || x.leads_at_common_point === 'close' ? x.leads_at_common_point : 'uncertain', x.common_point_lap, x.required_pace && rd(x.required_pace.faster_per_lap_s)]) }),
       rules: u.race_rules && { refuels_required: u.race_rules.refuels_required, applies: u.race_rules.applies, source: u.race_rules.source, reason: u.race_rules.reason, refuels_done: u.own_refuels_done },
       unassessed: u.coverage_detail && { count: u.coverage_detail.unassessed_count, cars: u.coverage_detail.unassessed_same_class.map(c => c.no) },
       action: u.action,
       vs_fields: 'rival_no,scenario,gap_s(neg=own ahead),leads,common_point_lap,faster_per_lap_s',
       rec: dec && { option: dec.recommendation.option_id, pit_lap: dec.recommendation.pit_lap, add_l: dec.recommendation.add_l, decide_by_lap: dec.recommendation.decide_by_lap, worst_gap_s: rd(dec.recommendation.worst_case_gap_s), leads_in_all_assumptions: dec.recommendation.leads_in_all_assumptions, stop_required_for_fuel: dec.recommendation.stop_required_for_fuel,
-        next: dec.next_best && dec.next_best.option_id, flips_when: dec.flips_when.slice(0, 4).map(f => f.condition + '→' + f.best_option_id + '(' + f.best_pit_lap + ')' + (f.gain_vs_recommended_s === null ? '' : ' ' + rd(f.gain_vs_recommended_s) + 's')), rival_first_threats: dec.rival_first_threats.slice(0, 4).map(t => [t.option_id, t.rival_no, t.scenario, rd(t.behind_by_s)]) },
+        next: dec.next_best && dec.next_best.option_id, flips_when: dec.flips_when.slice(0, 4).map(f => f.condition + '→' + f.best_option_id + '(' + f.best_pit_lap + ')' + (f.gain_vs_recommended_s === null ? '' : ' ' + rd(f.gain_vs_recommended_s) + 's')), rival_first_threats: dec.rival_first_threats.slice(0, 4).map(t => [t.option_id, t.rival_no, t.scenario, rd(t.behind_by_s), t.robust ? 'rival_ahead' : 'uncertain']) },
       focus: u.focus && { option: u.focus.option_id, pit_lap: u.focus.pit_lap, excluded: u.focus.excluded, kind: u.focus.requested && u.focus.requested.kind },
       assumptions: (u.assumptions || []).map(a => a.id), unmeasured: u.unmeasured, expires: u.expires };
   }
@@ -621,9 +621,11 @@
     const rv = th ? (u.rivals || []).find(r => r.id === th.rival_id) : null, inferredRival = !!(rv && rv.stops_inferred > 0);   // 停止が推定だけの相手は「未給油なら」と条件を付ける（確定しない）
     // 相手の給油状態で結論が変わる時は、その条件を言う：停止が推定だけの相手は「給油済みなら／未給油なら」と確定しない。観測した停止は「給油済みで」。
     const cond = !th ? null : (th.scenario === 'already_stopped' ? (inferredRival ? 'が給油済みなら' : 'は給油済みで') : (inferredRival ? 'が未給油なら' : null));
+    // 316：予測の幅が前後をまたぐ想定は「逆転される」と言い切らない。
+    const verb = th && th.robust === false ? '逆転される可能性がある。' : '逆転される。';
     if (th) parts.push(cond !== null
-      ? (rec.option_id === 'now' ? th.rival_no + '番' + cond + '、待つと約' + secs + '秒逆転される。' : th.rival_no + '番' + cond + '約' + secs + '秒逆転される。')
-      : (rec.option_id === 'now' ? '待つと' + th.rival_no + '番が先に入って約' + secs + '秒逆転される。' : th.rival_no + '番が先に入ると約' + secs + '秒逆転される。'));
+      ? (rec.option_id === 'now' ? th.rival_no + '番' + cond + '、待つと約' + secs + '秒' + verb : th.rival_no + '番' + cond + '約' + secs + '秒' + verb)
+      : (rec.option_id === 'now' ? '待つと' + th.rival_no + '番が先に入って約' + secs + '秒' + verb : th.rival_no + '番が先に入ると約' + secs + '秒' + verb));
     // 後続の脅威を評価できていない時は、短く制約と再評価の行動を伝える（監督 2026-11-18）。詳細は聞かれた時に答える。
     if (u.decision.rival_threat_assessed === false) parts.push('後ろの車は見えていない。見えたら言い直す。');
     return { key, text: parts.join(''), reason: 'changed',

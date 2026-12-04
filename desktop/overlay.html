@@ -181,6 +181,17 @@
 
   function pushLine(line){
     if(!line) return;
+    // 316：GAP実機照合の比較行。無線の行とは別の固定表示（nullで消す）。
+    if(line.gapCheck !== undefined){
+      let el = document.getElementById('gapcheck');
+      if(!line.gapCheck){ if(el) el.remove(); return; }
+      if(!el){
+        el = document.createElement('div'); el.id = 'gapcheck';
+        el.style.cssText = 'order:99;font:600 13px monospace;color:#fff;background:rgba(0,0,0,.8);padding:4px 8px;border-radius:6px;white-space:pre;text-align:center';
+        wrap.appendChild(el);
+      }
+      el.textContent = line.gapCheck; return;
+    }
     // 翻訳の後乗せ：既存の行に訳を差し込む
     // ★2026-09-05：一度も再生しなかった行は消す。
     //   TTS直前の鮮度判定で破棄された自発GAPコールが、画面にだけ残っていた。

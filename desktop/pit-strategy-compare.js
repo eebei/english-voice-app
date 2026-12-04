@@ -92,8 +92,29 @@
       declined_plan_ids: Array.isArray(i.declined_plan_ids) ? i.declined_plan_ids : [],
       driver_assumptions: Array.isArray(i.driver_assumptions) ? i.driver_assumptions : [],
       rival_stop_resolved: i.rival_stop_resolved || {},
+      pit_measurement: i.pit_measurement || null,
+      watch: i.watch || null,
     };
     return n;
+  }
+
+  // ピット総損失の実測が揃わない時：根拠のある追加給油量と給油／停止時間まで。順位・前後・総損失は出さない。
+  function serviceOnly(n) {
+    const own = n.own, total = n.total_laps, lap = n.meta.lap, m = n.pit_measurement || {};
+    const fixed = n.pit.fixed_stall_s, rate = n.pit.fuel_rate_s_per_l;
+    let addL = null, tankOk = null;
+    if (own.fuel_l && own.fuel_per_lap_l && total && lap !== null) {
+      const pitLap = n.baseline_pit_lap !== null && n.baseline_pit_lap >= lap ? n.baseline_pit_lap : lap;
+      const reserve = (own.reserve_l || { value: 0.5 }).value;
+      const entry = own.fuel_l.value - own.fuel_per_lap_l.high * (pitLap - lap + 1);
+      addL = r3(Math.max(0, own.fuel_per_lap_l.high * (total.high - pitLap) + reserve - entry));
+      if (own.tank_l) tankOk = Math.max(0, entry) + addL <= own.tank_l.value + 1e-9;
+    }
+    const stall = addL !== null && addL > 0 && tankOk !== false && fixed && rate
+      ? { value: r3(fixed.value + rate.value * addL), low: r3(fixed.low + rate.low * addL), high: r3(fixed.high + rate.high * addL) } : null;
+    const last = m.last_fuel_only ? { fuel_added_l: m.last_fuel_only.fuel_added_l, stall_s: m.last_fuel_only.stall_s } : null;
+    return { available: !!(addL !== null || last), add_l: addL, fits_tank: tankOk, estimated_stall_s: stall, last_measured_stop: last,
+      note: 'ピットレーンを含む総損失は未実測。合流順位や前後は比べない' };
   }
 
   const PLAN_NAME = (offset) => offset < 0 ? 'undercut' : offset > 0 ? 'overcut' : 'normal';
@@ -110,9 +131,16 @@
     const base = { schema: 'pit_strategy_compare', calc_version: VERSION, race: { race_instance_id: n.meta.race_instance_id, session_num: n.meta.session_num },
       observed_at: { session_time_s: n.meta.observed_session_s, wall: n.meta.observed_wall, lap: n.meta.lap, position: n.meta.position },
       gap_sign: 'gap = own_arrival - rival_arrival at the same point; negative = own car is ahead' };
+    // 316：ピット実測の出所（版・元サンプル・前回の予測誤差）と監視対象。実測が改訂・取り消されたら版が変わり、古い計算は使わない。
+    if (n.pit_measurement) base.pit_measurement = n.pit_measurement;
+    if (n.watch) base.watch = n.watch;
     if (missing.length) {
       const packet = Object.assign(base, { comparable: false, blocking: missing.map(k => 'missing_input:' + k), cases: [], recommendation: null, safe_candidates: [],
         required_conditions: missing, inputs: describeInputs(n), unmeasured: unmeasured(n) });
+      if (n.pit_measurement && missing.some(k => k.startsWith('pit.'))) {
+        packet.blocking = ['pit_total_loss_unmeasured'].concat(packet.blocking);
+        packet.service_only = serviceOnly(n);
+      }
       packet.calc_id = hashString(JSON.stringify(packet)); return packet;
     }
     const lap = n.meta.lap, L = n.own.lap_time_s, fpl = n.own.fuel_per_lap_l, reserve = (n.own.reserve_l || { value: 0.5, low: 0.5, high: 0.5, source: 'assumed' }).value;
@@ -389,7 +417,7 @@
     next.calc_id = hashString(JSON.stringify(next));
     return next;
   }
-  const packetUsable = p => !!p && (p.comparable === true || !!(p.undercut_forecast && p.undercut_forecast.comparable === true));
+  const packetUsable = p => !!p && (p.comparable === true || !!(p.undercut_forecast && p.undercut_forecast.comparable === true) || !!(p.service_only && p.service_only.available === true));
   // ── 検証（server/rendererが使う）・LUNAへ渡す形 ──────────────────────────────
   function validatePacket(p, ctx) {
     const c = ctx || {};
@@ -403,6 +431,7 @@
     if (c.session_num !== undefined && c.session_num !== null && (!p.race || p.race.session_num !== c.session_num)) bad.push('session_mismatch');
     if (c.requireLap === true && !Number.isFinite(c.lap)) bad.push('no_current_lap');
     if (Number.isFinite(c.lap) && p.expires && Number.isFinite(p.expires.valid_until_lap) && c.lap > p.expires.valid_until_lap) bad.push('stale_lap');
+    if (c.pit_revision !== undefined && c.pit_revision !== null && (!p.pit_measurement || p.pit_measurement.revision !== c.pit_revision)) bad.push('stale_pit_measurement');
     if (p.undercut_forecast) {
       const u = p.undercut_forecast;
       if (u.schema !== 'undercut_forecast') bad.push('undercut_schema');
@@ -447,6 +476,13 @@
     if (/pit_lap$|rival_stop_lap$|common_point_lap$|common_point_lap_all_options$/.test(path)) return 'lap:pit';
     if (/decide_by_lap$|valid_until_lap$/.test(path)) return 'lap:decide';
     if (/laps_from_now$|(^|\.)lap$/.test(path)) return 'lap:count';
+    if (part === 'service_only' || part === 'pit_measurement') {
+      if (/fuel_added_l$/.test(path)) return 'litre:add';
+      if (/stall_s(\.|$)|lane_transit_s\.(median|q1|q3)$|(stall_s|loss_s|error_s)(\.(median|q1|q3))?$/.test(path)) return 'sec:pitLoss';
+      if (/(^|\.)add_l$/.test(path)) return 'litre:add';
+      if (/_s$/.test(path)) return 'sec:pitLoss';
+      return null;
+    }
     if (part === 'target' && /gap_now_s$/.test(path)) return 'sec:gapNow';
     if (/(^|\.)rivals\.gap_now_s$/.test(path)) return 'sec:gapNow';
     if (/rejoin\.(ahead|behind)\./.test(path)) return 'sec:gapPred';
@@ -467,7 +503,7 @@
       if (typeof v === 'object') for (const k of Object.keys(v)) { if (k === 'calc_id' || k === 'wall' || k === 'offset_laps') continue; walk(v[k], part, key ? keys.concat([key]) : keys, k); }
     };
     if (p && typeof p === 'object') {
-      for (const part of ['baseline', 'recommendation', 'observed_at', 'comparison_point', 'excluded', 'safe_candidates', 'cases', 'expires', 'target', 'sensitivity', 'undercut_forecast']) walk(p[part], part, [], part);
+      for (const part of ['baseline', 'recommendation', 'observed_at', 'comparison_point', 'excluded', 'safe_candidates', 'cases', 'expires', 'target', 'sensitivity', 'undercut_forecast', 'service_only', 'pit_measurement']) walk(p[part], part, [], part);
       for (const r of (p.inputs || []).concat((p.undercut_forecast && p.undercut_forecast.inputs) || [])) {
         const hit = INPUT_ITEM.find(([re]) => re.test(r.key)); if (!hit) continue;
         for (const x of [r.value, r.low, r.high]) { add(hit[1], x); if (hit[1] === 'sec:gapNow') add(hit[1], -x); }
@@ -622,6 +658,8 @@
     + 'coverageで全車を観測できていない限り復帰先を「空いている」と言わない（観測できた車だけの交通は下限）。後続が見えていない時（rival_threat_assessed=false）は、後続のアンダーカットを評価していないと言う。'
     + 'stop_required_for_fuel=falseの時は「燃料だけでも完走できる見込み。義務ピットの規則は未確認」と伝え、停止を勧めない。'
     + 'focusがある時は、その案の内訳（vs・交通・給油量・判断期限）で答え、他の案との差も添える。';
+  const PROMPT_RULES_PIT = 'pit_data＝このコース・車・旗条件のピット実測。stageがfullでない間はピット総損失・合流順位・前後を言わず、service_onlyの追加給油量と停止時間（前回の実測は前回の値として）まで。'
+    + '予測の幅が前後をまたぐ相手（uncertain）は前後を断定しない。past_resultsは過去の予測と実結果。watchは監視中の1台。';
   // LUNAへ渡す塊。費用のため必要最小限に絞る（全パケットの部分集合のみ＝numberSets に載る数値だけを含む）。
   function promptBlock(p) {
     if (!p) return '';
@@ -640,8 +678,15 @@
       case_fields: 'id,pit_lap,add_l,pit_loss_s,fuel_after_margin_l,traffic_loss_s,[rival,scenario,gap_s,vs_baseline_s,required_avg_lap_s,faster_per_lap_s]',
       inputs: (p.inputs || []).map(x => [x.key, r1(x.value), x.source]),
     };
+    const pm = p.pit_measurement;
+    if (pm) slim.pit_data = { stage: pm.stage, fuel_only_stops: pm.fuel_only_sample_count,
+      last_fuel_only: pm.last_fuel_only && { fuel_added_l: r1(pm.last_fuel_only.fuel_added_l), stall_s: r1(pm.last_fuel_only.stall_s) },
+      last_prediction_error: pm.prediction_error && { stall_s: pm.prediction_error.stall_s && r1(pm.prediction_error.stall_s.median), loss_s: pm.prediction_error.loss_s && r1(pm.prediction_error.loss_s.median) },
+      past_results: (pm.compare_outcomes || []).slice(-2).map(o => [o.rival_no, o.predicted, o.actual]) };
+    if (p.service_only) slim.service_only = p.service_only;
+    if (p.watch) slim.watch = { no: p.watch.car_number, driver: p.watch.driver_name, by: p.watch.source, gap_s: r1(p.watch.rel_gap_s), pit: p.watch.pit_state };
     if (p.undercut_forecast && UC && UC.promptSlim) slim.uc = UC.promptSlim(p.undercut_forecast);
-    return '\n\n━━ PIT STRATEGY COMPARE（計算器の出力。LLMは数値を創作しない）━━\n' + PROMPT_RULES + (slim.uc ? '\n' + PROMPT_RULES_UC : '') + '\n' + JSON.stringify(slim) + '\n';
+    return '\n\n━━ PIT STRATEGY COMPARE（計算器の出力。LLMは数値を創作しない）━━\n' + PROMPT_RULES + (slim.uc ? '\n' + PROMPT_RULES_UC : '') + (slim.pit_data ? '\n' + PROMPT_RULES_PIT : '') + '\n' + JSON.stringify(slim) + '\n';
   }
 
   return { VERSION, SOURCES, DEFAULTS, compute, gapAt, requiredPace, fuelMargin, compareAtPoint, provisionalBaselineLap, numberSet, numberSets, maskPacketNumbers, hasUncoveredPositionClaim, hasUnobservedClearClaim, hasBlendTopic, requestedPitSequence, isRecordedPitLapQuestion, isRetrospectivePitQuestion, isStrategyConsultation, verifyCalcId, parseDriverOpinion, applyDriverOpinion, validatePacket, promptBlock, hashString, attachUndercut, packetUsable };

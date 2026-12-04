@@ -7,7 +7,7 @@ import tests_wo019_road_atlanta_e2e as h
 import replay_harness as rh
 import tests_wo001_road_atlanta_fixture as road
 ROOT=str(Path(__file__).resolve().parent.parent)
-INFO=road.ROAD_ATLANTA_SESSION_INFO.replace('CarClassShortName: GT3','CarClassShortName: GT3\n   CarClassRelSpeed: 1')
+INFO=road.ROAD_ATLANTA_SESSION_INFO.replace('CarClassShortName: GT3','CarClassShortName: GT3\n   CarClassRelSpeed: 1\n   CarClassEstLapTime: 108.0000')
 start=INFO.index(' - CarIdx: 1');end=INFO.index(' - CarIdx: 2')
 INFO=INFO[:start]+INFO[start:end].replace('CarClassID: 100','CarClassID: 200').replace('CarClassShortName: GT3','CarClassShortName: GTP').replace('CarClassRelSpeed: 1','CarClassRelSpeed: 2')+INFO[end:]
 def frames():
@@ -17,7 +17,8 @@ def frames():
   own=2.2+i/108;progress=[own,own-gap/108,own-.10];laps=[int(v) for v in progress];q=[v-int(v) for v in progress]
   surfaces=[3,2 if 45<=i<95 and (i-45)%12==11 else 3,3]
   out.append(rh.make_frame(SessionTime=1000+i,Lap=laps[0],LapDistPct=q[0],LapLastLapTime=0. if i<5 else 108.,FuelLevel=45-.02*i,CarLeftRight=2 if 75<=i<=76 else 0,PlayerCarPosition=2,PlayerCarClassPosition=1,
-   CarIdxLap=laps,CarIdxLapCompleted=[l-1 for l in laps],CarIdxLapDistPct=q,CarIdxLastLapTime=[108.,100.,110.],CarIdxTrackSurface=surfaces,CarIdxClassPosition=[1,1,2],CarIdxPosition=[2,1,3],CarIdxOnPitRoad=[False]*3))
+   CarIdxLap=laps,CarIdxLapCompleted=[l-1 for l in laps],CarIdxLapDistPct=q,CarIdxLastLapTime=[108.,100.,110.],CarIdxTrackSurface=surfaces,CarIdxClassPosition=[1,1,2],CarIdxEstTime=[v*108. for v in q],  # 316：秒数はSDKの相対秒差だけ
+   CarIdxPosition=[2,1,3],CarIdxOnPitRoad=[False]*3))
  return out
 
 class CapturedThread(h.Thread):

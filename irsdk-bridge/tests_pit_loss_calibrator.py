@@ -30,9 +30,9 @@ check("median loss", summary["observed_loss_median_s"] == 24.1)
 
 fuel_summary = summarize_record({
     "pit_samples": [
-        {"lane_total_s": 27.9, "stall_s": 8.0, "fuel_added_l": 9.0,
+        {"lane_total_s": 27.9, "stall_s": 8.0, "fuel_added_l": 9.0, "tire_service": "none",
          "classification": "calibration", "service_profile_version": 1},
-        {"lane_total_s": 29.7, "stall_s": 10.0, "fuel_added_l": 13.0,
+        {"lane_total_s": 29.7, "stall_s": 10.0, "fuel_added_l": 13.0, "tire_service": "none",
          "classification": "calibration", "service_profile_version": 1},
     ],
     "normal_samples": [],

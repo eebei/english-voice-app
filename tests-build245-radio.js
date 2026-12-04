@@ -17,5 +17,5 @@ check('brief closing dropout cannot rearm same stage', bridge.includes('_mc_appr
 check('multiclass prepare/imminent thresholds are 6s/3s',
   bridge.includes('MC_PREPARE_SEC = 6.0')
   && bridge.includes('MC_IMMINENT_SEC = 3.0')
-  && bridge.includes('_near > MC_PREPARE_SEC')
-  && bridge.includes('_near <= MC_IMMINENT_SEC'));
+  && bridge.includes("row['gap'] > MC_PREPARE_SEC")
+  && bridge.includes("row['gap'] <= MC_IMMINENT_SEC"));

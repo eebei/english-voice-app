@@ -206,8 +206,7 @@ def _fmt_gap(g):
     return str(int(r)) if r == int(r) else str(r)
 
 def _catchup_stage_of(g):
-    # 段階的キャッチアップ/ディフェンスコールの距離帯判定（10/7/3/1.5秒）
-    if g <= 1.5: return 4
+    # 段階的キャッチアップ/ディフェンスコールの距離帯判定（10/7/3秒。316：1.5秒段階は撤去）
     if g <= 3.0: return 3
     if g <= 7.0: return 2
     if g <= 10.0: return 1
@@ -1719,6 +1718,45 @@ def apply_driver_plan_command(state, ledger, command, *, race_facts_snapshot,
 
 _pending_fuel_references = []
 
+# 316 ピット実測の訂正と、相手1台との前後の実結果（Desktopから。pollが消費して保存する）。
+_pending_pit_memory = []
+
+
+def _queue_pit_memory(msg):
+    if msg.get('cmd') in ('pit_sample_invalidate', 'pit_compare_outcome'):
+        _pending_pit_memory.append(dict(msg))
+        del _pending_pit_memory[:-20]
+        return True
+    return False
+
+
+def _apply_pit_memory(calibrator, track, car_model, caution_state):
+    global _pending_pit_memory
+    queued, _pending_pit_memory = _pending_pit_memory, []
+    events = []
+    for msg in queued:
+        # 別コース・別車の訂正や結果は適用しない（送信時の条件と今の条件が一致する時だけ）。
+        if msg.get('track') != track or msg.get('car_model') != car_model:
+            log('PIT MEMORY rejected cmd=%s reason=condition_mismatch' % msg.get('cmd'))
+            continue
+        if msg.get('cmd') == 'pit_sample_invalidate':
+            done = calibrator.invalidate_sample(track, car_model, msg.get('reason'), msg.get('sample_id'))
+            log('PIT MEMORY invalidate sample=%s' % (done and done['sample_id']))
+            events.append({'type': 'pit_sample_invalidated', 'ok': done is not None,
+                           'sample_id': done and done['sample_id']})
+        else:
+            saved = calibrator.record_compare_outcome(track, car_model, caution_state, msg.get('outcome'))
+            log('PIT MEMORY outcome saved=%s %s' % (saved is not None, json.dumps(msg.get('outcome'), ensure_ascii=False)))
+    return events
+
+
+def _pit_tyre_service(flags_seen):
+    """停止中に見えた PitSvFlags の和 -> none / changed / unknown。下位4bitがタイヤ交換。"""
+    if flags_seen is None:
+        return 'unknown'
+    return 'changed' if flags_seen & 0x0F else 'none'
+
+
 def _queue_fuel_reference(value):
     if isinstance(value,dict) and len(_pending_fuel_references)<100:
         _pending_fuel_references.append(copy.deepcopy(value))
@@ -1956,6 +1994,7 @@ ACTIVITY_ALLOWED_META_TYPES = frozenset({
     # activity gate で落とすと desktop が「停止」と誤認する。音声イベントではない。
     'telemetry_live',
     'pit_loss_calibration',
+    'pit_sample_invalidated',
     # U1：全車snapshot（データのみ・音声化されない）。非搭乗中も記録・受信を止めない。
     'field_snapshot',
     # session_summary は呼び出し側で should_fire_race_summary() ガード。
@@ -2471,9 +2510,56 @@ def evaluate_multiclass_approach(previous, current_gap, now_time,
     approaching = closure >= max(min_closure_sec, elapsed * 0.10)
     return approaching, current, ('closing' if approaching else 'not_closing')
 
+def _multiclass_due(cls, candidates, delivered_stages):
+    """未報告の接近段階を持つ車を1台返す -> (row, stage) / None。
+
+    直前段階(3秒以内)を準備段階(6秒以内)より先に、同段階は到達が早い順。
+    秒差が距離からの推定しか無い車は、数値なしの準備段階だけ（直前段階の閾値には使わない）。
+    """
+    due = []
+    for row in candidates:
+        if row['gap'] > MC_PREPARE_SEC:
+            continue
+        stage = 2 if (row['gap'] <= MC_IMMINENT_SEC and row.get('source') == 'sdk_est_time') else 1
+        if stage > delivered_stages.get((cls, row['car_idx']), 0):
+            eta = row['eta'] if isinstance(row.get('eta'), (int, float)) else 999999
+            due.append(((-stage, eta, row['gap']), row, stage))
+    if not due:
+        return None
+    _, row, stage = min(due, key=lambda item: item[0])
+    return row, stage
+
+
+def _log_rel_gap_call(kind, car_idx, car_number, gap, session_num, reader, frame):
+    """同クラスの段階コールを実機で画面・録画と照合するための1行。"""
+    log('REL GAP CHECK call kind=%s idx=%s car=%s gap=%.2f source=sdk_est_time session_num=%s session_time=%s frame=%s'
+        % (kind, car_idx, car_number, gap, session_num, reader.read_double('SessionTime'), frame))
+
+
+def _gap_check_event(standings_by_pos, class_pos, car_numbers, mc_context, *, session_num, session_time, frame):
+    """画面のRelativeと並べて録画する比較行。値はコールの判定に使う相対秒差そのもの（無ければNone）。"""
+    rows = []
+    for side, pos in (('ahead', class_pos - 1), ('behind', class_pos + 1)):
+        row = standings_by_pos.get(pos)
+        if row:
+            gap = row.get('signed_gap_s')
+            rows.append({'side': side, 'car_idx': row.get('car_idx'), 'car_number': car_numbers.get(row.get('car_idx')),
+                         'gap_s': None if gap is None else round(abs(gap), 2), 'source': None if gap is None else 'sdk_est_time'})
+    faster = [(value['gap'], key[1], value.get('source')) for key, value in (mc_context or {}).items()]
+    if faster:
+        gap, idx, source = min(faster)
+        rows.append({'side': 'faster_behind', 'car_idx': idx, 'car_number': car_numbers.get(idx),
+                     'gap_s': round(gap, 2) if source == 'sdk_est_time' else None,
+                     'source': source if source == 'sdk_est_time' else None})
+    return {'type': 'gap_check', 'session_num': session_num, 'session_time': session_time,
+            'source_frame_sequence': frame, 'rows': rows}
+
+
 def _mc_message_en(cls, nearest, gaps, shape, clusters, stage):
-    """英語キャラ用の文言。日本語はrenderer側で組む。"""
+    """英語キャラ用の文言。日本語はrenderer側で組む。nearest=None は数値なしの接近通知。"""
     tail = ''
+    if nearest is None:
+        return '%s closing from behind.' % cls
     if shape == 'train':
         return '%s, %d cars evenly spaced, first one %s behind.%s' % (cls, len(gaps), _fmt_gap(nearest), tail)
     if shape == 'pack':
@@ -2523,6 +2609,10 @@ def _bind_gap_radio(event):
 def _commit_gap_radio_delivery(event):
     if _is_gap_information(event):_gap_radio_budget.delivered(time.time())
     if event.get('type')=='radio' and event.get('trigger')=='multiclass':
+        # 台数としてまとめて知らせた車は、準備段階を報告済みにする（隊列の車ごとの言い直しをしない）。
+        for _pack_idx in event.get('pack_car_idxs') or ():
+            _pack_key=(event.get('class_name'),_pack_idx)
+            _mc_approach_latch.delivered(_pack_key,1)
         _mc_approach_latch.delivered((event.get('class_name'),event.get('target_car_idx')),event.get('stage',0))
         pending=_gate_state.get('pending')
         if (event.get('stage')==2 and pending and pending.get('trigger')=='multiclass'
@@ -2538,7 +2628,10 @@ def _gap_information_fresh(event):
     if event.get('trigger')=='multiclass':
         current=_mc_delivery_context.get((event.get('class_name'),event.get('target_car_idx')))
         if not current or not current.get('approaching'):return False
-        if abs(current['gap']-event.get('delta',-999))>max(1.,current['gap']*.25):return False
+        spoken=event.get('delta')
+        if spoken is not None:
+            if current.get('source','sdk_est_time')!='sdk_est_time':return False
+            if abs(current['gap']-spoken)>max(1.,current['gap']*.25):return False
     return True
 
 def broadcast(event):
@@ -2555,7 +2648,9 @@ def broadcast(event):
 
     戻り値は全て非空文字列なので truthy。呼び出し側は必ず定数と明示比較する。
     """
-    if _is_gap_information(event) and (not _gap_information_fresh(event) or not _gap_radio_budget.allows(time.time())):
+    # 316：60秒の共通枠で止めるのは通常のGAP変化通知だけ。速いクラスの準備コール(6秒)は車ごとの段階で重複を防ぐ。
+    if _is_gap_information(event) and (not _gap_information_fresh(event)
+            or (event.get('trigger') == 'gap_trend' and not _gap_radio_budget.allows(time.time()))):
         return BROADCAST_DROPPED
     # ★2026-07-26 Unit E0（Codex指示）：使用者非搭乗中は本人向け自動発話を抑止（最優先ゲート）。
     if not _activity_allows_broadcast(event):
@@ -3945,7 +4040,7 @@ def poll_iracing():
     _mc_approach_latch.ensure_scope(None)
     _mc_delivery_context.clear()
     multiclass_stage = _mc_approach_latch.stages  # (class,target) -> delivered approach stage
-    multiclass_gap_history = {} # car_idx -> (後方gap秒, wall time)。連続縮小した車だけ接近扱い
+    multiclass_gap_history = {} # (car_idx, 秒差の出所) -> (後方gap秒, wall time)。連続縮小した車だけ接近扱い
     last_mc_diag_ts = 0.0       # マルチクラス「コールゼロ」診断ログの最終出力時刻
     battle_warned = {}          # car_idx -> last warned time
     last_battle_global = 0.0    # 全車共通のバトルコール間隔（連鎖スパム防止）
@@ -3975,7 +4070,7 @@ def poll_iracing():
     stopped_check_ts = 0.0      # 停止判定の最終サンプリング時刻
     stopped_armed = {}          # car_idx -> bool（7秒圏外まで離れたら再武装）
     stopped_warned = {}         # car_idx -> last warned time
-    catchup_stage = {}          # car_idx -> 前方車両への段階的キャッチアップコール、直近で知らせた段階(0=未・1=7秒・2=4秒・3=3秒・4=1.5秒)
+    catchup_stage = {}          # car_idx -> 前方車両への段階的キャッチアップコール、直近で知らせた段階(0=未・1=10秒・2=7秒・3=3秒)
     defend_stage = {}           # car_idx -> 後方車両への段階的ディフェンスコール、同上
     judge_llm_call_times = []   # judge_call(間引き対象kind)がLLMへ問い合わせた直近の時刻（JUDGE_LLM_BUDGET_MAX判定用）
     judge_llm_skip_log_last = {}  # kind -> 最後にcandidate-skipログを出した時刻（毎ポーリング連呼の抑止）
@@ -4114,12 +4209,15 @@ def poll_iracing():
     pit_stall_start_time = None
     pit_stall_total_s = 0.0
     pit_loss_calibrator = pit_loss_calibrator_mod.PitLossCalibrator(PIT_LOSS_PATH)
+    pit_service_flags_seen = None   # 316：停止中に見えたPitSvFlagsの和
+    _pit_visit_black_flag = None
     # U1：全車snapshot記録。保存先は Desktop が環境変数で渡す（無ければ永続フォルダ配下 field_logs）。
     #   PITWALL_FIELD_LOG=0 で無効化できる。生成に失敗しても安全コールの経路には影響しない（None のまま走る）。
     field_pipeline = None
     field_stat_log_at = 0.0
     field_files_logged = 0
     rel_gap_log_at = 0.0
+    gap_check_sent_at = 0.0   # 316：実機照合の比較表示の送信時刻
     field_roster = field_snapshot_mod.RosterTracker(log=log)   # 名簿・race id・SessionNum印・更新番号を同じ解析1回分として持つ
     try:
         if os.environ.get('PITWALL_FIELD_LOG', '1') != '0':
@@ -7367,6 +7465,7 @@ def poll_iracing():
             pit_repair_start_s = damage_s
             pit_stall_start_time = None
             pit_stall_total_s = 0.0
+            pit_service_flags_seen = None
             # ★Build 266 Codex差戻し#1：任意修理が"未実施のままピットアウト"を検知する。
             #   進入時の値は最大値の初期シードにすぎない。実際の観測は下の「ピット中の
             #   最大値更新」ブロックが毎フレーム続ける。ボックス付近で接触した場合、
@@ -7605,6 +7704,7 @@ def poll_iracing():
                         lap=pit_enter_lap, session_time_s=None, source_frame_sequence=None,
                         class_position=pit_enter_pos, lap_dist_pct=pit_enter_pct,
                         fuel_l=pit_enter_fuel)
+                _pit_visit_black_flag = dict(_pit_visit_penalty_state)
                 _driver_pit_event_exit_fact = driver_pit_event_mod.PitBoundaryFact(
                     lap=pit_exit_lap,
                     session_time_s=_pit_exit_session_time,
@@ -7708,9 +7808,11 @@ def poll_iracing():
                         'full_refuel_reference',
                         'fuel_capacity_unknown_reference',
                         'fuel_delta_unknown_reference'),
-                    # iRacing tyre-change completion signal is not yet verified.
-                    # Unknown is safer than inferring it from stop duration.
-                    'tire_service': 'unknown',
+                    # 316：停止中のPitSvFlags（サービス要求）にタイヤのbitが一度も無い時だけ'none'。
+                    # 読めなければ'unknown'（給油のみの実測には使わない）。停止時間からは推定しない。
+                    'tire_service': _pit_tyre_service(pit_service_flags_seen),
+                    'black_flag': bool((_pit_visit_black_flag or {}).get('saw_true')),
+                    'decision_id': active_decision_id,
                     'repair_s': _repair_done, 'caution_state': _caution,
                     'classification': _classification,
                     'session_num': cur_snum,
@@ -8115,6 +8217,10 @@ def poll_iracing():
             _prev_psurf = prev.get('_psurf')
             _prev_pss   = prev.get('_pss')
             _session_time_now = reader.read_double('SessionTime')
+            if onPit and _pss not in (None, 0):
+                _sv_flags = reader.read_int('PitSvFlags')
+                if _sv_flags is not None:
+                    pit_service_flags_seen = (pit_service_flags_seen or 0) | _sv_flags
             if onPit and _pss not in (None, 0) and _prev_pss in (None, 0):
                 pit_stall_start_time = _session_time_now
             elif (pit_stall_start_time is not None and _pss in (None, 0)
@@ -8177,6 +8283,11 @@ def poll_iracing():
 
         # Phase B: learned entry/exit coordinates also define the clean on-track
         # comparison segment.  This runs every normal lap without driver input.
+        if _pending_pit_memory:
+            for _pit_memory_event in _apply_pit_memory(
+                    pit_loss_calibrator, session_track, session_car_model,
+                    'caution' if ((reader.read_int('SessionFlags') or 0) & 0xC000) else 'green'):
+                _publish_or_stage(_pit_memory_event)
         _pit_loss_ldp = reader.read_float('LapDistPct')
         _pit_loss_flags = reader.read_int('SessionFlags') or 0
         _pit_loss_caution = 'caution' if (_pit_loss_flags & 0xC000) else 'green'
@@ -8204,6 +8315,7 @@ def poll_iracing():
         nearest_behind_idx = None
         _same_class_main = set()
         _rel_est_times = reader.read_float_array('CarIdxEstTime', 64)
+        _rel_dist_pct = reader.read_float_array('CarIdxLapDistPct', 64)
         if (player_car_idx >= 0 and onTrack and not onPit and not in_formation
                 and not is_qualifying_session):
             car_f2_times   = reader.read_float_array('CarIdxF2Time', 64)
@@ -8231,7 +8343,12 @@ def poll_iracing():
                         #   （実測：15.5秒離れた車が1秒後に0.0秒と誤警告）。同一周回の車同士でしか使わない。
                         if car_laps_all and lap is not None and _ei < len(car_laps_all) and car_laps_all[_ei] != lap:
                             continue
-                        _gd = _et - p_et  # 負=前方(est_timeが小さい), 正=後方
+                        # 316：秒差は発話と共通の相対秒差。求まらない車は秒数の候補にしない。
+                        _gd = relative_gap_mod.relative_gap_s(
+                            player_car_idx, _ei, _rel_est_times,
+                            _rel_dist_pct, car_class_est_map)
+                        if _gd is None:
+                            continue
                         if _gd < 0 and -_gd < 30 and (nearest_ahead_gap is None or -_gd < nearest_ahead_gap):
                             nearest_ahead_gap = -_gd
                             nearest_ahead_idx = _ei
@@ -8349,17 +8466,22 @@ def poll_iracing():
                                 #   訂正保留を判定するための最小の材料。
                                 #   track_side は SDK から確実に取れないので送らない
                                 #   （取れない側を推測で作らない＝発話でも省く）。
+                                # 316：発火は距離で判定し、秒数は相対秒差がある時だけ言う（距離換算は言わない）。
+                                _srel = relative_gap_mod.relative_gap_s(
+                                    player_car_idx, idx, _rel_est_times, car_dist_pct, car_class_est_map)
+                                _ssec = round(-_srel, 1) if _srel is not None and _srel < 0 else None
                                 _publish_or_stage({'type': 'radio', 'trigger': 'stopped_ahead',
-                                    'delta': round(_sdist, 1) if _has_lap_time else None,
+                                    'delta': _ssec,
                                     'car_idx': idx,
                                     'car_number': car_number_map.get(idx),
                                     'distance': round(_sdist, 1) if _has_lap_time else None,
+                                    'gap_source': 'sdk_est_time' if _ssec is not None else None,
                                     'stopped_timestamp': round(car_stopped_since.get(idx, _now2), 3),
                                     'source_timestamp': round(_now2, 3),
                                     'session_time': round(_session_time_now, 3)
                                     if isinstance(_session_time_now, (int, float)) else None,
-                                    'message': ('Stopped car ahead, ' + _fmt_gap(_sdist) + '.'
-                                                if _has_lap_time else 'Stopped car ahead. Caution.')})
+                                    'message': ('Stopped car ahead, ' + _fmt_gap(_ssec) + '.'
+                                                if _ssec is not None else 'Stopped car ahead. Caution.')})
                                 stopped_armed[idx] = False
                                 stopped_warned[idx] = _now2
                                 last_battle_global = _now2
@@ -8408,6 +8530,10 @@ def poll_iracing():
 
                     # コース上の車間（EstTime差）。プラス=相手が後方、マイナス=相手が前方。
                     delta = _d
+                    # 316：閾値と発話に使う秒差は一つ（相対秒差）。無い時は秒数のコールをしない。
+                    _rgap = relative_gap_mod.relative_gap_s(
+                        player_car_idx, idx, _rel_est_times,
+                        _rel_dist_pct, car_class_est_map)
                     est_time = f2_time  # 後続コードの互換性のため（未使用でも残す）
 
                     other_rel   = car_relspeed_map.get(idx, 0)
@@ -8463,7 +8589,8 @@ def poll_iracing():
                                 #   危険予告は数秒かけて接近する＝判断の"間"がある。セッション中1台1回のまま。
                                 _judge_llm_gate('danger', judge_llm_call_times, time.time(), judge_llm_skip_log_last)  # 安全直結＝常にTrue。計測のためだけに通す
                                 _publish_or_stage({'type': 'judge_call', 'kind': 'danger',
-                                    'behind': bool(_behind), 'gap': round(abs(delta), 1),
+                                    'behind': bool(_behind),
+                                    'gap': round(abs(_rgap), 1) if _rgap is not None else None,
                                     'reason': reason, 'car_number': num})
                                 ahead_armed[idx] = False
                                 danger_warned[idx] = now
@@ -8478,10 +8605,10 @@ def poll_iracing():
                     #   言えるレベルまで閾値を上げて、ただの車間の揺らぎでは再武装しないようにした。
                     #   同じ相手が一度クリアな状態を経て再接近した場合(＝ミスで下がって終盤また来た等)は
                     #   "再接近"として言い方を変える(battle_ever_warned)。
-                    if is_race_session and idx in _same_class_main and not in_start_rush and delta > 0:
-                        if delta > 3.0:
+                    if is_race_session and idx in _same_class_main and not in_start_rush and _rgap is not None and _rgap > 0:
+                        if _rgap > 3.0:
                             behind_armed[idx] = True  # 本当に引き離した＝次の接近で警告できる状態に
-                        elif delta <= 0.3 and behind_armed.get(idx, False):
+                        elif _rgap <= 0.3 and behind_armed.get(idx, False):
                             if True:   # 抑制はディレクターが一元管理（旧last_battle_globalの自前ゲートは撤去）
                                 other_last_lap = car_last_laps[idx] if car_last_laps else 0
                                 pace_diff = (other_last_lap - player_last_lap
@@ -8504,10 +8631,10 @@ def poll_iracing():
                                         #   HELD は将来 flush_radio() が送るが judge_call は
                                         #   GATEABLE_TRIGGERS に含まれないため実際は HELD にならない。
                                         _br = _publish_or_stage({'type': 'judge_call', 'kind': 'battle',
-                                                'gap': round(delta, 1), 'faster': bool(pace_diff < -1.5),
+                                                'gap': round(_rgap, 1), 'faster': bool(pace_diff < -1.5),
                                                 'pace': round(abs(pace_diff), 2), 'repeat': is_repeat,
                                                 'car_number': num, 'class_pos': _bpos,
-                                                'message': 'Behind' + car_tag + again_tag + '. ' + _fmt_gap(delta) + '.'})
+                                                'message': 'Behind' + car_tag + again_tag + '. ' + _fmt_gap(_rgap) + '.'})
                                         if _br == BROADCAST_DISPATCHED:
                                             behind_armed[idx] = False   # 1回判断に回したら再武装まで黙る
                                             battle_ever_warned.add(idx)
@@ -8546,20 +8673,23 @@ def poll_iracing():
                         #   既に移ったのと同じ病巣)。同クラスの"隣の順位"なら前後の絶対的な真実はクラス順位：
                         #   位置が1つ上(class_pos-1)＝前方＝キャッチアップ、1つ下(class_pos+1)＝後方＝ディフェンス。
                         #   曖昧さゼロ。ギャップ値はレース中のF2Time差(=iRacingダッシュボードと同じ・7/15実走で検証済)。
-                        _f2gap = (abs(f2_time - player_time)
-                                  if (player_time is not None and player_time >= 0 and f2_time >= 0) else None)
-                        gap = _f2gap if _f2gap is not None else abs(delta)  # F2Time優先・欠損時のみEstTimeフォールバック
+                        gap = abs(_rgap) if _rgap is not None else None  # 316：F2Time/生EstTime差は数値に使わない
                         _is_ahead_rival = (other_cls_pos == class_pos - 1)  # 順位が1つ上＝前方（真実・符号推測不要）
                         # 診断：前後判定がEstTime(旧)とクラス順位(新)で食い違った瞬間を残す＝根絶の効きを実走で確認
-                        _old_dir = 'ahead' if delta < 0 else 'behind'
                         _new_dir = 'ahead' if _is_ahead_rival else 'behind'
+                        # 順位の前後と相対秒差の前後が食い違う・秒差が無い時は、この車の段階コールをしない。
+                        if gap is not None and gap > 0 and (_rgap < 0) != _is_ahead_rival:
+                            gap = None
+                        _old_dir = 'ahead' if delta < 0 else 'behind'
                         # 間引き：同じ食い違い状態を毎サイクル吐かない（1車につき状態が変わった時だけ1回）
-                        if _old_dir != _new_dir and dir_fix_seen.get(idx) != (_old_dir, _new_dir):
+                        if gap is not None and _old_dir != _new_dir and dir_fix_seen.get(idx) != (_old_dir, _new_dir):
                             dir_fix_seen[idx] = (_old_dir, _new_dir)
                             log("DIR FIX: car#%s clsP%s vs myP%s -> EstTime said %s, position says %s (gap %.1f)"
                                 % (_num2, other_cls_pos, class_pos, _old_dir, _new_dir, gap))
 
-                        if _is_ahead_rival:  # 相手が前方（順位が1つ上）＝キャッチアップ対象
+                        if gap is None:
+                            pass
+                        elif _is_ahead_rival:  # 相手が前方（順位が1つ上）＝キャッチアップ対象
                             if gap > 15.0:
                                 catchup_stage[idx] = 0
                             elif pace_diff2 is not None and pace_diff2 > 0.3:
@@ -8572,10 +8702,11 @@ def poll_iracing():
                                     #   前後はクラス順位ベースの正しい値。messageはLLM失敗時のフォールバック用に残す。
                                     # ★2026-07-23 Codex再指摘 P1：段階消費(catchup_stage[idx]=stage)は
                                     #   ゲート通過時のみ。予算満杯で保留された段階は失われず、予算復活後の
-                                    #   次フレームで最新のstageで送り直される（gapが7→3→1.5と進んだ場合、
-                                    #   復活時は最新の1.5秒段階が最大1回送られる＝Codex受入条件の実現）。
+                                    #   次フレームで最新のstageで送り直される（gapが10→7→3と進んだ場合、
+                                    #   復活時は最新の段階が最大1回送られる）。
                                     if _judge_llm_gate('catchup', judge_llm_call_times, time.time(), judge_llm_skip_log_last):
                                         # ★v3 Codex P1：DISPATCHED のみ段階消費。
+                                        _log_rel_gap_call('catchup', idx, _num2, gap, cur_snum, reader, _source_frame_sequence)
                                         _br = _publish_or_stage({'type': 'judge_call', 'kind': 'catchup', 'stage': stage,
                                                 'gap': round(gap, 1), 'car_number': _num2, 'class_name': _norm_class_name(car_class_name_map.get(idx)), 'class_pos': other_cls_pos, 'confident': confident,
                                                 'message': 'Ahead, ' + car_tag2 + 'within ' + _fmt_gap(gap) + '.'})
@@ -8595,6 +8726,7 @@ def poll_iracing():
                                     # ★2026-07-23 Codex再指摘 P1：段階消費はゲート通過時のみ（catchupと同じ理由）。
                                     if _judge_llm_gate('defend', judge_llm_call_times, time.time(), judge_llm_skip_log_last):
                                         # ★v3 Codex P1：DISPATCHED のみ段階消費。
+                                        _log_rel_gap_call('defend', idx, _num2, gap, cur_snum, reader, _source_frame_sequence)
                                         _br = _publish_or_stage({'type': 'judge_call', 'kind': 'defend', 'stage': stage,
                                                 'gap': round(gap, 1), 'car_number': _num2, 'class_name': _norm_class_name(car_class_name_map.get(idx)), 'class_pos': other_cls_pos, 'confident': confident,
                                                 'message': 'Behind, ' + car_tag2 + 'within ' + _fmt_gap(gap) + '.'})
@@ -8648,17 +8780,20 @@ def poll_iracing():
                             if _mcgap is None:
                                 _mcgap, _mc_source = -_pd * player_last_lap, 'distance_estimate'
                             # ★観測窓は広く、発話は準備6秒/直前3秒。
+                            # 出所が変わった標本同士は比べない（出所の切替を接近と読まない）。
+                            multiclass_gap_history.pop(
+                                (_mi, 'distance_estimate' if _mc_source == 'sdk_est_time' else 'sdk_est_time'), None)
                             if _mcgap <= 0 or _mcgap > MC_OBSERVE_SEC:
-                                multiclass_gap_history.pop(_mi, None)
+                                multiclass_gap_history.pop((_mi, _mc_source), None)
                                 continue                       # 前方 or 観測範囲外
                             _cn = _norm_class_name(car_class_name_map.get(_mi)) or 'faster class'
                             _mc_observed_groups.setdefault(_cn, []).append(_mcgap)
                             _mc_observed_targets[(_cn,_mi)]=[_mcgap]
-                            _mc_previous = multiclass_gap_history.get(_mi)
+                            _mc_previous = multiclass_gap_history.get((_mi, _mc_source))
                             _approaching, _mc_sample, _mc_reason = evaluate_multiclass_approach(
                                 _mc_previous, _mcgap, now)
-                            multiclass_gap_history[_mi] = _mc_sample
-                            _mc_delivery_context[(_cn,_mi)]={'gap':_mcgap,'approaching':_approaching}
+                            multiclass_gap_history[(_mi, _mc_source)] = _mc_sample
+                            _mc_delivery_context[(_cn,_mi)]={'gap':_mcgap,'approaching':_approaching,'source':_mc_source}
                             if not _approaching:
                                 continue                       # 後方でも停止・減速・離脱中なら黙る
                             _closing_rate = None
@@ -8685,36 +8820,47 @@ def poll_iracing():
                             _candidates.sort(key=lambda row: (
                                 row['eta'] if isinstance(row.get('eta'), (int, float)) else 999999,
                                 row['gap']))
-                            _primary = _candidates[0]
                             _gaps = sorted(row['gap'] for row in _candidates)
+                            # 316：未報告の段階がある車を代表にする（報告済みの車が先頭でも、次の車の6秒/3秒を落とさない）。
+                            _due = _multiclass_due(_cn, _candidates, multiclass_stage)
+                            if _due is None:
+                                if min(_gaps) <= MC_PREPARE_SEC:
+                                    _seen_classes.add(_cn)
+                                continue
+                            _primary, _stg = _due
                             _near = _primary['gap']
-                            if _near > MC_PREPARE_SEC:
-                                continue                        # まだ引き金の距離に入っていない
                             _seen_classes.add(_cn)
-                            _stg = 2 if _near <= MC_IMMINENT_SEC else 1
-                            if (_stg > multiclass_stage.get((_cn,_primary['car_idx']), 0)
-                                    and (_stg==2 or _gap_radio_budget.allows(time.time()))):
-                                _shape, _clusters = _describe_traffic(_gaps)
-                                # 実機でブラックボックスと照合するための生の値（秒差の出所を残す）。
-                                log('REL GAP CHECK multiclass idx=%s source=%s gap=%.2f distance_estimate=%.2f '
-                                    'est_player=%s est_other=%s class_lap_player=%s class_lap_other=%s' % (
-                                        _primary['car_idx'], _primary['source'], _primary['gap'], _primary['distance_s'],
-                                        relative_gap_mod._at(_rel_est_times, player_car_idx),
-                                        relative_gap_mod._at(_rel_est_times, _primary['car_idx']),
-                                        car_class_est_map.get(player_car_idx), car_class_est_map.get(_primary['car_idx'])))
-                                log("MC fire class=%s nearest=%.1fs gaps=%s shape=%s clusters=%s stage=%d"
-                                    % (_cn, _near, [round(g,1) for g in _gaps], _shape, _clusters, _stg))
-                                _publish_or_stage({'type': 'radio', 'trigger': 'multiclass',
-                                    'stage': _stg, 'class_name': _cn,
-                                    'delta': round(_near, 1), 'count': len(_gaps),
-                                    'target_car_idx': _primary['car_idx'],
-                                    'class_pos': _primary['class_pos'],
-                                    'closing_rate_s_per_s': (round(_primary['closing_rate'], 3)
-                                                             if isinstance(_primary.get('closing_rate'), (int, float)) else None),
-                                    'time_to_reach_s': (round(_primary['eta'], 1)
-                                                        if isinstance(_primary.get('eta'), (int, float)) else None),
-                                    'shape': _shape, 'clusters': _clusters,
-                                    'message': _mc_message_en(_cn, _near, _gaps, _shape, _clusters, _stg)})
+                            # 316：秒数は相対秒差の時だけ。距離からの推定は接近の確認にだけ使い、数値は渡さない。
+                            _numeric = _primary['source'] == 'sdk_est_time'
+                            _shape, _clusters = _describe_traffic(_gaps)
+                            # 実機で画面と照合するための生の値（秒差の出所を残す）。
+                            log('REL GAP CHECK multiclass idx=%s car=%s session_num=%s session_time=%s frame=%s '
+                                'source=%s gap=%.2f spoken=%s stage=%d distance_estimate=%.2f '
+                                'est_player=%s est_other=%s class_lap_player=%s class_lap_other=%s' % (
+                                    _primary['car_idx'], car_number_map.get(_primary['car_idx']), cur_snum,
+                                    reader.read_double('SessionTime'), _source_frame_sequence,
+                                    _primary['source'], _primary['gap'],
+                                    round(_near, 1) if _numeric else None, _stg, _primary['distance_s'],
+                                    relative_gap_mod._at(_rel_est_times, player_car_idx),
+                                    relative_gap_mod._at(_rel_est_times, _primary['car_idx']),
+                                    car_class_est_map.get(player_car_idx), car_class_est_map.get(_primary['car_idx'])))
+                            log("MC fire class=%s nearest=%.1fs gaps=%s shape=%s clusters=%s stage=%d"
+                                % (_cn, _near, [round(g,1) for g in _gaps], _shape, _clusters, _stg))
+                            _publish_or_stage({'type': 'radio', 'trigger': 'multiclass',
+                                'stage': _stg, 'class_name': _cn,
+                                'delta': round(_near, 1) if _numeric else None, 'count': len(_gaps),
+                                'gap_source': _primary['source'],
+                                'target_car_idx': _primary['car_idx'],
+                                'target_car_number': car_number_map.get(_primary['car_idx']),
+                                'pack_car_idxs': [row['car_idx'] for row in _candidates
+                                                  if row['gap'] <= MC_PREPARE_SEC],
+                                'class_pos': _primary['class_pos'],
+                                'closing_rate_s_per_s': (round(_primary['closing_rate'], 3)
+                                                         if _numeric and isinstance(_primary.get('closing_rate'), (int, float)) else None),
+                                'time_to_reach_s': (round(_primary['eta'], 1)
+                                                    if _numeric and isinstance(_primary.get('eta'), (int, float)) else None),
+                                'shape': _shape, 'clusters': _clusters,
+                                'message': _mc_message_en(_cn, _near if _numeric else None, _gaps, _shape, _clusters, _stg)})
                         # ★2026-07-20 Codexレビュー P1-6：発火(5秒)と再武装が同じ境界に依存しており、
                         #   4.9↔5.1秒を揺れるだけで再発火できた。再武装は8秒超に離れた時だけにする。
                         # Build 245：接近判定が一瞬途切れても、後方8秒以内にまだ存在する限り
@@ -8763,33 +8909,14 @@ def poll_iracing():
                         # arbitrary class-position questions, but on long tracks it
                         # can remain unchanged for minutes and must not be narrated as
                         # the current nearest-car gap.
-                        # 315：まずSDKの推定到達時間による相対秒差。SDKの値が無い時だけ距離からの推定。
+                        # 316：隣の車の秒差は相対秒差だけ。距離換算・F2の差は秒数の代わりにしない（欠ければ秒数なし）。
                         _physical_signed = (relative_gap_mod.relative_gap_s(
-                            player_car_idx, _si, _rel_est_times, car_dist_pct, car_class_est_map)
+                            player_car_idx, _si, _rel_est_times, _rel_dist_pct, car_class_est_map)
                             if _si != player_car_idx else None)
-                        if (_physical_signed is None
-                                and car_dist_pct and player_car_idx < len(car_dist_pct)
-                                and _si < len(car_dist_pct)
-                                and isinstance(player_last_lap, (int, float))
-                                and player_last_lap > 20):
-                            _player_pct = car_dist_pct[player_car_idx]
-                            _target_pct = car_dist_pct[_si]
-                            if (isinstance(_player_pct, (int, float)) and _player_pct >= 0
-                                    and isinstance(_target_pct, (int, float)) and _target_pct >= 0):
-                                _pct_delta = _target_pct - _player_pct
-                                if _pct_delta > 0.5:
-                                    _pct_delta -= 1.0
-                                elif _pct_delta < -0.5:
-                                    _pct_delta += 1.0
-                                # gap_authority convention: negative=ahead, positive=behind.
-                                _physical_signed = round(-_pct_delta * player_last_lap, 2)
                         standings_by_pos[_spos] = {
                             'car_idx': _si,
-                            'signed_gap_s': (_physical_signed
-                                             if _physical_signed is not None else _signed),
-                            'source_kind': ('physical_traffic_gap'
-                                            if _physical_signed is not None
-                                            else 'same_class_battle_gap')}
+                            'signed_gap_s': _physical_signed,
+                            'source_kind': 'physical_traffic_gap'}
                         if _si != player_car_idx:
                             competitor_status.append({
                                 'car_idx': _si,
@@ -8807,6 +8934,9 @@ def poll_iracing():
                                 'on_pit_observed_at': round(time.time(), 3),
                                 # Positive=behind the player; negative=ahead.
                                 'gap_s': round(_f2_arr[_si] - _player_f2, 1),
+                                # 316：監視対象の選定と画面照合に使う相対秒差（同じ符号）。無ければ None。
+                                'rel_gap_s': relative_gap_mod.relative_gap_s(
+                                    player_car_idx, _si, _rel_est_times, _rel_dist_pct, car_class_est_map),
                                 'lap': (car_laps_all[_si]
                                         if car_laps_all and _si < len(car_laps_all)
                                         and isinstance(car_laps_all[_si], int)
@@ -8838,17 +8968,24 @@ def poll_iracing():
                                 continue
                             _ni = _row['car_idx']
                             _sdk = relative_gap_mod.relative_gap_s(
-                                player_car_idx, _ni, _rel_est_times, car_dist_pct, car_class_est_map)
+                                player_car_idx, _ni, _rel_est_times, _rel_dist_pct, car_class_est_map)
                             rel_gap_log_at = time.time()
                             log('REL GAP CHECK same_class side=%s idx=%s session_num=%s session_time=%s source=%s '
-                                'gap=%.2f f2_gap=%.2f est_player=%s est_other=%s class_lap_player=%s class_lap_other=%s' % (
+                                'gap=%s f2_gap=%.2f car=%s frame=%s est_player=%s est_other=%s class_lap_player=%s class_lap_other=%s' % (
                                     _side, _ni, cur_snum, reader.read_double('SessionTime'),
-                                    'sdk_est_time' if _sdk is not None
-                                    else ('distance_estimate' if _row['source_kind'] == 'physical_traffic_gap' else 'f2_time'),
+                                    'sdk_est_time' if _sdk is not None else 'unavailable',
                                     _row['signed_gap_s'], _f2_arr[_ni] - _player_f2,
+                                    car_number_map.get(_ni), _source_frame_sequence,
                                     relative_gap_mod._at(_rel_est_times, player_car_idx),
                                     relative_gap_mod._at(_rel_est_times, _ni),
                                     car_class_est_map.get(player_car_idx), car_class_est_map.get(_ni)))
+                    # 316：実機照合用の比較表示（発話しない）。判定と同じ相対秒差を車番・SDK時刻つきで0.5秒ごとに送る。
+                    if class_pos and class_pos > 0 and time.time() - gap_check_sent_at >= 0.5:
+                        gap_check_sent_at = time.time()
+                        broadcast(_gap_check_event(
+                            standings_by_pos, class_pos, car_number_map, _mc_delivery_context,
+                            session_num=cur_snum, session_time=reader.read_double('SessionTime'),
+                            frame=_source_frame_sequence))
                     if class_pos and class_pos > 0:
                         gap_authority_records, _applied, _gap_traces = (
                             gap_authority.apply_same_class_records(
@@ -10342,6 +10479,8 @@ def poll_iracing():
                 'pit_exit_forecast': _pit_now_forecast,
                 'pit_next_lap_forecast': _pit_next_forecast,
                 'pit_loss_calibration': _pit_now_calibration,
+                # 316：Driverの訂正と比較結果を、同じコース・車の記録へ返すためのキー。
+                'pit_loss_scope': {'track': session_track, 'car_model': session_car_model},
                 'pit_cycle_status': pit_cycle_tracker.status(),
                 'pit_cycle_outcome': last_pit_cycle_outcome,
                 'last_pit_service': last_pit_service,
@@ -10812,6 +10951,8 @@ async def handler(websocket):
                         % msg.get('command_id'))
                 elif cmd == 'fuel_reference_request':
                     _queue_fuel_reference(msg)
+                elif cmd in ('pit_sample_invalidate', 'pit_compare_outcome'):
+                    _queue_pit_memory(msg)
                 elif cmd == 'refuel_requirement':
                     if _set_driver_refuel_requirement(msg):
                         log('REFUEL REQUIREMENT: required=%s session_num=%s'

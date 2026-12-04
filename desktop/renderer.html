@@ -669,6 +669,7 @@ h2.sec-title{font-size:clamp(28px,4vw,42px);font-weight:800;line-height:1.1;marg
         <div class="ovl-row">
           <button class="ovl-tog" id="ovl-toggle" onclick="toggleOverlay()">🏁 Race Overlay: OFF</button>
           <label class="ovl-lock"><input type="checkbox" id="ovl-lock" checked onchange="setOverlayLock(this.checked)"> Lock <span class="ovl-hint">（走行中ON・移動したい時だけOFF）</span></label>
+          <label class="ovl-lock"><input type="checkbox" id="ovl-gapcheck" onchange="setGapCheck(this.checked)"> GAP CHECK <span class="ovl-hint">（実機照合の録画時だけON）</span></label>
         </div>
         <div class="ovl-row ovl-sliders">
           <span class="ovl-lab">透明度</span>
@@ -2715,6 +2716,21 @@ function setOverlayLock(locked){
 }
 function setOverlayOpacity(v){ window.pitwall?.overlayOpacity(+v); }
 function setOverlayScale(v){ window.pitwall?.overlayScale(+v); }
+// 316：GAP実機照合の比較行（既定は非表示・発話しない）。標準Relativeと同じ画面を録画して秒差・車番・時刻を突き合わせる。
+function gapCheckEnabled(){ try{ return localStorage.getItem('pw_gap_check')==='1'; }catch(_){ return false; } }
+function setGapCheck(on){
+  try{ localStorage.setItem('pw_gap_check', on?'1':'0'); }catch(_){}
+  if(!on) window.pitwall?.overlayPush({ gapCheck:null });
+}
+function gapCheckLine(data){
+  const label={ahead:'AHEAD',behind:'BEHIND',faster_behind:'FASTER'};
+  const rows=(Array.isArray(data.rows)?data.rows:[]).map(r=>`${label[r.side]||r.side} #${r.car_number??'?'} ${Number.isFinite(r.gap_s)?r.gap_s.toFixed(1):'--'}`);
+  return `GAP CHECK  T=${Number.isFinite(data.session_time)?data.session_time.toFixed(1):'--'}  ${rows.join('  |  ')||'--'}`;
+}
+function showGapCheck(data){
+  if(gapCheckEnabled()) window.pitwall?.overlayPush({ gapCheck:gapCheckLine(data) });
+}
+if(typeof document!=='undefined') document.addEventListener('DOMContentLoaded',()=>{ const box=document.getElementById('ovl-gapcheck'); if(box) box.checked=gapCheckEnabled(); });
 // 保存済み設定をパネルへ反映（起動時）
 if(window.pitwall?.overlayGetState){
   window.pitwall.overlayGetState().then(cfg=>{
@@ -3082,6 +3098,7 @@ async function sendMsg(inputSource, entry){
   const driverIntent=window.PitwallLocalIntentRouter?.classifyDriverIntent(text)||{kind:'other'};
   // STR-001：Driverの条件の訂正（「前に詰まってる」等）は仮定として計算器へ戻し、再計算してから応答へ進む。
   //   Plan操作の発話（command/reason_followup）は既存経路が扱うので、ここでは仮定にしない。
+  if(!['command','reason_followup'].includes(driverIntent.kind)){try{if(notePitDataTurn(text)){diagnosticLog('PIT_DATA','turn_closed (deterministic reply)');return;}}catch(e){diagnosticLog('PIT_DATA','error '+String(e&&e.message||e));}}
   if(!['command','reason_followup'].includes(driverIntent.kind)){try{notePitCompareOpinion(text);}catch(e){diagnosticLog('PIT_COMPARE_ERROR',String(e&&e.message||e));}}
   const priorityDriverIntent=driverIntent.priority===true;
   if(pendingDriverPlanFollowup&&!(driverIntent.kind==='reason_followup'||driverIntent.kind==='command'&&driverIntent.explanationContinuation))pendingDriverPlanFollowup=null;
@@ -6230,6 +6247,15 @@ function connectBridge(){
       if(data.type==='pit_cycle_outcome') recordDecisionStage('blend',data);
       if(data.type==='pace_check') checkPaceJudgment(data);
       if(data.type==='judge_call') judgeAndSpeak(data);   // ★2026-07-19 LLM判断コール（catchup/defend）
+      if(data.type==='gap_check'){ showGapCheck(data); return; }
+      if(data.type==='pit_sample_invalidated'){
+        diagnosticLog('PIT_SAMPLE_INVALIDATED',JSON.stringify({ok:data.ok,sample_id:data.sample_id}));
+        const ja=isJapaneseEngineer();
+        sayPitData(data.ok?(ja?'直近のピット記録を比較から外した。':'The last pit record is out of the comparison.'):(ja?'外せるピット記録が無かった。':'There was no pit record to drop.'),'pit_sample_invalidated');
+        return;
+      }
+      // 316：秒差つきのコールは、車・出所・受信時刻を残す（録画・REL GAP CHECK・再生開始の記録と突き合わせる）。
+      if(data.type==='radio'&&data.gap_source) diagnosticLog('REL_GAP_RADIO',JSON.stringify({trigger:data.trigger,stage:data.stage??null,car_idx:data.target_car_idx??data.car_idx??null,car:data.target_car_number??data.car_number??null,delta:data.delta??null,source:data.gap_source,received_at:Date.now()}));
       // ── マイク選択＋レベルメーター（bridge側デバイスの受け皿）──
       if(data.type==='mic_list'){ populateMicList(data.devices, data.selected); return; }
       if(data.type==='mic_config'){ const s=document.getElementById('mic-select'); if(s) s.value=(data.selected==null)?'':String(data.selected); return; }
@@ -6892,7 +6918,8 @@ function maybeAnnounceRivalStopped(){
       if(Math.abs(diff)>=pace*0.5) { ref.announced=true; continue; }   // 半周以上離れていれば前後の話は意味が薄い
       const inferred=(st.stopsInferred||0)>=st.stops;
       const gap=Math.abs(diff).toFixed(1),side=diff>=0?'後ろ':'前';
-      const text=(inferred?`${ref.rival_no}番は入ったようだ、`:`${ref.rival_no}番は入った、`)+`いま約${gap}秒${side}。`;
+      // 316：周内位置×ペースの距離換算は画面の秒差と一致が確認できないので、秒数は言わず前後だけ伝える。
+      const text=(inferred?`${ref.rival_no}番は入ったようだ、`:`${ref.rival_no}番は入った、`)+`いまは${side}。`;
       ref.announced=true;
       addMsg('ai',text);pushMsg({role:'assistant',content:text});
       const calcId=pr.calc_id;
@@ -6920,6 +6947,7 @@ function buildUndercutSection(live,input,opinions){
   const snap=currentFieldSnapshot({race_instance_id:live.race_instance_id,session_num:live.session_num,max_age_s:8,now_s:Date.now()/1000});
   if(!snap) return undercutSkip('no_current_field_snapshot');
   const opts={normal_pit_lap:input.baseline_pit_lap,normal_source:input.baseline_source?.startsWith('plan_a')?'plan_a':'provisional_even_split',
+    ...(Number.isInteger(input.watch?.car_idx)?{rival_ids:[input.watch.car_idx]}:{}),extra_pit_laps:[Number(input.meta.lap)+2],
     rival_stops:Object.fromEntries(input.field.filter(c=>c.declared_pit||Number.isInteger(c.stop_lap)).map(c=>[
       c.id.slice(3),{lap:c.declared_pit?input.meta.lap:c.stop_lap,source:c.declared_pit?'driver_declared':c.stop_lap_source}]))};
   const lap=Number(input.meta.lap);
@@ -7001,18 +7029,23 @@ function pitCompareInputFromLive(live){
   if(Number.isInteger(Number(live.laps_total))&&Number(live.laps_total)>=lap) total=live.effective_race_format?.corrected?asm(Number(live.laps_total),null,null,'Driver申告の総周回（同race/session限定）'):obs(Number(live.laps_total));
   else if(live.effective_race_format?.kind!=='laps'&&Number(live.session_time_remaining_s)>0&&lapTime){const left=Math.ceil(Number(live.session_time_remaining_s)/lapTime);total=asm(lap+left,lap+left-1,lap+left+1,'時間制: 残り時間÷最近のペース。最終周回は±1');}
   const tank=Number(strategyStartingFuelL)>0?Number(strategyStartingFuelL):null;
-  // ピット作業：Bridgeの校正（観測）。無ければ出所付きの暫定値と幅（assumed）。
+  // ピット作業：このコース・車・旗条件の実測だけを使う（316）。無い項目は仮定で埋めず、比較側で「総損失は未実測」にする。
   const cal=live.pit_loss_calibration&&typeof live.pit_loss_calibration==='object'?live.pit_loss_calibration:null;
-  const svc=cal&&cal.fuel_service&&cal.fuel_service.available===true?cal.fuel_service:null;
-  const fixed=svc&&Number(svc.fixed_stall_s)>0?obs(Number(svc.fixed_stall_s),Number(svc.fixed_stall_s)-2,Number(svc.fixed_stall_s)+2,'Bridge校正 n='+svc.sample_count):asm(10,6,14,'暫定（校正なし）');
-  const rate=svc&&Number(svc.fuel_rate_s_per_l)>0?obs(Number(svc.fuel_rate_s_per_l),Number(svc.fuel_rate_s_per_l)*0.9,Number(svc.fuel_rate_s_per_l)*1.25,'Bridge校正 n='+svc.sample_count):asm(0.4,0.3,0.5,'暫定（校正なし）');
-  let transit;
-  if(cal&&Number(cal.observed_loss_median_s)>0&&tank){
-    const typicalAdd=tank*0.5;
-    const mid=Math.max(0,Number(cal.observed_loss_median_s)-fixed.value-rate.value*typicalAdd);
-    const q1=Number.isFinite(Number(cal.observed_loss_q1_s))?Number(cal.observed_loss_q1_s):Number(cal.observed_loss_median_s)-4,q3=Number.isFinite(Number(cal.observed_loss_q3_s))?Number(cal.observed_loss_q3_s):Number(cal.observed_loss_median_s)+4;
-    transit=obs(mid,Math.max(0,mid-(Number(cal.observed_loss_median_s)-q1)),mid+(q3-Number(cal.observed_loss_median_s)),'校正の総損失中央値−作業時間(給油量は半タンクと仮定)');
-  } else transit=asm(12,8,16,'暫定（校正なし）：ピットレーン走行−本線同区間');
+  const pm=cal&&cal.pit_model&&typeof cal.pit_model==='object'?cal.pit_model:null;
+  const svc=pm&&pm.fuel_service&&pm.fuel_service.available===true?pm.fuel_service:null;
+  const fixed=svc&&Number(svc.fixed_stall_s)>=0?obs(Number(svc.fixed_stall_s),Math.max(0,Number(svc.fixed_stall_s)-2),Number(svc.fixed_stall_s)+2,'給油のみの実測 n='+svc.sample_count):null;
+  const rate=svc&&Number(svc.fuel_rate_s_per_l)>0?obs(Number(svc.fuel_rate_s_per_l),Number(svc.fuel_rate_s_per_l)*0.9,Number(svc.fuel_rate_s_per_l)*1.25,'給油のみの実測 n='+svc.sample_count):null;
+  let transit=null;
+  const lane=pm&&pm.stage==='full'?pm.lane_transit_s:null;
+  if(lane&&Number.isFinite(Number(lane.median))&&svc){
+    const mid=Number(lane.median),err=pm.prediction_error&&pm.prediction_error.loss_s;
+    const miss=err?Math.max(Math.abs(Number(err.q1)||0),Math.abs(Number(err.q3)||0)):0;
+    const floor=Number(lane.n)<3?2:0;   // 実測が少ない間は幅を残す
+    transit=obs(mid,Math.max(0,Math.min(Number(lane.q1),mid-floor)-miss),Math.max(Number(lane.q3),mid+floor)+miss,'入口→出口の実測−通常走行の同区間−その回の停止 n='+lane.n);
+  }
+  const pitMeasurement={stage:pm?pm.stage:'none',revision:pm?pm.revision:'none',fuel_only_sample_count:pm?pm.fuel_only_sample_count:0,
+    excluded_reasons:pm?pm.excluded_reasons:{},normal_sample_count:pm?pm.normal_sample_count:0,last_fuel_only:pm?pm.last_fuel_only:null,
+    samples:pm?pm.samples:[],prediction_error:pm?pm.prediction_error:null,compare_outcomes:pm?pm.compare_outcomes:[]};
   // 同クラスの隣接車（Bridgeの competitors：gap_s は「正＝自車より後ろ」。計算器は 自車到達−相手到達 なので符号を反転）
   const comps=(Array.isArray(live.competitors)?live.competitors:[]).filter(c=>c&&Number.isFinite(Number(c.gap_s))).slice().sort((a,b)=>Math.abs(a.gap_s)-Math.abs(b.gap_s)).slice(0,4);
   const field=comps.map(c=>{
@@ -7034,11 +7067,112 @@ function pitCompareInputFromLive(live){
     own:{fuel_l:Number.isFinite(Number(live.fuel))?obs(Number(live.fuel)):null,fuel_per_lap_l:burn?(burnObserved?obs(burn,burns[0],burns[burns.length-1],'観測'+burns.length+'Lapの燃料減少の中央値'):obs(burn,burn*0.95,burn*1.05,'Bridgeの燃費')):null,
       tank_l:tank?obs(tank,tank,tank,'レース開始時の燃料'):null,reserve_l:(()=>{const m=burn?currentMarginLiters(burn):null;return m!==null?asm(m,m,m,'燃料余裕（周数×燃費。Driver設定または既定1周分）'):asm(0.5,0.5,0.5,'予備燃料（仮定）');})(),   // 窓・燃料回答・STR-001・U2で同じ余裕（監査Codex 11/19）
       lap_time_s:lapTime?obs(lapTime,lapTime-0.5,lapTime+0.5,'最近のペース'):null,best_clean_lap_s:Number(live.best)>0?obs(Number(live.best)):null},
-    pit:{transit_extra_s:transit,fixed_stall_s:fixed,fuel_rate_s_per_l:rate},
+    pit:{transit_extra_s:transit,fixed_stall_s:fixed,fuel_rate_s_per_l:rate},pit_measurement:pitMeasurement,watch:pitWatchView(live),
     baseline_pit_lap:baselineLap,baseline_source:baselineSource,   // 通常案＝現行の燃料計画(Plan A)の有効な周。無ければ出所つきの暫定基準。燃料の限界周は使わない
     field,field_complete:false,
     driver_assumptions:[],options:{},
   };
+}
+// ══ 316：監視する相手1台 ═══════════════════════════════════════════
+//   Driverが番号で指定した車を優先。無ければ自車ピット進入前に前後10秒以内で一番近い同クラス車。選んだら保持し、
+//   自車がピットレーンにいる間は選び直さず、進入前の信頼できる秒差を残す。
+const pitWatchState={scope:'',target:null};
+function pitWatchRows(live){return (Array.isArray(live?.competitors)?live.competitors:[]).filter(c=>c&&Number.isInteger(c.car_idx));}
+function updatePitWatch(live){
+  const scope=pitCompareScopeKey(live);
+  if(scope!==pitWatchState.scope){pitWatchState.scope=scope;pitWatchState.target=null;}
+  const rows=pitWatchRows(live),ownInPit=live.on_pit_road===true;
+  let t=pitWatchState.target;
+  if(!t&&!ownInPit){
+    const near=rows.filter(c=>Number.isFinite(c.rel_gap_s)&&Math.abs(c.rel_gap_s)<=10).sort((a,b)=>Math.abs(a.rel_gap_s)-Math.abs(b.rel_gap_s))[0];
+    if(near) t=pitWatchState.target={car_idx:near.car_idx,car_number:near.car_number||null,driver_name:near.name||null,source:'nearest_within_10s',trusted:null,pit_state:'on_track'};
+    if(t) diagnosticLog('PIT_WATCH',JSON.stringify({event:'selected',no:t.car_number,driver:t.driver_name,source:t.source}));
+  }
+  if(!t) return null;
+  const row=rows.find(c=>c.car_idx===t.car_idx);
+  if(!row) return t;
+  t.car_number=row.car_number||t.car_number;t.driver_name=row.name||t.driver_name;
+  const inPit=row.on_pit===true&&Number.isInteger(row.on_pit_frame)&&row.on_pit_frame===Number(live.source_frame_sequence);
+  const state=inPit?'in_pit':(t.pit_state==='in_pit'||t.pit_state==='pitted'?'pitted':'on_track');
+  if(state!==t.pit_state){t.pit_state=state;diagnosticLog('PIT_WATCH',JSON.stringify({event:state,no:t.car_number,driver:t.driver_name,lap:Number(live.lap)}));}
+  if(!ownInPit&&!inPit&&Number.isFinite(row.rel_gap_s)) t.trusted={rel_gap_s:row.rel_gap_s,lap:Number(live.lap),frame:Number(live.source_frame_sequence)};
+  return t;
+}
+function pitWatchView(live){
+  const t=updatePitWatch(live);
+  return t?{car_idx:t.car_idx,car_number:t.car_number,driver_name:t.driver_name,source:t.source,pit_state:t.pit_state,
+    rel_gap_s:t.trusted?t.trusted.rel_gap_s:null,gap_lap:t.trusted?t.trusted.lap:null}:null;
+}
+function noteDriverWatchTarget(text){
+  const m=String(text||'').match(/(\d{1,3})\s*番(?:の車)?\s*(?:を|に)?\s*(?:監視|マーク|ウォッチ|見て(?:て|おいて)|追って)|(?:watch|monitor)\s+(?:car\s*)?(?:number\s*|#)?(\d{1,3})\b/i);
+  if(!m||!lastTelemetry) return null;
+  const no=m[1]||m[2],row=pitWatchRows(lastTelemetry).find(c=>String(c.car_number)===no);
+  const ja=isJapaneseEngineer();
+  let reply;
+  if(row){
+    pitWatchState.scope=pitCompareScopeKey(lastTelemetry);
+    pitWatchState.target={car_idx:row.car_idx,car_number:row.car_number,driver_name:row.name||null,source:'driver_declared',trusted:null,pit_state:'on_track'};
+    updatePitStrategyCompare(lastTelemetry,'driver_watch_target');
+    reply=ja?`了解、${no}番を見ておく。`:`Copy, watching car ${no}.`;
+  } else reply=ja?`${no}番は今の同クラスの観測に無い。`:`I don't have car ${no} in our class data right now.`;
+  diagnosticLog('PIT_WATCH',JSON.stringify({event:'driver_request',no,found:!!row}));
+  return reply;
+}
+// 相手が停止した後の前後：自車がピットへ入る直前の比較の予測と実際を一度だけ残し、同じ条件の次の比較へ渡す。
+const pitOutcomeState={pending:null};
+function noteComparePrediction(packet,live){
+  const t=pitWatchState.target,u=packet?.undercut_forecast;
+  if(!t||!u?.comparable||!u.decision||live.on_pit_road===true||pitOutcomeState.pending?.own_pitted) return;   // 自車ピット後の再計算で、進入前の予測を上書きしない
+  const opt=u.options.find(o=>o.id===u.decision.recommendation.option_id),vs=opt?.vs_rivals?.filter(x=>x.rival_id==='car'+t.car_idx)||[];
+  if(!vs.length) return;
+  const leads=[...new Set(vs.map(x=>x.leads_robust?x.leads_at_common_point:'uncertain'))];
+  pitOutcomeState.pending={scope:pitCompareScopeKey(live),car_idx:t.car_idx,calc_id:packet.calc_id,rival_no:t.car_number,option_id:opt.id,pit_lap:opt.pit_lap,
+    predicted:leads.length===1?leads[0]:'uncertain',own_pitted:false,own_exit_lap:null};
+}
+function observeCompareOutcome(live){
+  const p=pitOutcomeState.pending;
+  if(!p||!live) return;
+  if(p.scope!==pitCompareScopeKey(live)){pitOutcomeState.pending=null;return;}
+  if(live.on_pit_road===true){p.own_pitted=true;p.own_exit_lap=null;return;}
+  if(!p.own_pitted) return;
+  if(p.own_exit_lap===null) p.own_exit_lap=Number(live.lap);
+  const t=pitWatchState.target,row=pitWatchRows(live).find(c=>c.car_idx===p.car_idx);
+  // 両車がピットを終え、合流して1周以上たった同じ時刻の相対秒差だけを実結果にする。
+  if(!t||t.car_idx!==p.car_idx||t.pit_state!=='pitted'||Number(live.lap)<p.own_exit_lap+1||!row||!Number.isFinite(row.rel_gap_s)) return;
+  const outcome={calc_id:p.calc_id,rival_no:p.rival_no,option_id:p.option_id,predicted_pit_lap:p.pit_lap,predicted:p.predicted,
+    actual:row.rel_gap_s>0?'own':'rival',actual_rel_gap_s:row.rel_gap_s,lap:Number(live.lap),race_instance_id:live.race_instance_id,session_num:live.session_num};
+  pitOutcomeState.pending=null;
+  sendPitMemory({cmd:'pit_compare_outcome',outcome});
+  diagnosticLog('PIT_COMPARE_OUTCOME',JSON.stringify(outcome));
+}
+function sendPitMemory(msg){
+  const c=lastTelemetry&&lastTelemetry.pit_loss_scope;
+  if(!c||!irBridge||irBridge.readyState!==1) return false;
+  irBridge.send(JSON.stringify({...msg,track:c.track,car_model:c.car_model}));
+  return true;
+}
+// 監視指定・ピット記録の訂正は決定論で受けて返す（LLMを呼ばない）。受けた発話はそこで閉じる。
+function notePitDataTurn(text){
+  if(selMode!=='race'||!iracingLive||!lastTelemetry) return false;
+  const reply=noteDriverPitCorrection(text)||noteDriverWatchTarget(text);
+  if(!reply) return false;
+  sayPitData(reply,'pit_data_ack');
+  return true;
+}
+function sayPitData(text,kind){
+  addMsg('ai',text);pushMsg({role:'assistant',content:text});
+  speak(text,{prio:SPEAK_PRIO.P2_PROCEDURE,kind,dedupeKey:kind+'|'+Date.now()});
+}
+// Driverの訂正：直近の給油ピットの記録を比較から外す（消さない）。
+function noteDriverPitCorrection(text){
+  const t=String(text||'');
+  const m=t.match(/(?:さっき|今|いま|前)の(?:ピット|給油)(?:の(?:記録|データ))?(?:は|を)?.{0,8}(?:参考にしないで|使わないで|無効|取り消|除外)|(?:さっき|今|いま|前)の(?:ピット|給油).{0,12}(?:タイヤ(?:も)?(?:替え|換え|交換)|修理(?:も)?(?:し|入っ))|(?:ignore|discard|don'?t use) (?:that|the last) (?:pit )?stop/i);
+  if(!m) return null;
+  const sent=sendPitMemory({cmd:'pit_sample_invalidate',reason:'driver_correction: '+t.slice(0,80)});
+  const ja=isJapaneseEngineer();
+  if(!sent) return ja?'今は記録を直せない。接続が戻ったらもう一度言って。':'I cannot update the record right now. Tell me again once connected.';
+  pitCompareState.packet=null;pitCompareState.lapKey='';
+  return ja?'了解、直近のピット記録を外す依頼を出した。':'Copy, asking to drop the last pit record.';
 }
 function updatePitStrategyCompare(live,reason){
   const C=window.PitwallPitStrategyCompare;
@@ -7052,6 +7186,7 @@ function updatePitStrategyCompare(live,reason){
   let packet=C.compute(next);
   try{const uc=buildUndercutSection(live,next,pitCompareState.opinions);if(uc){packet=C.attachUndercut(packet,uc);pitCompareState.hadUndercut=true;}}catch(e){diagnosticLog('UNDERCUT_FORECAST_ERROR',String(e&&e.message||e));}
   pitCompareState.packet=packet;pitCompareState.lapKey=scope+'|'+input.meta.lap;pitCompareState.updatedAt=Date.now();pitCompareState.reason=reason||null;
+  noteComparePrediction(packet,live);
   pitCompareState.history.push({calc_id:packet.calc_id,lap:input.meta.lap,reason:reason||null,rec:packet.recommendation&&packet.recommendation.case_id||null});
   if(pitCompareState.history.length>200) pitCompareState.history.shift();
   diagnosticLog('PIT_COMPARE',JSON.stringify({calc_id:packet.calc_id,lap:input.meta.lap,reason:reason||null,comparable:packet.comparable,
@@ -7067,12 +7202,15 @@ function updatePitStrategyCompare(live,reason){
 // 毎Lap：Lapが進んだ時・別race/sessionに入った時に再計算する（毎frameは計算しない）。
 function maybeUpdatePitStrategyCompare(live){
   if(!live||!live.race_instance_id||!Number.isInteger(Number(live.lap))) return;
+  updatePitWatch(live);observeCompareOutcome(live);
   const key=pitCompareScopeKey(live)+'|'+Number(live.lap);
   // 近くの車の顔ぶれ（前後それぞれ最も近い車）が変わった／相手のピット状態が変わった時も再計算する（しきい値なし：抜いた・抜かれた・相手が入った）。
   const comps=(Array.isArray(live.competitors)?live.competitors:[]).filter(c=>c&&Number.isFinite(Number(c.gap_s)));
   const ahead=comps.filter(c=>c.gap_s<0).sort((a,b)=>b.gap_s-a.gap_s)[0],behind=comps.filter(c=>c.gap_s>0).sort((a,b)=>a.gap_s-b.gap_s)[0];
   const neighbors=[ahead&&ahead.car_idx,behind&&behind.car_idx,comps.filter(c=>c.on_pit===true&&Number.isInteger(c.on_pit_frame)&&c.on_pit_frame===Number(live.source_frame_sequence)).map(c=>c.car_idx).sort().join(',')].join('/');
   if(key===pitCompareState.lapKey){
+    // 316：Lapの途中でピット実測の版が変わったら（通常走行区間の追加・訂正を含む）、古い版のまま持ち続けない。
+    if(pitCompareState.packet&&(live.pit_loss_calibration?.pit_model?.revision??null)!==null&&pitCompareState.packet.pit_measurement?.revision!==live.pit_loss_calibration.pit_model.revision){pitCompareState.neighbors=neighbors;updatePitStrategyCompare(live,'pit_measurement_changed');return;}
     if(neighbors!==pitCompareState.neighbors&&pitCompareState.packet){pitCompareState.neighbors=neighbors;updatePitStrategyCompare(live,'neighbors_changed');}
     return;
   }
@@ -7120,7 +7258,8 @@ function pitCompareConsultingNow(text){
 function currentPitStrategyCompare(){
   const C=window.PitwallPitStrategyCompare,pkt=pitCompareState.packet;
   if(!C||!pkt||!lastTelemetry) return {packet:null,valid:false,reasons:['no_packet']};
-  const v=C.validatePacket(pkt,{race_instance_id:lastTelemetry.race_instance_id,session_num:lastTelemetry.session_num,lap:Number(lastTelemetry.lap)});
+  const v=C.validatePacket(pkt,{race_instance_id:lastTelemetry.race_instance_id,session_num:lastTelemetry.session_num,lap:Number(lastTelemetry.lap),
+    pit_revision:lastTelemetry.pit_loss_calibration?.pit_model?.revision??null});
   return {packet:pkt,valid:v.ok&&C.packetUsable(pkt),reasons:v.reasons};
 }
 // Driverの意見（条件の訂正）→仮定として記録→再計算。意見は観測にしない。

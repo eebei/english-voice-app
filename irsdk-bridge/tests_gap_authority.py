@@ -403,8 +403,10 @@ class BridgeWiringUsesTheAuthority(unittest.TestCase):
     def test_standings_carry_car_idx(self):
         self.assertIn("standings_by_pos[_spos] = {", self.src)
         self.assertIn("'car_idx': _si", self.src)
-        self.assertIn("'signed_gap_s': (_physical_signed", self.src)
-        self.assertIn("'source_kind': ('physical_traffic_gap'", self.src)
+        # 316：隣の車の秒差は相対秒差だけ（距離換算・F2差を代わりにしない）。
+        self.assertIn("'signed_gap_s': _physical_signed,", self.src)
+        self.assertIn("'source_kind': 'physical_traffic_gap'}", self.src)
+        self.assertNotIn('-_pct_delta * player_last_lap', self.src)
 
     def test_bridge_builds_records_and_updates_target_idx(self):
         self.assertIn('gap_authority.apply_same_class_records(', self.src)
