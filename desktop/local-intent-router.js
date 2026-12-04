@@ -284,18 +284,26 @@
     return RETIRE_EN.test(text) || RETIRE_JA.test(text.replace(/[\s、。,.！!…]/g, ''));
   }
 
-  // R-B315-4：ピット作業を変える「頼み」だけ。作業名のすぐ後ろ（本数・左右・助詞だけ）に頼みの動詞が来る時に限る
-  //   （「タイヤを大事にして」「気にして」「気をつけて」「レインにしては」は走りの話なので会話へ）。
+  // R-B315-4・6：ピット作業を変える「頼み」だけ。作業名のすぐ後ろ（本数・左右・助詞だけ）に頼みの動詞が来て、
+  //   その後ろが文の終わりか依頼の言い方の時に限る。報告・感想（「交換してピット出たよ」「替えてくれてありがとう」）や
+  //   走りの話（「タイヤを大事にして」）は会話へ。迷う時は会話へ。
   const PIT_PART = '(?:(?:レイン|ウェット|ドライ|スリック)?タイヤ|レイン|ウェット|ドライ(?!バー|ブ)|スリック)';
   const PIT_SCOPE = '(?:は|を|も|の|に|へ)?(?:(?:4|四|４)本|全部|全輪|左右|右側?|左側?|フロント|リア|前|後ろ)?(?:とも|全部)?(?:は|を|も|に|へ)?';
-  const PIT_SERVICE_JA = new RegExp(PIT_PART + PIT_SCOPE + '(?:交換して|交換にして|替えて|変えて|外して|はずして)(?!は|も|から|る|た|ない)'
-    + '|(?:レイン|ウェット|ドライ|スリック)(?:タイヤ)?(?:に|へ)して(?!は|も|から|る|た|ない)'
-    + '|(?:ティアオフ|ファストリペア|ファスト\\s*リペア)(?:は|を|も)?(?:交換して|付けて|つけて|外して|はずして|して)(?!は|も|から|る|た|ない)');
-  const PIT_SERVICE_EN = /\b(?:change|switch|put on|fit)\b.{0,16}\b(?:tyres?|tires?|wets?|slicks|tear[- ]?off)\b/i;
+  const PIT_ASK = '(?:くれ(?:る|ますか|ませんか)|もらえ(?:る|ますか|ませんか)|いただけ(?:る|ますか|ませんか))';
+  const PIT_CLOSE = '(?:お願い(?:します|ね)?|おねがい(?:します)?|よろしく(?:ね|お願いします)?)';
+  const PIT_TAIL = '(?:おいて)?(?:' + PIT_ASK + '|ください|下さい|くれ|ほしい|欲しい|もらいたい|' + PIT_CLOSE + ')?(?:よ|ね|な)?' + PIT_CLOSE + '?(?:ルナ|るな)?$';
+  const PIT_SERVICE_JA = new RegExp('(?:' + PIT_PART + PIT_SCOPE + '(?:交換して|交換にして|替えて|変えて|外して|はずして)'
+    + '|(?:レイン|ウェット|ドライ|スリック)(?:タイヤ)?(?:に|へ)して'
+    + '|(?:ティアオフ|ファストリペア)(?:は|を|も)?(?:交換して|付けて|つけて|外して|はずして|して))' + PIT_TAIL);
+  const PIT_ASKED = new RegExp(PIT_ASK + '(?:ルナ|るな)?[?？]$');
+  const PIT_SERVICE_EN = /^(?:(?:ok(?:ay)?|hey|luna|please|can you|could you|would you|let'?s)[\s,]+)*(?:change|switch|put on|fit)\b[\w\s-]{0,16}?\b(?:tyres?|tires?|wets|slicks|tear[- ]?off)(?:[\s,]+(?:please|now|luna|(?:at |on )?(?:the |this )?(?:next )?(?:pit ?)?stop))*[\s.!]*$/i;
+  const PIT_ASKED_EN = /\b(?:can|could|would) you\b[^?？]*[?？]$/i;
   function isPitServiceRequest(raw) {
-    const text = String(raw || '');
-    return (PIT_SERVICE_JA.test(text.replace(/[\s、]/g, '')) || PIT_SERVICE_EN.test(text))
-      && !/[?？]|どう|べき|かな|運転|走り|言い方|音量|\bshould\b/i.test(text);
+    const text = String(raw || '').trim();
+    if (/どう|べき|かな|運転|走り|言い方|音量|\bshould\b/i.test(text)) return false;
+    const ja = text.replace(/[\s、。,.！!…]/g, '');
+    if (/[?？]/.test(text) && !PIT_ASKED.test(ja) && !PIT_ASKED_EN.test(text)) return false;
+    return PIT_SERVICE_JA.test(ja.replace(/[?？]$/, '')) || PIT_SERVICE_EN.test(text.replace(/[?？]$/, ''));
   }
 
   function classifyDriverIntent(raw) {

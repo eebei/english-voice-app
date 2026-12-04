@@ -62,6 +62,18 @@ for (const t of ['タイヤを大事にして走るね', 'タイヤは気にし�
 for (const t of ['レインタイヤに交換して', 'タイヤは4本とも交換して', 'レインにして', 'ウェットに替えて', 'ドライタイヤにして', 'ティアオフ外して', 'ファストリペアつけて', 'タイヤ、全部替えてくれ', 'Change the tyres.'])
   check(`#1 ピット作業の頼みは今まで通り：${t}`, local(t)?.intent === 'pit_service_request_unsupported', local(t));
 
+// R-B315-6：タイヤ交換の報告・感想は会話へ（検査の8文と言い換え）。
+for (const t of ['タイヤ交換してピット出たよ', 'タイヤ変えてみたけどいい感じ', 'タイヤ交換して良かった', 'タイヤ交換していた分遅れた',
+  'タイヤ交換してくれてありがとう', 'レインに替えてみて正解だった', 'タイヤ変えてペース上がった', 'タイヤ交換して出たら前が空いてた',
+  'タイヤ交換してくれた', 'タイヤ交換してもらって助かった', 'タイヤ交換してほしかった', 'タイヤ替えてよかったね', 'レインにしてよかった', 'レインにして正解だよ',
+  'タイヤ交換して。ピット出たよ', 'タイヤは大事にしてね', 'タイヤ交換してくれてありがとうね', 'ティアオフ外してすっきりした', 'タイヤ交換してって言ったのに', 'タイヤ交換してくれるのかな', 'タイヤ交換して？',
+  'The switch to wets paid off.', 'I did not change tyres.', 'Change of tyres was a good call.', 'Change the tyres?'])
+  check(`#1 報告・感想はピット作業の頼みにしない：${t}`, local(t)?.intent !== 'pit_service_request_unsupported', local(t));
+for (const t of ['レインタイヤに交換してください', 'タイヤ4本替えて', 'タイヤ交換してくれ', 'タイヤ交換してくれる？', 'レインに替えてもらえる？', 'タイヤ交換してほしい',
+  'タイヤ交換してほしいな', 'タイヤ交換しておいて', 'タイヤ交換して、お願い', '次のピットでタイヤ交換してね', 'レインにしてよ。', 'タイヤ替えて、ルナ',
+  'Please change the tyres.', 'Can you change the tires?', 'Fit new tyres at the next stop.'])
+  check(`#1 依頼の言い方は固定の手順を答える：${t}`, local(t)?.intent === 'pit_service_request_unsupported', local(t));
+
 const rain = local('るな、レイン タイヤに交換して。');
 check('#1 タイヤ交換の頼みは端末内で、できないことと手順を答える', rain?.intent === 'pit_service_request_unsupported' && /ブラックボックス/.test(rain.reply), rain);
 for (const t of ['タイヤ交換した方がいい？', 'ドライバー交代にして', 'タイヤの温度はどう？'])

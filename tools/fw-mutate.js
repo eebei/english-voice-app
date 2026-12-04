@@ -260,9 +260,12 @@ const M = [
   ['FW314', 'irsdk-bridge/bridge.py', "                            log('REL GAP CHECK same_class side=%s", "                            (lambda *a: None)('REL GAP CHECK same_class side=%s", 'relgap', '同クラスの秒差の出所を残さない'],
   ['FW317', 'desktop/local-intent-router.js', "    return RETIRE_EN.test(text) || RETIRE_JA.test(", "    return /リタイア(?:する|だ)/.test(text) || RETIRE_EN.test(text) || RETIRE_JA.test(", 'cards', '文の一部でリタイアを受理する'],
   ['FW318', 'desktop/renderer.html', "  const retireDeclared=!!window.PitwallLocalIntentRouter?.isRetireDeclaration?.(text);", "  const retireDeclared=false;", 'monza', '言い切りの「いや」で直前の数値を取り消す'],
-  ['FW319', 'desktop/local-intent-router.js', "new RegExp(PIT_PART + PIT_SCOPE + '(?:交換して|", "new RegExp(PIT_PART + '.{0,14}' + '(?:にして|交換して|", 'cards', '走りの話をピット作業の頼みにする'],
+  ['FW319', 'desktop/local-intent-router.js', "new RegExp('(?:' + PIT_PART + PIT_SCOPE + '(?:交換して|", "new RegExp('(?:' + PIT_PART + '.{0,14}' + '(?:にして|交換して|", 'cards', '走りの話をピット作業の頼みにする'],
   ['FW320', 'desktop/fuel-finish.js', "    if (U && U.ready && res.verdict === 'save' && U.margin_l < 0) {", "    if (false) {", 'finish', '節約の一言で1周増える側の不足を落とす'],
   ['FW321', 'desktop/fuel-finish.js', "      if (U && U.ready && U.verdict === 'stop_needed') out.upper_over_l", "      if (false) out.upper_over_l", 'finish', '節約の進捗で1周増える側を落とす'],
+  ['FW322', 'desktop/local-intent-router.js', "(?:ルナ|るな)?$';", "(?:ルナ|るな)?';", 'cards', 'タイヤ交換の報告・感想を頼みにする（R-B315-6）'],
+  ['FW323', 'desktop/local-intent-router.js', "stop))*[\\s.!]*$/i;", "stop))*/i;", 'cards', '英語のタイヤの感想を頼みにする'],
+  ['FW324', 'desktop/local-intent-router.js', "    if (/[?？]/.test(text) && !PIT_ASKED.test(ja)", "    if (false && !PIT_ASKED.test(ja)", 'cards', 'タイヤの質問を頼みにする'],
 ];
 let surv = 0;
 const ONLY = process.argv.slice(2);

@@ -124,7 +124,10 @@ async function turn(prior, text) {
     t.dom.window.close();
   }
   // R-B315-2・4：打ち消し・質問・走りの話は、固定の受理にせず会話へ届く（実renderer）。
-  for (const line of ['まだリタイアする気はない', 'リタイアするの', 'タイヤを大事にして走るね']) {
+  // R-B315-6：タイヤ交換の報告・感想も同じく会話へ。
+  for (const line of ['まだリタイアする気はない', 'リタイアするの', 'タイヤを大事にして走るね',
+    'タイヤ交換してピット出たよ', 'タイヤ変えてみたけどいい感じ', 'タイヤ交換して良かった', 'タイヤ交換していた分遅れた',
+    'タイヤ交換してくれてありがとう', 'レインに替えてみて正解だった', 'タイヤ変えてペース上がった', 'タイヤ交換して出たら前が空いてた']) {
     const t = H.boot({ chat: () => ({ text: 'わかった。' }) });
     await t.sleep(300);
     t.enterRace({ track: 'Autodromo Nazionale Monza', car: 'Mercedes-AMG GT3 2020' });
