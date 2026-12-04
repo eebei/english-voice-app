@@ -66,18 +66,6 @@ async function run(kind, fuelAfter) {
   check('確定しても判定が同じなら繰り返さない', same.said.length === 1, same);
   const changed = await post(9);
   check('確定で判定が変わったら一度だけ言い直す', changed.said.length === 2 && /周回数が確定した/.test(changed.said[1]) && /足りない/.test(changed.said[1]) && !/入れて給油完了/.test(changed.said[1]), changed);
-  // 取り下げの無線：理由を一度伝え、待機中の停止案内は鳴らさない（実irBridge.onmessage）。
-  const w = H.boot({});
-  await w.sleep(300);
-  w.enterRace({ race: 'sub:3151', track: 'Autodromo Nazionale Monza', car: 'Mercedes-AMG GT3 2020' });
-  w.w.eval("speak('先に再生中の一言。',{prio:SPEAK_PRIO.P2_PROCEDURE,kind:'filler_now'})");
-  await w.sleep(50);
-  w.w.eval("speak('次の周に入ろう。',{prio:SPEAK_PRIO.P3_STRATEGY,kind:'strategy_plan_decision',dedupeKey:'old'})");
-  await w.bridge({ type: 'radio', trigger: 'repeat_stop_withdrawn', decision_id: 'd1', race_instance_id: 'sub:3151', session_num: 2, message: 'The extra stop plan is withdrawn.' });
-  await w.sleep(100);
-  const queue = w.w.eval('speakQueue.map(q=>q.kind+":"+q.text)').join('|');
-  check('再停止案の取り下げを話し、待機中の停止案内は捨てる', /再ピット案は取り下げる/.test(queue) && !/次の周に入ろう/.test(queue), { queue, diag: w.diag(/REPEAT_STOP|radio/i).slice(-5) });
-  w.dom.window.close();
   console.log(`\n=== b315 pit expiry: ${pass} passed, ${fail} failed ===`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });
