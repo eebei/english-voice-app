@@ -6,7 +6,7 @@ const ROOT = path.resolve(__dirname, '..');
 const M = [
   ['FW1', 'desktop/renderer.html', "if(outcome==='spoken'){cur.state='spoken';w.announced=true;w.armed=false;", "if(true){cur.state='spoken';w.announced=true;w.armed=false;", 'e2e', '再生確定を待たず(破棄でも)通知済みにする'],
   ['FW2', 'desktop/renderer.html', ["if(fuelWindowWatch.armed) releaseFuelWindowWatch('pit_completed');", "if(w.pitCompletions!==undefined&&w.pitCompletions!==ownPitObserver.completions){releaseFuelWindowWatch('pit_completed');return;}"], ["", ""], 'e2e', 'ピット完了で監視を解除しない（解除は2経路の冗長防御：両方外した時に検出）'],
-  ['FW3', 'desktop/renderer.html', "const dropped=invalidateQueuedSpeech(['pit_undercut_proposal','fuel_window_watch','pit_post_stop_fuel','pit_save_progress','fuel_window_forecast','pit_rival_update'],'own_pit_completed');", "const dropped=0;", 'e2e', 'ピット完了で待機中の旧提案を失効させない'],
+  ['FW3', 'desktop/renderer.html', "const dropped=invalidateQueuedSpeech(['pit_undercut_proposal','fuel_window_watch','pit_post_stop_fuel','pit_save_progress','fuel_window_forecast','pit_rival_update',\n    'initial_strategy_plans','strategy_plan_decision','strategy_plan_box_call','bridge_strategy_proposal','canonical_strategy_briefing','fuel_strategy_warning','fuel_warning','fuel_margin_hold','fuel_strategy_safe'],'own_pit_completed');", "const dropped=0;", 'e2e', 'ピット完了で待機中の旧提案を失効させない'],
   ['FW4', 'desktop/undercut-forecast.js', "if (ownStops >= 1 && fuelNow", "if (false && fuelNow", 'unit', '給油後も停止の比較を出し続ける'],
   ['FW5', 'desktop/renderer.html', "} else if(_res&&_res.state==='open'){\n        fuelWindowWatch={armed:false", "} else if(false){\n        fuelWindowWatch={armed:false", 'e2e', '既に開いていてもその場で答えず監視を登録する'],
   ['FW7', 'desktop/renderer.html', "  if(w.pitCompletions!==ownPitObserver.completions) return false;\n  const r=currentFuelWindowResult(lastTelemetry);", "  const r=currentFuelWindowResult(lastTelemetry);", 'e2e', '再生直前の確認でピット完了を見ない'],
@@ -203,7 +203,7 @@ const M = [
   ['FW141', 'prompts.js', "RADIO MODE: self-initiated radio is maximum 1-2 short sentences (answers to driver questions follow the ANSWER BUDGET).", "RADIO MODE: Maximum 1-2 short sentences.", 'conv', 'Jamesに範囲指定のない無線上限を残す（R-B314-3）'],
   ['FW142', 'prompts.js', "If a self-initiated radio call runs past 2 sentences — cut it (answers to driver questions follow the ANSWER BUDGET).", "If you catch yourself writing more than 2 sentences in radio mode — cut it.", 'conv', 'Jamesの「2文超は切れ」を残す（R-B314-3）'],
   ['FW8', 'desktop/fuel-window.js', "if (target <= cap + 1e-9) {", "if (target <= cap + 1e9) {", 'unit', '容量に収まらなくても開き扱いにする'],
-  ['FW9', 'desktop/renderer.html', "if(postPitFuel.pendingFor===0||postPitFuel.announcedFor===postPitFuel.pendingFor) return;", "if(postPitFuel.pendingFor===0) return;", 'e2e', '給油後の同じ結論を繰り返す'],
+  ['FW9', 'desktop/renderer.html', "  const revising=postPitFuel.announcedFor===postPitFuel.pendingFor;", "  const revising=false;", 'e2e', '給油後の同じ結論を繰り返す'],
   ['FW231', 'irsdk-bridge/strategy_options.py', "        capacity_ok = needed_in_tank <= float(effective_capacity_l) + 0.001", "        capacity_ok = needed_after <= float(effective_capacity_l) + 0.001", 'onestop', '停止後に積む量へ対象周を数える（R-B314-16）'],
   ['FW232', 'irsdk-bridge/strategy_options.py', "        capacity_ok = needed_in_tank <= float(effective_capacity_l) + 0.001", "        capacity_ok = True", 'onestop', '1回で入らない停止案を確定にする'],
   ['FW233', 'irsdk-bridge/strategy_options.py', "        needed_in_tank = (needed_after if done is None\n", "        needed_in_tank = (needed_after if False\n", 'onestop', '周内位置が分からない時の数え方を変える'],
