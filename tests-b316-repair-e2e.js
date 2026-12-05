@@ -130,6 +130,10 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
       '仕掛けろ。ただし1秒以内だけだ。', '1秒切ってからだ。仕掛けろ。', 'Attack. Only under one second.', '前の車まで三てん二。', '車間は3分。', '車間は三分。']
       .map(t => ['条件・限定と未照合の数：' + t, 'SAY: ' + t, { character: /[ぁ-んァ-ヶ一-龠]/.test(t) ? 'LunaJP' : 'Luna' }, /[ぁ-んァ-ヶ一-龠]/.test(t) ? '前6.8秒。詰まってきてる。' : "6.8 seconds ahead. You're closing in."]),
     ['後方の条件', 'SAY: ブロックしろ、1秒を切った場合。', { kind: 'defend', rel: 6.8 }, '後ろ6.8秒。詰められてきてる。'],
+    ...['車間は今3分', '差は今3分', '車間、3分', '前との差、3分', '前の車は今3分', '車間は3分半。', '車間は今三分。', '今3分。仕掛けろ。', '前と3分。', '前あと3分。', '差は残り3分。', '前まであと3分。', 'He is a minute and a half ahead.', 'The gap is half a minute.', 'Car ahead, three minutes', "He's three minutes up the road", "He's a minute up the road.", 'Gap, 3 minutes. Attack.', 'Abstand drei Minuten.', '差は残り3秒。', 'Three minutes. Go.']
+      .map(t => ['分単位の車間は読まない：' + t, 'SAY: ' + t, { character: /[ぁ-んァ-ヶ一-龠]/.test(t) ? 'LunaJP' : /Abstand/.test(t) ? 'Matthias' : 'Luna' }, /[ぁ-んァ-ヶ一-龠]/.test(t) ? '前6.8秒。詰まってきてる。' : /Abstand/.test(t) ? 'Vorne 6,8 Sekunden. Du kommst näher.' : "6.8 seconds ahead. You're closing in."]),
+    ...['残り10分、前を追おう。', '差はいい感じ、残り5分。', '終わりまであと3分。', 'ゴールまで残り5分、集中。', 'Push for the last five minutes.', 'Car behind, ten minutes to go.', 'Give it a minute.', 'Noch fünf Minuten, bleib dran.', '5 more minutes, stay tidy.']
+      .map(t => ['時間の分は助言のまま：' + t, 'SAY: ' + t, { character: /[ぁ-んァ-ヶ一-龠]/.test(t) ? 'LunaJP' : /Noch/.test(t) ? 'Matthias' : 'Luna' }, (/[ぁ-んァ-ヶ一-龠]/.test(t) ? '前6.8秒。' : /Noch/.test(t) ? 'Vorne 6,8 Sekunden. ' : '6.8 seconds ahead. ') + t]),
     ['分の車間と別の文', 'SAY: 車間は3分。いける。', {}, '前6.8秒。詰まってきてる。'],
   ]) {
     const r = await gapRun(reply, opts);

@@ -7949,6 +7949,34 @@ function normalizeSpokenSeconds(text){
     .replace(/コンマ\s*(\d+)(?:\s*秒)?/g,'0.$1秒')
     .replace(bareJoin,'$1.$2秒');
 }
+// 分は、残り時間などの時間だと言える形だけを時間とし、相手との距離か曖昧な形は車間とみなす。時間の分は取り除いた文を返す。
+function judgeStripTimeMinutes(text){
+  const n='(?:\\d+(?:\\.\\d+)?|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty)(?:[\\s-]+(?:one|two|three|four|five|six|seven|eight|nine))?|half\\s+a|an?|zwei|drei|vier|fünf|fuenf|sechs|sieben|acht|neun|zehn|elf|zwölf|fünfzehn|zwanzig|dreißig|eine)';
+  const jaGap=/車間|ギャップ|差(?!し)|(?:前|後ろ|相手|向こう)(?:の車|の相手|との|と|まで|は|も|が|、|今|あと)/;
+  const enGap=/\b(?:gap|ahead|behind|up the road|down the road|back|car|him|them|he|he's|they|abstand|vorne|hinten|vor dir|hinter dir|vordermann|vorsprung)\b/i;
+  let gap=false;
+  const rest=text.split(/(?<=[。！？!?\n]|\.(?!\d))/).map(sentence=>{
+    let out=sentence.replace(/(?<![\d.])(\d+)\s*分(?!の?\s*\d)/g,(m,v,at,all)=>{
+      const before=all.slice(0,at), after=all.slice(at+m.length);
+      const remaining=/残り(?:時間)?(?:は|が)?\s*(?:あと)?\s*$/.test(before)&&!/(?:車間|ギャップ|差|まで)(?:は|が)?\s*残り(?:は|が)?\s*(?:あと)?\s*$/.test(before.replace(/(?:終わり|ゴール|チェッカー|レース)まで/g,''));
+      const time=remaining||(!jaGap.test(all)&&(/あと\s*$/.test(before)||/^(?:耐え|経過|間|残|で(?:終|チェッカー|ゴール)|守|集中|頑張|踏ん張|持たせ|我慢)/.test(after)));
+      if(time) return ' ';
+      gap=true; return m;
+    });
+    // 漢数字の分は「十分」「五分」などの言葉でもあるので、車間の語がある時だけ車間とみなす。
+    if(jaGap.test(out)&&/(?!十分)[〇零一二三四五六七八九十百]+分(?!の)/.test(out.replace(/残り(?:時間)?(?:は|が)?\s*(?:あと)?\s*[〇零一二三四五六七八九十百]+分/g,' '))) gap=true;
+    out=out.replace(new RegExp('\\b'+n+'\\s+(?:more\\s+)?(?:minutes?|mins?|Minuten?)\\b','gi'),(m,at,all)=>{
+      const before=all.slice(0,at), after=all.slice(at+m.length);
+      const bare=/^(?:an?|half\s+a|eine)\b/i.test(m);
+      const left=/^\s*(?:left|remaining|to go|to run|übrig|noch\b|zu fahren|until|till|before the (?:flag|end))/i.test(after)||/(?:\b(?:last|final|next|another|noch|time left[:,]?|remaining[:,]?)\s+)$/i.test(before)||/\bmore\b/i.test(m);
+      const distance=/^\s*(?:ahead|behind|up\b|down the road|back\b|Abstand|Vorsprung|Rückstand)/i.test(after)||/\b(?:gap|Abstand)\b[^,;]*$/i.test(before);
+      if(!distance&&(left||(bare&&!enGap.test(all)))) return ' ';
+      gap=true; return m;
+    });
+    return out;
+  }).join('');
+  return {gap,rest};
+}
 // 316：追走・防御・背後接近・危険車では、車間の数値をLunaの文から読まない。
 //   周あたり・ラップタイム・周回数・順位・車番など、車間でないと分かる形を除いて数が残れば車間とみなす（分からない数は読まない側へ）。
 function judgeHasGapNumber(text){
@@ -7970,18 +7998,17 @@ function judgeHasGapNumber(text){
     // 車番・順位・記録・周回数など
     '(?:#|\\bNo\\.\\s*|\\bP|\\bT(?=\\d)|ターン\\s*|\\b(?:turn|lap|car|number|position|gear|sector|Kurve|Runde|Wagen)\\s+#?)\\d+(?!\\d|[.,]\\d|\\s*(?:秒|seconds?\\b|secs?\\b|s\\b|tenths?\\b|Sekunden?\\b))',
     '(?:\\bSR|\\biR(?:ating)?|レーティング)\\s*(?:は|が)?\\s*'+num,
-    '(?<![\\d.,])\\d+\\s*(?:周目?|番手|番目|番車|番(?![台後前])|位|台(?!半|後半|前半)|号車|コーナー|回|人|ストップ|速(?![いくか])|分(?!\\s*\\d)|(?:more\\s+)?(?:laps?|corners?|cars?|stops?|places?|positions?|Runden?|Kurven?|Autos?|Plätze)\\b|(?:minutes?|Minuten)\\b|(?:st|nd|rd|th)\\b)',
+    '(?<![\\d.,])\\d+\\s*(?:周目?|番手|番目|番車|番(?![台後前])|位|台(?!半|後半|前半)|号車|コーナー|回|人|ストップ|速(?![いくか])|(?:more\\s+)?(?:laps?|corners?|cars?|stops?|places?|positions?|Runden?|Kurven?|Autos?|Plätze)\\b|(?:st|nd|rd|th)\\b)',
     num+'\\s*(?:リットル|L\\b|度|℃|%|パーセント|kg\\b)',
     '\\b(?:turn|lap|car|number|position|gear|sector)\\s+'+enNum+'\\b(?![\\s-]*(?:point\\b|seconds?\\b|secs?\\b|tenths?\\b))',
     '\\b(?:this|that|which|no|each|every|another|other|next|last|good|nice|great|big|clean|the)\\s+one\\b',
     '\\bone\\s+(?=(?:more|of|thing|time|by)\\b)',
-    '\\b(?:'+enNum+'|'+deNum+'|ein(?:e|en)?)\\s+(?:more\\s+)?(?:laps?|corners?|cars?|stops?|places?|positions?|minutes?|Runden?|Kurven?|Autos?|Plätze|Minuten)\\b'
+    '\\b(?:'+enNum+'|'+deNum+'|ein(?:e|en)?)\\s+(?:more\\s+)?(?:laps?|corners?|cars?|stops?|places?|positions?|Runden?|Kurven?|Autos?|Plätze)\\b'
   ];
-  const rest=normalizeSpokenSeconds(text).replace(new RegExp(notGap.join('|'),'gi'),' ');
+  const minutes=judgeStripTimeMinutes(normalizeSpokenSeconds(text).replace(new RegExp(notGap.slice(0,2).join('|'),'gi'),' '));
+  if(minutes.gap) return true;
+  const rest=minutes.rest.replace(new RegExp(notGap.join('|'),'gi'),' ');
   if(/[\d〇零一二三四五六七八九十百]\s*(?:てん|テン)\s*[\d〇零一二三四五六七八九]/.test(rest)) return true;
-  const spoken=normalizeSpokenSeconds(text);
-  if(/(?:車間|ギャップ|差|(?:前|後ろ)(?:の車(?:、)?)?(?:まで)?)(?:は|が)?\s*(?:約|およそ|あと)?\s*(?:\d+|(?!十分)[〇零一二三四五六七八九十百]+)分(?!の?\s*\d)/.test(spoken)) return true;
-  if(/\b(?:gap|Abstand)\b(?:\s+(?:to the car (?:ahead|behind)|is|ist|at|about))*\s*[,:]?\s*[\w-]+\s+(?:minutes?|Minuten)\b/i.test(spoken)) return true;
   if(/\bcouple\s+(?:of\s+)?(?:seconds|tenths)\b/i.test(rest)) return true;
   if(/\d|半秒|\bquarter\s+(?:of\s+)?a\s+second\b|Viertelsekunde/i.test(rest)) return true;
   const k='[〇零一二三四五六七八九十百]+';
