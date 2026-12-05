@@ -7210,16 +7210,34 @@ const PIT_OTHER_CAR_RE=/\d+\s*(?:番|号車)|\d+\s*位|番手|(?:前|後ろ|う�
 const PIT_OWN_WORD='(?:自分|俺|僕|私|うち|こっち|こちら|自車)';
 const PIT_OWN_PREFIX_RE=new RegExp('^(?:(?:あ|あっ|えっと|えーと|ごめん|すまん|悪い|実は|そういえば|ちなみに|それと|あと)[、,。\\s]*)*(?:'+PIT_OWN_WORD+'(?:は|も|が|の)?[、,\\s]*)?$');
 const PIT_OWN_MIDDLE_RE=new RegExp('^(?:で)?(?:は|も)?[、,\\s]*(?:'+PIT_OWN_WORD+'(?:は|も|が)?)?[、,\\s]*(?:ついでに|実は|一応)?[、,\\s]*$');
+// 自車の訂正に添えてよい言葉は限って列挙する。それ以外が前・間・後ろに残る時は、他車や人名を指しているかもしれないので確認する。
+const PIT_OWN_REASON='(?:(?:タイヤ|修理)(?:も|を|は|が)?(?:交換(?:した|しちゃった|してもらった)|替えた|換えた|かえた|替えちゃった|換えちゃった|かえちゃった|した|しちゃった|入った|あった)(?:んだ)?(?:から|ので|し))';
+const PIT_OWN_FILLER='(?:(?:あ|あっ|えっと|えーと|ごめん(?:ね)?|すまん|悪い(?:けど)?|実は|そういえば|ちなみに|それと|あと|じゃあ|じゃ|やっぱり|やっぱ|だから|なので)[、,。\\s]*)*';
+const PIT_OWN_SUBJECT='(?:'+PIT_OWN_WORD+'(?:は|も|が)?[、,\\s]*)?';
+const PIT_OWN_DROP='(?:(?:その|この|あの)?(?:記録|データ)(?:は|を)?[、,\\s]*)?(?:比較(?:の対象)?(?:から|には)[、,\\s]*)?';
+const PIT_OWN_BEFORE_RE=new RegExp('^'+PIT_OWN_FILLER+PIT_OWN_SUBJECT+'(?:'+PIT_OWN_REASON+'[、,。\\s]*)?'+PIT_OWN_FILLER+'(?:'+PIT_OWN_WORD+'の[、,\\s]*)?$');
+const PIT_OWN_BETWEEN_RE=new RegExp('^[、,\\s]*'+PIT_OWN_SUBJECT+'(?:(?:で)?'+PIT_OWN_REASON+'[、,\\s]*)?(?:(?:もう|今回は)[、,\\s]*)?'+PIT_OWN_DROP+'$');
+const PIT_OWN_REASON_AFTER_RE=new RegExp('^[。！!、,\\s]*'+PIT_OWN_SUBJECT+PIT_OWN_REASON+'(?:ね|よ)?[。！!\\s]*$');
+// 言い切りの後ろに残ってよい語（呼びかけ・お願い・自分・外す依頼）。
+const PIT_OWN_TAIL_RE=new RegExp('^(?:[。！!、,\\s]|ごめん(?:ね)?|すまん|悪い|よろしく(?:ね|お願いします)?|お願い(?:します)?|おいて|ください|くれ|ほしい|ね|よ|な|'+PIT_OWN_WORD+'(?:は|も|が)?|'+PIT_OWN_DROP+'(?:外して|除外して|参考にしないで|使わないで))*$');
 function classifyPitRecordCorrection(t){
   if(PIT_DATA_QUESTION_RE.test(t)) return null;
-  // 記録を使うな、という指示
-  if(/(?:さっき|今|いま|前)の(?:ピット|給油)(?:の(?:記録|データ))?(?:は|を)?[^。]{0,20}(?:参考にしないで|参考にするな|使わないで|使うな|無効(?:にして|で)|取り消し(?:て|で)|除外して|外して)/.test(t)
-     ||/^(?:please\s+)?(?:ignore|discard|don'?t use) (?:that|the last) (?:pit )?stop\b/i.test(t)) return PIT_OTHER_CAR_RE.test(t)?'unclear':'own';
+  // 記録を使うな、という指示。持ち主（「◯◯のさっきのピット」）や後ろに残る語が自車と読めない時は確認する。
+  const cm=t.match(/(?:さっき|今|いま|前)の(?:ピット|給油)(?:の(?:記録|データ))?(?:は|を)?([^。]{0,20}?)(?:参考にしないで|参考にするな|使わないで|使うな|無効(?:にして|で)|取り消し(?:て|で)|除外して|外して)/);
+  if(cm){
+    const before=t.slice(0,cm.index),after=t.slice(cm.index+cm[0].length);
+    const ownWords=PIT_OWN_BEFORE_RE.test(before)&&PIT_OWN_BETWEEN_RE.test(cm[1])&&(PIT_OWN_TAIL_RE.test(after)||PIT_OWN_REASON_AFTER_RE.test(after));
+    return PIT_OTHER_CAR_RE.test(t)||!ownWords?'unclear':'own';
+  }
+  const en=t.match(/^(?:please\s+)?(?:ignore|discard|don'?t use) (?:that|the last) (?:pit )?stop\b/i);
+  if(en) return PIT_OTHER_CAR_RE.test(t)||!/^[\s.!,]*(?:(?:please|thanks|thank you)[\s.!]*$|$|(?:(?:because|since)\s+)?(?:we|i)\s+(?:also\s+)?(?:changed|swapped|replaced|repaired|fixed)\s+(?:the\s+|my\s+|our\s+)?(?:tyres|tires|damage|front wing|wing)(?:\s+(?:too|as well))?[\s.!]*$)/i.test(t.slice(en[0].length))?'unclear':'own';
   // 済んだピットでタイヤ交換・修理があった、という過去の事実（否定・予定は含まない）
   const m=t.match(/^(.*?)(?:さっき|今|いま|前)の(?:ピット|給油)([^。]{0,12}?)(?:タイヤ(?:も|を)?(?:交換(?:した|してた|していた|しちゃった|してもらった|があった|も?した)|替えた|換えた|かえた|替えちゃった|換えちゃった|かえちゃった)|修理(?:も|を|が)?(?:した|してた|しちゃった|入った|あった|入ってた))(?:んだ|よ|わ|から|ので|し)?(?:$|[。！!、,\s])/);
   if(!m) return null;
   if(PIT_OTHER_CAR_RE.test(t)) return null;
-  return PIT_OWN_PREFIX_RE.test(m[1])&&PIT_OWN_MIDDLE_RE.test(m[2])?'own':'unclear';
+  // 「してた」は見かけた話の形。自分を指す語が無ければ確認する。
+  if(/してた|していた|入ってた/.test(m[0])&&!new RegExp(PIT_OWN_WORD).test(t)) return 'unclear';
+  return PIT_OWN_PREFIX_RE.test(m[1])&&PIT_OWN_MIDDLE_RE.test(m[2])&&PIT_OWN_TAIL_RE.test(t.slice(m[0].length))?'own':'unclear';
 }
 function isPitRecordCorrection(t){return classifyPitRecordCorrection(t)==='own';}
 // Driverの訂正：直近の給油ピットの記録を比較から外す（消さない）。
