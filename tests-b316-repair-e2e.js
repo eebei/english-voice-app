@@ -30,6 +30,8 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
     const rel = Object.fromEntries(u.rivals.map(r => [r.no, r.relation]));
     ck('R1 前の車を監視しても、後ろの車の評価は残る', rel['2'] === 'ahead' && rel['1'] === 'behind' && u.rear_coverage.tracked_behind === 1, rel);
     ck('R1b 前の車は「先に入られて逆転される」相手にしない', u.decision.rival_first_threats.every(t => t.rival_no === '1') && !/2番が先に/.test(String(U.proposal(u, null).text)), U.proposal(u, null));
+    const slim = JSON.stringify(U.promptSlim(u));
+    ck('C3 最悪の差が前の監視車の時は、後続の値と分けて渡す', u.decision.recommendation.worst_case_rival.relation === 'ahead' && u.decision.recommendation.followers_worst_case_gap_s < u.decision.recommendation.worst_case_gap_s && /後続の脅威ではない/.test(slim), u.decision.recommendation);
   }
   // R-316-2 判定した相手の秒差
   {
@@ -98,6 +100,18 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
     ck('R7b 相手が先にピットへ入って離れても追い続ける', r.every(x => x && x.startsWith('12:')), r);
     r = run([[1, [c(12, 3)]], [2, [c(12, 3), c(13, 2)], true], [3, [c(12, 25), c(13, -2)]]]);
     ck('R7c 自車ピット中は保持し、ピット後は選び直す', r[1] === '12:3' && r[2] === '13:-2', r);
+  }
+  // R-316R-1 他車の話で自車の記録を外さない（実rendererの発話入口）
+  for (const [say, want] of [['前の車、さっきのピットでタイヤ交換したよ', 'chat'], ['13番はさっきのピットでタイヤ交換したよ', 'chat'], ['前の車はさっきのピットでタイヤ交換してたよ', 'chat'], ['2番手の車、さっきのピットで修理してたよ', 'chat'],
+    ['佐藤はさっきのピットでタイヤ交換したよ', 'ask'], ['さっきのピットで佐藤がタイヤ交換した', 'ask'], ['さっきのピット、タイヤ交換したよ', 'drop'], ['さっきのピットでタイヤ替えちゃった', 'drop'], ['俺はさっきのピットでタイヤ交換した', 'drop'],
+    ['13番、監視して', 'watch'], ['13番、見ておいて', 'watch'], ['後ろの13番、マークして', 'watch']]) {
+    const h = await boot();
+    const s = h.raceSnap({ race: 'sub:p', driver: 7, session: 2, lap: 5, fuel: 30, frame: 101 });
+    await h.bridge({ type: 'telemetry_live', lap: 5, laps_total: 20, fuel: 30, session_type: 'Race', on_track: true, on_pit_road: false, pit_loss_scope: { track: 'T', car_model: 'G' }, competitors: [{ car_idx: 13, car_number: '13', rel_gap_s: -4, gap_s: -4 }], race_instance_id: s.race_instance_id, session_num: 2, bridge_process_epoch: s.bridge_process_epoch, canonical_snapshot_id: s.snapshot_id, canonical_snapshot_sequence: 1, source_frame_sequence: 101 });
+    await h.say(say); await h.sleep(300);
+    const sent = h.state.ws.filter(m => m.includes('pit_sample_invalidate')).length, chats = h.state.chats.length, watching = h.ev('pitWatchState.target&&pitWatchState.target.source') === 'driver_declared';
+    const got = sent ? 'drop' : watching && !chats ? 'watch' : chats ? 'chat' : 'ask';
+    ck('R9 発話「' + say + '」→' + want, got === want, { got, sent, chats, watching });
   }
   console.log(`B316 repair: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

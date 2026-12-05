@@ -452,10 +452,14 @@ class PitLossCalibrator:
         sample["invalidated"] = str(reason or "driver_correction")
         _rescore_predictions(record)
         # この記録以後の比較結果は、外した記録を含むモデルで予測している。
-        for outcome in record.get("compare_outcomes", []):
-            if (outcome.get("sample_id") == sample.get("sample_id")
-                    or str(outcome.get("timestamp")) >= str(sample.get("timestamp"))):
-                outcome["invalidated"] = True
+        prefix = condition_key(track, car_model, "x").rsplit("|", 1)[0] + "|"
+        for key, other in self.data.get("conditions", {}).items():   # 旗条件をまたいで保存された結果も対象
+            if key.rsplit("|", 1)[0] + "|" != prefix:
+                continue
+            for outcome in other.get("compare_outcomes", []):
+                if (outcome.get("sample_id") == sample.get("sample_id")
+                        or str(outcome.get("timestamp")) >= str(sample.get("timestamp"))):
+                    outcome["invalidated"] = True
         _reconcile_observed_losses(record)
         self._save()
         return {"sample_id": sample.get("sample_id"), "already": False,

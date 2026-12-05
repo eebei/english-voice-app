@@ -7143,7 +7143,7 @@ function noteDriverWatchTarget(text){
   const said=String(text||'').trim();
   // 指示の形だけ。質問（追ってる？）・否定（監視しないで）は通常の会話へ渡す。
   if(PIT_DATA_QUESTION_RE.test(said)) return null;
-  const m=said.match(/(\d{1,3})\s*番(?:の車)?\s*(?:を|に)?\s*(?:(?:監視|マーク|ウォッチ)(?:して(?:おいて|て|くれ|ください|ほしい)?|しといて|を?(?:お願い|頼む)(?:します)?)?|見てて|見ておいて|見といて|追って(?:おいて|て|くれ|ください)?)(?:ね|よ)?(?=$|[。！!、,\s])|^(?:please\s+)?(?:watch|monitor)\s+(?:car\s*)?(?:number\s*|#)?(\d{1,3})\b/i);
+  const m=said.match(/(\d{1,3})\s*番(?:の車)?[、,\s]*(?:を|に)?[、,\s]*(?:(?:監視|マーク|ウォッチ)(?:して(?:おいて|て|くれ|ください|ほしい)?|しといて|を?(?:お願い|頼む)(?:します)?)?|見てて|見ておいて|見といて|追って(?:おいて|て|くれ|ください)?)(?:ね|よ)?(?=$|[。！!、,\s])|^(?:please\s+)?(?:watch|monitor)\s+(?:car\s*)?(?:number\s*|#)?(\d{1,3})\b/i);
   if(!m||!lastTelemetry) return null;
   const no=m[1]||m[2],row=pitWatchRows(lastTelemetry).find(c=>String(c.car_number)===no);
   const ja=isJapaneseEngineer();
@@ -7204,18 +7204,31 @@ function sayPitData(text,kind){
 }
 // 質問・相談・これからの予定は訂正や指示にしない（通常の会話へ渡す）。
 const PIT_DATA_QUESTION_RE=/[？?]|(?:か|かな|っけ|よね|だよね|でしょ|だろ)[。\s]*$|方がいい|ほうがいい|べき|どう(?:かな|思う)?[。\s]*$|^(?:should|do|did|are|is|can|could|would|why|what|how)\b/i;
-function isPitRecordCorrection(t){
-  if(PIT_DATA_QUESTION_RE.test(t)) return false;
+// 自車の記録の訂正かどうか。'own'＝外す／'unclear'＝外さず確認する／null＝訂正ではない（通常の会話へ）。
+//   他車の話（番号・前後の車・順位・相手）は自車の訂正にしない。主語が読み取れない時（Driver名など）は確認する。
+const PIT_OTHER_CAR_RE=/\d+\s*(?:番|号車)|\d+\s*位|番手|(?:前|後ろ|うしろ|先行|後続|隣|相手|他|ほか)(?:の)?(?:車|やつ|人|ドライバー|マシン)|(?:後ろ|うしろ|相手|先行|後続)(?:は|が|も)|(?:^|[、,。\s])前(?:は|が|も)|あいつ|そいつ|こいつ|向こう|彼|さん(?:は|が|も)|ライバル|リーダー|トップ|\b(?:car|number)\s*#?\d+|#\d+|\b(?:he|she|they|his|her|their|rival|leader)\b|car\s+(?:ahead|behind)/i;
+const PIT_OWN_WORD='(?:自分|俺|僕|私|うち|こっち|こちら|自車)';
+const PIT_OWN_PREFIX_RE=new RegExp('^(?:(?:あ|あっ|えっと|えーと|ごめん|すまん|悪い|実は|そういえば|ちなみに|それと|あと)[、,。\\s]*)*(?:'+PIT_OWN_WORD+'(?:は|も|が|の)?[、,\\s]*)?$');
+const PIT_OWN_MIDDLE_RE=new RegExp('^(?:で)?(?:は|も)?[、,\\s]*(?:'+PIT_OWN_WORD+'(?:は|も|が)?)?[、,\\s]*(?:ついでに|実は|一応)?[、,\\s]*$');
+function classifyPitRecordCorrection(t){
+  if(PIT_DATA_QUESTION_RE.test(t)) return null;
   // 記録を使うな、という指示
-  if(/(?:さっき|今|いま|前)の(?:ピット|給油)(?:の(?:記録|データ))?(?:は|を)?[^。]{0,20}(?:参考にしないで|参考にするな|使わないで|使うな|無効(?:にして|で)|取り消し(?:て|で)|除外して|外して)/.test(t)) return true;
-  if(/^(?:please\s+)?(?:ignore|discard|don'?t use) (?:that|the last) (?:pit )?stop\b/i.test(t)) return true;
+  if(/(?:さっき|今|いま|前)の(?:ピット|給油)(?:の(?:記録|データ))?(?:は|を)?[^。]{0,20}(?:参考にしないで|参考にするな|使わないで|使うな|無効(?:にして|で)|取り消し(?:て|で)|除外して|外して)/.test(t)
+     ||/^(?:please\s+)?(?:ignore|discard|don'?t use) (?:that|the last) (?:pit )?stop\b/i.test(t)) return PIT_OTHER_CAR_RE.test(t)?'unclear':'own';
   // 済んだピットでタイヤ交換・修理があった、という過去の事実（否定・予定は含まない）
-  return /(?:さっき|今|いま|前)の(?:ピット|給油)(?:で)?(?:は)?[^。]{0,8}(?:タイヤ(?:も|を)?(?:交換(?:した|してた|していた|しちゃった|があった|も?した)|替えた|換えた|かえた)|修理(?:も|を|が)?(?:した|してた|入った|あった|入ってた))(?:んだ|よ|わ|から|ので|し)?(?:$|[。！!、,\s])/.test(t);
+  const m=t.match(/^(.*?)(?:さっき|今|いま|前)の(?:ピット|給油)([^。]{0,12}?)(?:タイヤ(?:も|を)?(?:交換(?:した|してた|していた|しちゃった|してもらった|があった|も?した)|替えた|換えた|かえた|替えちゃった|換えちゃった|かえちゃった)|修理(?:も|を|が)?(?:した|してた|しちゃった|入った|あった|入ってた))(?:んだ|よ|わ|から|ので|し)?(?:$|[。！!、,\s])/);
+  if(!m) return null;
+  if(PIT_OTHER_CAR_RE.test(t)) return null;
+  return PIT_OWN_PREFIX_RE.test(m[1])&&PIT_OWN_MIDDLE_RE.test(m[2])?'own':'unclear';
 }
+function isPitRecordCorrection(t){return classifyPitRecordCorrection(t)==='own';}
 // Driverの訂正：直近の給油ピットの記録を比較から外す（消さない）。
 function noteDriverPitCorrection(text){
   const t=String(text||'').trim();
-  if(!isPitRecordCorrection(t)) return null;
+  const kind=classifyPitRecordCorrection(t);
+  if(!kind) return null;
+  if(kind==='unclear') return isJapaneseEngineer()?'誰のピットの話か分からないので、記録はそのままにした。自分の記録を外すなら「さっきのピットは使わないで」と言って。'
+    :'I am not sure whose stop that is, so the record stays. To drop yours, say "ignore the last stop".';
   const sent=sendPitMemory({cmd:'pit_sample_invalidate',reason:'driver_correction: '+t.slice(0,80)});
   const ja=isJapaneseEngineer();
   if(!sent) return ja?'今は記録を直せない。接続が戻ったらもう一度言って。':'I cannot update the record right now. Tell me again once connected.';

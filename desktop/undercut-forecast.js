@@ -412,11 +412,15 @@
     const flips = best ? bestByScenario.filter(b => b.best_option_id !== best.id && (b.recommended_gap_s === null || b.recommended_gap_s - b.best_gap_s > DEFAULTS.tieEpsS)).map(b => {
       const r = rivalRows.find(x => x.id === b.rival_id);
       return { condition: (r && r.relation === 'ahead' ? '前の#' : '後続#') + (r ? r.no : b.rival_id) + 'が' + scenarioText(b.scenario), rival_id: b.rival_id, scenario: b.scenario, best_option_id: b.best_option_id, best_pit_lap: b.best_pit_lap, gain_vs_recommended_s: b.recommended_gap_s === null ? null : r3(b.recommended_gap_s - b.best_gap_s) }; }) : [];
+    // 最悪の差が誰との差か。前の監視車との差を後続の脅威として読ませない。
+    function worstRival(o) { const top = o.vs_rivals.slice().sort((a, b) => b.gap_s - a.gap_s)[0]; if (!top) return null;
+      return { no: top.rival_no, relation: behindIds.has(top.rival_id) ? 'behind' : 'ahead' }; }
     // 「相手が先に入る」想定の脅威：その想定で、自車が後ろへ回る案
     const threats = [];
     for (const o of liveOpts) for (const x of o.vs_rivals) if (behindIds.has(x.rival_id) && x.scenario !== 'stays_out' && x.leads_at_common_point === 'rival') threats.push({ option_id: o.id, pit_lap: o.pit_lap, rival_id: x.rival_id, rival_no: x.rival_no, scenario: x.scenario, behind_by_s: x.gap_s, robust: x.leads_robust });
     const decision = best ? { recommendation: { option_id: best.id, pit_lap: best.pit_lap, add_l: best.add_l, decide_by_lap: Math.max(lap, best.pit_lap), basis: haveRivals ? 'minimax_gap_at_common_point' : 'own_time_to_common_point_no_rival_tracked',
         worst_case_gap_s: haveRivals ? r3(worst[best.id]) : null, own_time_to_common_point_s: best.own_time_to_common_point_s,
+        worst_case_rival: haveRivals ? worstRival(best) : null, followers_worst_case_gap_s: haveFollowers ? r3(Math.max(...best.vs_rivals.filter(x => behindIds.has(x.rival_id)).map(x => x.gap_s))) : null,
         leads_in_all_assumptions: haveRivals ? best.vs_rivals.every(x => x.leads_at_common_point === 'own' && x.leads_robust) : null, success_probability: null, success_probability_note: '校正前のため出さない',
         stop_required_for_fuel: !fuelFinishNoStop, fuel_note: fuelFinishNoStop ? '燃料だけでも完走できる見込み（停止は燃料上は不要）。義務ピットの規則は未確認' : null },
       next_best: next ? { option_id: next.id, pit_lap: next.pit_lap, worst_case_gap_s: haveRivals ? r3(worst[next.id]) : null, own_time_to_common_point_s: next.own_time_to_common_point_s, behind_best_by_s: r3(worst[next.id] - worst[best.id]) } : null,
@@ -597,7 +601,9 @@
       unassessed: u.coverage_detail && { count: u.coverage_detail.unassessed_count, cars: u.coverage_detail.unassessed_same_class.map(c => c.no) },
       action: u.action,
       vs_fields: 'rival_no,scenario,gap_s(neg=own ahead),leads,common_point_lap,faster_per_lap_s',
-      rec: dec && { option: dec.recommendation.option_id, pit_lap: dec.recommendation.pit_lap, add_l: dec.recommendation.add_l, decide_by_lap: dec.recommendation.decide_by_lap, worst_gap_s: rd(dec.recommendation.worst_case_gap_s), leads_in_all_assumptions: dec.recommendation.leads_in_all_assumptions, stop_required_for_fuel: dec.recommendation.stop_required_for_fuel,
+      rec: dec && { option: dec.recommendation.option_id, pit_lap: dec.recommendation.pit_lap, add_l: dec.recommendation.add_l, decide_by_lap: dec.recommendation.decide_by_lap, worst_gap_s: rd(dec.recommendation.worst_case_gap_s),
+        worst_gap_vs: dec.recommendation.worst_case_rival && dec.recommendation.worst_case_rival.relation === 'ahead' ? '前の監視車#' + dec.recommendation.worst_case_rival.no + '（後続の脅威ではない）' : undefined,
+        followers_worst_gap_s: dec.recommendation.worst_case_rival && dec.recommendation.worst_case_rival.relation === 'ahead' ? rd(dec.recommendation.followers_worst_case_gap_s) : undefined, leads_in_all_assumptions: dec.recommendation.leads_in_all_assumptions, stop_required_for_fuel: dec.recommendation.stop_required_for_fuel,
         next: dec.next_best && dec.next_best.option_id, flips_when: dec.flips_when.slice(0, 4).map(f => f.condition + '→' + f.best_option_id + '(' + f.best_pit_lap + ')' + (f.gain_vs_recommended_s === null ? '' : ' ' + rd(f.gain_vs_recommended_s) + 's')), rival_first_threats: dec.rival_first_threats.slice(0, 4).map(t => [t.option_id, t.rival_no, t.scenario, rd(t.behind_by_s), t.robust ? 'rival_ahead' : 'uncertain']) },
       focus: u.focus && { option: u.focus.option_id, pit_lap: u.focus.pit_lap, excluded: u.focus.excluded, kind: u.focus.requested && u.focus.requested.kind },
       assumptions: (u.assumptions || []).map(a => a.id), unmeasured: u.unmeasured, expires: u.expires };

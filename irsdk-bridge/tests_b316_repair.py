@@ -99,6 +99,15 @@ class Correction(unittest.TestCase):
         self.assertEqual((first['already'], second['already'], first['sample_id']), (False, True, second['sample_id']))
         self.assertEqual([bool(self.sample(n).get('invalidated')) for n in (1, 2, 3)], [False, False, True])
 
+    def test_a_correction_after_the_flag_changed_also_drops_comparisons_saved_under_other_flags(self):
+        for flag in ('green', 'yellow', 'unknown'):
+            self.c.record_compare_outcome(TRACK, CAR, flag, {'calc_id': flag, 'predicted': 'own', 'actual': 'own'})
+        self.c.record_compare_outcome('Other', CAR, 'yellow', {'calc_id': 'other', 'predicted': 'own', 'actual': 'own'})
+        self.c.invalidate_sample(TRACK, CAR, 'driver')
+        for flag in ('green', 'yellow', 'unknown'):
+            self.assertEqual(self.c.get_summary(TRACK, CAR, flag)['pit_model']['compare_outcomes'], [])
+        self.assertEqual(len(self.c.get_summary('Other', CAR, 'yellow')['pit_model']['compare_outcomes']), 1)
+
 
 if __name__ == '__main__':
     unittest.main()
