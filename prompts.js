@@ -1321,9 +1321,9 @@ function buildSystem(p) {
         + '\nYou are mid-race. Recently you said: ' + recent + '.\n[JUDGE] Decide whether this genuinely matters to the driver RIGHT NOW — weigh laps remaining, position, and how comfortable the gap is. '
         + "Stay silent if it adds little (a scrap happening behind that doesn't threaten you, or a gap still too far, is not worth a call — silence is part of great engineering). Do not repeat what you just said. "
         + 'Only if genuinely worth it, reply with ONE short line — not a fixed phrase, the line that actually helps — in your voice. If not, reply with exactly NO_CALL.';
-    if (_hasTargetGap && ['catchup','defend','battle'].includes(j.kind)) judgeCallNote += isJ
-      ? '\n車間秒差はこの相手の値だけを使い、値がなければ数値を言わない。周あたりの詰まりやラップタイムは、根拠がある場合にだけ単位を明示して伝える。'
-      : '\nUse only this rival’s supplied gap, and omit a numerical gap when unavailable. Give per-lap gains or lap times only when supported, with explicit units.';
+    if (_hasTargetGap && ['catchup','defend','battle','danger'].includes(j.kind)) judgeCallNote += isJ
+      ? '\n車間の秒数はアプリが読み上げの先頭に付ける。君は車間の数を言わない。「1秒以内なら」「あと1秒」のように車間の数を条件や目安にした言い方もしない。接近の傾向と助言だけを話す。周あたりの詰まりやラップタイムは、根拠がある場合にだけ単位を明示して伝える。'
+      : '\nThe app reads the gap in seconds at the start of your line. Do not say any gap figure, and do not phrase advice around one (no “within one second”, no “one more second”). Speak only to the trend and the advice. Give per-lap gains or lap times only when supported, with explicit units.';
   }
 
   // ── ★2026-07-19 シリーズ・レギュ知識の注入（Yuji提案：本物のルールを叩き込む）──

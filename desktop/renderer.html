@@ -7970,14 +7970,18 @@ function judgeHasGapNumber(text){
     // 車番・順位・記録・周回数など
     '(?:#|\\bNo\\.\\s*|\\bP|\\bT(?=\\d)|ターン\\s*|\\b(?:turn|lap|car|number|position|gear|sector|Kurve|Runde|Wagen)\\s+#?)\\d+(?!\\d|[.,]\\d|\\s*(?:秒|seconds?\\b|secs?\\b|s\\b|tenths?\\b|Sekunden?\\b))',
     '(?:\\bSR|\\biR(?:ating)?|レーティング)\\s*(?:は|が)?\\s*'+num,
-    '(?<![\\d.,])\\d+\\s*(?:周目?|番手|番目|番車|番(?![台後前])|位|台(?!半|後半|前半)|号車|コーナー|回|人|ストップ|速(?![いくか])|分(?!\\s*\\d)|(?:more\\s+)?(?:laps?|corners?|cars?|stops?|places?|positions?|minutes?|Runden?|Kurven?|Autos?|Plätze|Minuten)\\b|(?:st|nd|rd|th)\\b)',
+    '(?:残り(?:時間)?(?:は|が)?\\s*(?:あと)?)\\s*\\d+\\s*分(?!\\s*\\d)',
+    '(?<![\\d.,])\\d+\\s*(?:周目?|番手|番目|番車|番(?![台後前])|位|台(?!半|後半|前半)|号車|コーナー|回|人|ストップ|速(?![いくか])|分(?=\\s*(?:経過|間走))|(?:more\\s+)?(?:laps?|corners?|cars?|stops?|places?|positions?|Runden?|Kurven?|Autos?|Plätze)\\b|(?:minutes?|Minuten)\\s+(?:left|remaining|to\\s+go|übrig)\\b|(?:st|nd|rd|th)\\b)',
     num+'\\s*(?:リットル|L\\b|度|℃|%|パーセント|kg\\b)',
     '\\b(?:turn|lap|car|number|position|gear|sector)\\s+'+enNum+'\\b(?![\\s-]*(?:point\\b|seconds?\\b|secs?\\b|tenths?\\b))',
     '\\b(?:this|that|which|no|each|every|another|other|next|last|good|nice|great|big|clean|the)\\s+one\\b',
     '\\bone\\s+(?=(?:more|of|thing|time|by)\\b)',
-    '\\b(?:'+enNum+'|'+deNum+'|ein(?:e|en)?)\\s+(?:more\\s+)?(?:laps?|corners?|cars?|stops?|places?|positions?|minutes?|Runden?|Kurven?|Autos?|Plätze|Minuten)\\b'
+    '\\b(?:'+enNum+'|'+deNum+'|ein(?:e|en)?)\\s+(?:more\\s+)?(?:laps?|corners?|cars?|stops?|places?|positions?|Runden?|Kurven?|Autos?|Plätze)\\b'
   ];
   const rest=normalizeSpokenSeconds(text).replace(new RegExp(notGap.join('|'),'gi'),' ');
+  if(/[\d〇零一二三四五六七八九十百]\s*(?:てん|テン)\s*[\d〇零一二三四五六七八九]/.test(rest)) return true;
+  if(/(?:車間|差|ギャップ|前|後ろ|まで)(?:は|が|の)?\s*(?!十分)[〇零一二三四五六七八九十百]+分(?!の)/.test(rest)) return true;
+  if(/\bcouple\s+(?:of\s+)?(?:seconds|tenths)\b/i.test(rest)) return true;
   if(/\d|半秒|\bquarter\s+(?:of\s+)?a\s+second\b|Viertelsekunde/i.test(rest)) return true;
   const k='[〇零一二三四五六七八九十百]+';
   if(new RegExp(k+'(?=\\s*(?:秒|半(?!端)|点[〇零一二三四五六七八九\\d]|コンマ|台(?:半|後半|前半|[、。]|$)|割(?!り)|未満|以内|以下|以上))').test(rest)) return true;
@@ -7985,44 +7989,28 @@ function judgeHasGapNumber(text){
   return new RegExp('\\b'+enNum+'\\b|\\btenths?\\b|\\b(?:a|half\\s+a|a\\s+half)\\s+second\\b(?!\\s+(?:place|car|stint|stop))','i').test(rest)
     || new RegExp('(?<![a-zäöüß])(?:'+deNum+'(?![a-zäöüß])|'+deOnes+'komma|(?:eineinhalb|anderthalb|zweieinhalb|dreieinhalb|Zehntel)|(?:eine?|halbe)\\s+(?:halbe\\s+)?Sekunde)','i').test(rest);
 }
-// 数を含む句を除いて、Lunaの接近傾向・助言だけを残す。条件の句（〜たら／if …）を除く時は、残りが無条件の指示にならないよう文ごと除く。
+// 車間の数を含む文は、文ごと除く。句だけを抜くと、条件が消えて助言が無条件や逆向きになる。
+//   除く文が条件・限定を述べている時は、別の文の指示もその条件に掛かりうるのでLunaの文を全部読まない。
 function judgeProseWithoutGap(speech){
   if(!judgeHasGapNumber(speech)) return {text:speech,removed:false,lostTrend:false};
   const trend=/詰|縮|迫|近|離|開|clos|gain|catch|pull|drop|näher|aufhol|kommt/i;
-  const conditional=/(?:たら|なら|れば|(?:切る|入る|来る)と|まで(?:は)?|うちは|間は|あいだは)\s*[。!?]?$|^\s*(?:if|when|once|until|unless|while|wenn|sobald|bis|falls|solange)\b|\b(?:if|when|once|until|unless|wenn|sobald|falls)\b/i;
-  const leans=/^\s*(?:それ|そこ|そうし|then\b|until then|dann\b|bis dahin)/i;
-  const label=/^\s*(?:今|現在)?(?:の)?(?:前|後ろ)?(?:の)?(?:車|相手)?(?:との)?(?:車間|差|ギャップ)?(?:は|が|まで)?[、。,.!?\s]*$|^\s*(?:the\s+)?(?:car\s+)?(?:gap|ahead|behind|Abstand|vorne|hinten)?(?:\s+(?:ahead|behind|is|ist))*[、。,.:!?\s]*$/i;
-  const sentences=speech.match(/(?:[^。！？!?.]|\.(?=\d)|(?<=\bNo)\.)+[。！？!?.]*/g)||[speech];
-  let lostTrend=false;
-  const kept=[];
+  const limits=/たら|なら|れば|[てで]から|時(?!点|間)|場合|まで(?:は|待|だ)|[るく]まで|以内|以下|未満|以上|切|だけ|のみ|限|ただ|うち|(?<!車)間は|あいだ|のは|\b(?:if|when|once|until|unless|while|only|before|after|but|under|within|inside|below|over|wenn|sobald|bis|falls|solange|nur|erst|unter|innerhalb|bevor|aber)\b/i;
+  const leans=/^\s*(?:それ|そこ|そう|その|then\b|that\b|until\b|dann\b|bis\b)/i;
+  const sentences=speech.match(/(?:[^。！？!?.\n]|\.(?=\d)|(?<=\bNo)\.)+[。！？!?.\n]*/g)||[speech];
+  const kept=[]; let dropped=false, limited=false, lost=false;
   for(const sentence of sentences){
-    const parts=sentence.match(/(?:[^、，,;—…]|(?<=\d),(?=\d))+[、，,;—…]*/g)||[sentence];
-    const out=[]; let dropped=false, whole=false;
-    for(const part of parts){
-      const bare=part.replace(/[、，,;—…。！？!?.\s]+$/,'');
-      if(judgeHasGapNumber(part)){
-        // 「6.8秒で詰めてきてる」「closing to 6.8 seconds」は数の所だけ外せる。
-        const trimmed=normalizeSpokenSeconds(part)
-          .replace(/(?:約|およそ)?\d+(?:\.\d+)?\s*秒(?:差)?(?:の差)?(?:まで|で)(?=詰|縮|迫|近づ)/g,'')
-          .replace(/(?<=\b(?:closing|closed|catching))\s+(?:in\s+)?(?:to|at)\s+\d+(?:\.\d+)?\s*(?:seconds?|secs?|s)\b/gi,'');
-        if(!conditional.test(bare)&&!judgeHasGapNumber(trimmed)){ out.push(trimmed); continue; }
-        dropped=true; if(trend.test(part)) lostTrend=true;
-        if(conditional.test(bare)) whole=true;
-        continue;
-      }
-      if(dropped&&leans.test(part)){ if(trend.test(part)) lostTrend=true; continue; }
-      out.push(part);
+    const gap=judgeHasGapNumber(sentence);
+    if(gap||(dropped&&leans.test(sentence))){
+      if(gap&&limits.test(sentence)) limited=true;
+      dropped=true; if(trend.test(sentence)) lost=true;
+      continue;
     }
-    if(whole){ if(trend.test(sentence)) lostTrend=true; continue; }
-    const useful=out.filter(x=>!label.test(x));
-    if(!useful.length) continue;
-    let line=useful.join('').trim().replace(/[、，,;—…]+$/,'');
-    if(!/[。！？!?.]$/.test(line)) line+=/[ぁ-んァ-ヶ一-龠]/.test(line)?'。':'.';
-    kept.push(line);
+    kept.push(sentence.trim());
   }
-  let text=kept.join(/[ぁ-んァ-ヶ一-龠]/.test(speech)?'':' ').trim();
-  if(judgeHasGapNumber(text)) text='';   // 句に分けても数が残るなら、Lunaの文は読まない
-  return {text,removed:true,lostTrend:lostTrend&&!trend.test(text)};
+  let text=limited?'':kept.join(/[ぁ-んァ-ヶ一-龠]/.test(speech)?'':' ').trim();
+  if(judgeHasGapNumber(text)) text='';
+  if(limited&&kept.some(x=>trend.test(x))) lost=true;
+  return {text,removed:true,lostTrend:lost&&!trend.test(text)};
 }
 function judgeSpeechLang(){
   return (sel==='Kanbe'||sel==='Oishi'||sel==='HajimeJP'||sel==='LunaJP')?'ja':sel==='Matthias'?'de':'en';
@@ -8036,14 +8024,14 @@ function judgeTrendLine(data,lang){
   return data.kind==='catchup' ? ['詰まってきてる。',"You're closing in.",'Du kommst näher.'][i]
     : ['詰められてきてる。',"They're closing on you.",'Er kommt näher.'][i];
 }
-// 車間はアプリが組み立てる。gapがnull＝今その車の値が無いので数を言わない。
+// 車間はアプリが組み立てる。gapがnull＝今その車の値が無いので数を言わない。Lunaの文が残らず数を除いた時は傾向を添える。
 function composeJudgeSpeech(data,prose,gap){
   const lang=judgeSpeechLang();
   const behind=data.kind==='battle'||data.kind==='defend'||(data.kind==='danger'&&data.behind===true);
   let head='';
   if(gap!==null) head=lang==='de' ? (behind?'Hinten ':'Vorne ')+gap.toFixed(1).replace('.',',')+' Sekunden.'
     : buildGapUtterance({direction:behind?'behind':'ahead',gap_s:gap,lang});
-  const tail=(!prose.text||prose.lostTrend) ? judgeTrendLine(data,lang) : '';
+  const tail=(prose.removed&&(!prose.text||prose.lostTrend)) ? judgeTrendLine(data,lang) : '';
   return [head,tail,prose.text].filter(Boolean).join(lang==='ja'?'':' ');
 }
 async function runJudgeCall(data){
@@ -8110,12 +8098,14 @@ async function runJudgeCall(data){
     diagnosticLog('JUDGE_CALL_SUPPRESSED','reason=stale_numeric_fact_binding kind='+data.kind);
     return;
   }
-  const preview=prose.removed?composeJudgeSpeech(data,prose,judgeGapNow(data)):speech;
+  // promptでLunaには車間の数を言わせないので、対象の種類では常にアプリが読む。
+  const composed=targetGap!==undefined;
+  const preview=composed?composeJudgeSpeech(data,prose,judgeGapNow(data)):speech;
   if(!preview){ diagnosticLog('JUDGE_CALL_SUPPRESSED','reason=no_text_without_gap kind='+data.kind); return; }
   if(prose.removed) diagnosticLog('JUDGE_GAP_RECOMPOSED','kind='+data.kind);
   // 車間は再生直前の値で組み立て、読み始めるまでに値が崩れたら捨てる。
   let spokenGap=null;
-  const compose=prose.removed?()=>{ spokenGap=judgeGapNow(data); return composeJudgeSpeech(data,prose,spokenGap); }:null;
+  const compose=composed?()=>{ spokenGap=judgeGapNow(data); return composeJudgeSpeech(data,prose,spokenGap); }:null;
   const gapStillValid=()=>{ if(spokenGap===null) return true; const now=judgeGapNow(data);
     return now!==null&&Math.abs(now-spokenGap)<=Math.max(1,spokenGap*0.25); };
   const deferred=!!compose&&voiceOn;   // 組み立てる文は、読む直前に確定してから表示する
