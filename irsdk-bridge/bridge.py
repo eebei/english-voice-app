@@ -4046,6 +4046,7 @@ def poll_iracing():
     _mc_approach_latch.ensure_scope(None)
     _mc_delivery_context.clear()
     multiclass_stage = _mc_approach_latch.stages  # (class,target) -> delivered approach stage
+    multiclass_closing_at = {}  # car_idx -> 最後に接近を確認した時刻（待たされた接近通知の再確認用）
     multiclass_gap_history = {} # (car_idx, 秒差の出所) -> (後方gap秒, wall time)。連続縮小した車だけ接近扱い
     last_mc_diag_ts = 0.0       # マルチクラス「コールゼロ」診断ログの最終出力時刻
     battle_warned = {}          # car_idx -> last warned time
@@ -5115,6 +5116,8 @@ def poll_iracing():
         # and all cross-reference validation precede this atomic owner swap.
         _gap_radio_scope=(_this_frame_race_instance_id,cur_snum,info.get('player_cust_id'),canonical_mod.PROCESS_EPOCH)
         _gap_radio_budget.ensure_scope(_gap_radio_scope)
+        if _gap_radio_scope != _mc_approach_latch.scope:
+            multiclass_closing_at.clear()
         _mc_approach_latch.ensure_scope(_gap_radio_scope)
         _mc_delivery_context.clear()
         _mc_observed_targets = {}
@@ -8324,6 +8327,7 @@ def poll_iracing():
         _same_class_main = set()
         _rel_est_times = reader.read_float_array('CarIdxEstTime', 64)
         _rel_dist_pct = reader.read_float_array('CarIdxLapDistPct', 64)
+        _faster_behind = []   # 316：今このframeで後方にいる速いクラス（接近が続いているか）
         if (player_car_idx >= 0 and onTrack and not onPit and not in_formation
                 and not is_qualifying_session):
             car_f2_times   = reader.read_float_array('CarIdxF2Time', 64)
@@ -8802,6 +8806,13 @@ def poll_iracing():
                                 _mc_previous, _mcgap, now)
                             multiclass_gap_history[(_mi, _mc_source)] = _mc_sample
                             _mc_delivery_context[(_cn,_mi)]={'gap':_mcgap,'approaching':_approaching,'source':_mc_source}
+                            if _approaching:
+                                multiclass_closing_at[_mi] = now
+                            elif _mc_reason != 'warming':
+                                multiclass_closing_at.pop(_mi, None)
+                            _faster_behind.append({'car_idx': _mi, 'class_name': _cn,
+                                'gap_s': round(_mcgap, 2) if _mc_source == 'sdk_est_time' else None,
+                                'closing': now - multiclass_closing_at.get(_mi, -1e9) <= 2.0})
                             if not _approaching:
                                 continue                       # 後方でも停止・減速・離脱中なら黙る
                             _closing_rate = None
@@ -10489,6 +10500,7 @@ def poll_iracing():
                 'pit_loss_calibration': _pit_now_calibration,
                 # 316：Driverの訂正と比較結果を、同じコース・車の記録へ返すためのキー。
                 'pit_loss_scope': {'track': session_track, 'car_model': session_car_model},
+                'faster_behind': _faster_behind,
                 'pit_cycle_status': pit_cycle_tracker.status(),
                 'pit_cycle_outcome': last_pit_cycle_outcome,
                 'last_pit_service': last_pit_service,

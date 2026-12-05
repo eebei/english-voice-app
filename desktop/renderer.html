@@ -7588,7 +7588,7 @@ function injectRadio(data){
   //   いつの値かを一緒に持たせ、TTS開始直前に最新snapshotと照合する。
   // 316：速いクラスの接近は車と段階ごとに扱う。同じ車の新しい段階は待機中の古い秒数と入れ替え、待ちすぎた秒数は言わない。
   const _mcKey=data.trigger==='multiclass'?'multiclass|'+(data.class_name||'')+'|'+(data.target_car_idx??data.target_car_number??''):null;
-  const _mcAt=Date.now();
+  const _mcFresh=_mcKey?multiclassFreshness(data,_mcKey,Date.now(),currentDriverInputScopeKey()):null;
   speak(spokenText||text, {displayEl:_radioEl, utteranceId:_uid,
                deferredRender:_isGapCandidate,
                lang:(sel==='Kanbe'||sel==='Oishi'||sel==='HajimeJP'||sel==='LunaJP')?'ja':'en',
@@ -7602,10 +7602,37 @@ function injectRadio(data){
                reflexAudio:!!_reflex&&data.trigger==='side_by_side',
                observedAtMs:_reflex&&!_reflex.source_timestamp_estimated?_reflex.source_timestamp:null,
                precheck:_reflex?()=>reflexSpeakDecision(_reflex).speak&&(!strategyBinding||strategyProjection.validBinding(strategyBinding))
-                 :(_mcKey?()=>Date.now()-_mcAt<=MULTICLASS_CALL_MAX_WAIT_MS
+                 :(_mcFresh?_mcFresh
                    :(strategyBinding?()=>strategyProjection.validBinding(strategyBinding):null))});
 }
 const MULTICLASS_CALL_MAX_WAIT_MS=3000;
+// 同じ車の接近が今も続いているか（Bridgeの毎frame観測）。
+function multiclassStillClosing(data){
+  if(!lastTelemetry||Date.now()-Number(lastTelemetryAt||0)>3000) return false;
+  return (Array.isArray(lastTelemetry.faster_behind)?lastTelemetry.faster_behind:[]).some(c=>c&&c.car_idx===data.target_car_idx&&c.class_name===data.class_name&&c.closing===true&&!(c.gap_s>8));
+}
+// 秒数つきの接近コールは待ちすぎたら言わない。接近が続いていれば、秒数なしの短い通知に言い直す。
+function multiclassFreshness(data,key,at,scope){
+  let replaced=false;
+  return ()=>{
+    const now=Date.now();
+    if(currentDriverInputScopeKey()!==scope) return false;
+    if(now-at<=MULTICLASS_CALL_MAX_WAIT_MS) return true;
+    if(!replaced){replaced=true;setTimeout(()=>speakLateApproach(data,key,scope),0);}
+    return false;
+  };
+}
+function speakLateApproach(data,key,scope){
+  const stillRelevant=()=>currentDriverInputScopeKey()===scope&&iracingLive&&bridgeConnected&&multiclassStillClosing(data);
+  if(!stillRelevant()||currentSpeakItem?.supersedeKey===key||speakQueue.some(q=>q.supersedeKey===key)) return;
+  const ja=(sel==='Kanbe'||sel==='Oishi'||sel==='HajimeJP'||sel==='LunaJP');
+  const cls=data.class_name||(ja?'速いクラス':'faster class');
+  const text=ja?`${cls}、後方から接近。`:sel==='Matthias'?`${cls} kommt von hinten.`:`${cls} closing from behind.`;
+  const uid=nextUtteranceId();
+  diagnosticLog('MULTICLASS_LATE_NOTICE',JSON.stringify({car_idx:data.target_car_idx,stage:data.stage??null}));
+  speak(text,{displayEl:addMsg('ai',text,{uid}),utteranceId:uid,lang:ja?'ja':'en',prio:typeof data.prio==='number'?data.prio:SPEAK_PRIO.P4_INFO,
+    kind:'multiclass',dedupeKey:key+'|late',supersedeKey:key,precheck:stillRelevant});
+}
 
 function buildActiveRaceFactsNote(isJP){
   return strategyProjection.raceFactsNote(isJP?'ja':'en');
@@ -7885,10 +7912,41 @@ function judgeTargetGap(data,live){
 }
 function judgeGapClaim(speech,targetGap){
   if(targetGap===undefined) return {ok:true,claimed:false,rest:speech};
-  const re=/(\d+(?:\.\d+)?)\s*(?:秒|seconds?\b|secs?\b|s\b|Sekunden)/gi;
-  const found=[...String(speech).matchAll(re)].map(m=>Number(m[1]));
-  if(found.some(n=>targetGap===null||Math.abs(n-targetGap)>0.05)) return {ok:false,claimed:true,rest:speech};
-  return {ok:true,claimed:found.length>0,rest:String(speech).replace(re,'')};
+  const normalized=String(speech).normalize('NFKC');
+  // 数値の前後を句内で確認し、ペースについての秒数は車間の照合から外す。
+  const seconds=/(\d+(?:\.\d+)?|[〇零一二三四五六七八九十百]+)\s*(?:秒|seconds?\b|secs?\b|s\b|Sekunden)/gi;
+  const nonGap=/(?:\d+\s*分\s*\d+(?:\.\d+)?\s*秒\d*|\d+:\d+(?:\.\d+)?|(?:1周(?:で|ごとに)|周(?:あたり|当たり|毎)?|(?:per|each) lap|lap time(?: of| is)?)\s*\d+(?:\.\d+)?\s*(?:秒|seconds?\b|secs?\b|s\b)|(?:ラップ(?:タイム)?|タイム)(?:は|が)?\s*\d+(?:\.\d+)?\s*秒\d*|ペース(?:は|が)?[^。、\d]{0,6}\d+(?:\.\d+)?\s*秒\s*(?:速|遅)|\d+(?:\.\d+)?\s*(?:秒|seconds?\b|secs?\b|s\b)\s*(?:\/\s*(?:lap\b|周)|(?:per|each|a) lap\b|毎周|ずつ(?:詰|離)))/gi;
+  const paceSpans=[...normalized.matchAll(nonGap)];
+  const claims=[...normalized.matchAll(seconds)].filter(m=>!paceSpans.some(p=>m.index>=p.index&&m.index<p.index+p[0].length));
+  const kanjiDigits='零一二三四五六七八九';
+  const readSeconds=value=>{
+    if(/^\d/.test(value)) return Number(value);
+    let total=0, digit=0;
+    for(const char of value){
+      if(char==='百'||char==='十'){total+=(digit||1)*(char==='百'?100:10);digit=0;}
+      else digit=Math.max(0,kanjiDigits.indexOf(char));
+    }
+    return total+digit;
+  };
+  // nowを渡すと再生直前の照合。閾値・秒台は今の値でも成り立つこと、値そのものは取得待ちの小さな変化（1秒か25%まで）を許す。
+  const valid=(m,now)=>{
+    const gap=now===undefined?targetGap:now;
+    if(!Number.isFinite(targetGap)||!Number.isFinite(gap)) return false;
+    const n=readSeconds(m[1]);
+    const before=normalized.slice(0,m.index), after=normalized.slice(m.index+m[0].length);
+    if(/^\s*(?:を切|未満|より少|以下|以内)/.test(after)||/(?:under|less than|below)\s*$/i.test(before))
+      return /^\s*(?:以下|以内)/.test(after)?gap<=n:gap<n;
+    if(/^\s*(?:以上|を超|より大)/.test(after)||/(?:over|more than|above)\s*$/i.test(before))
+      return /^\s*以上/.test(after)?gap>=n:gap>n;
+    if(/^\s*台/.test(after)) return gap>=n&&gap<n+1;
+    if(now!==undefined) return valid(m)&&Math.abs(gap-targetGap)<=Math.max(1,targetGap*0.25);
+    if(/(?:約|およそ|だいたい|about|around|roughly)\s*$/i.test(before)||/^\s*(?:くらい|ぐらい|前後|ほど)/.test(after)||!m[1].includes('.'))
+      return Math.round(targetGap)===n;
+    return Math.abs(targetGap-n)<=0.05;
+  };
+  const withoutPace=normalized.replace(nonGap,match=>' '.repeat(match.length));
+  const withoutGap=withoutPace.replace(seconds,(match,value,offset)=>claims.some(m=>m.index===offset)?'':match);
+  return {ok:claims.every(m=>valid(m)),claimed:claims.length>0,rest:withoutGap,stillValid:now=>claims.every(m=>valid(m,now))};
 }
 
 async function runJudgeCall(data){
@@ -7953,7 +8011,7 @@ async function runJudgeCall(data){
   if(!gapCheck.ok){ diagnosticLog('JUDGE_CALL_SUPPRESSED','reason=gap_not_of_judged_car kind='+data.kind); return; }
   // 相手本人の秒差と一致した数値は再生直前に同じ車で照合する。残りの本文は従来のGAP／順位の照合へ。
   const gapStillValid=()=>{ if(!gapCheck.claimed) return true; const now=judgeTargetGap(data,lastTelemetry);
-    return typeof now==='number'&&Math.abs(now-targetGap)<=Math.max(1,targetGap*0.25); };
+    return typeof now==='number'&&gapCheck.stillValid(now); };
   if(!gapStillValid()||!strategyReplyBindingValid(judgeFinalBinding,gapCheck.rest,judgeAuxAtRequest,judgeBinding)){
     diagnosticLog('JUDGE_CALL_SUPPRESSED','reason=stale_numeric_fact_binding kind='+data.kind);
     return;

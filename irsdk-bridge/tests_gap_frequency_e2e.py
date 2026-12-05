@@ -42,7 +42,9 @@ def main():
   spoken=[u for u in obs['utterances'] if u.get('kind')=='multiclass' and 'completed' in u.get('states',[])]
   mc=[x['event'] for x in t.received if x['event'].get('type')=='radio' and x['event'].get('trigger')=='multiclass']
   prep=[b for b in mc if b.get('stage')==1];urgent=[b for b in mc if b.get('stage')==2]
-  checks={'single_preparation_despite_dropouts':len(prep)==1,'preparation_P4':bool(prep) and all(b.get('prio')==4 for b in prep),'imminent_P1_preserved':bool(urgent) and all(b.get('prio')==1 for b in urgent),
+  # 316：待たされた接近通知の再確認に使う毎frameの観測（接近中はclosing、抜かれた後は一覧から消える）
+  fb=[x['event'].get('faster_behind') for x in t.received if x['event'].get('type')=='telemetry_live']
+  checks={'faster_behind_closing_published':any(any(c.get('car_idx')==1 and c.get('closing') is True for c in (rows or [])) for rows in fb),'faster_behind_cleared_after_pass':bool(fb) and fb[-1]==[],'single_preparation_despite_dropouts':len(prep)==1,'preparation_P4':bool(prep) and all(b.get('prio')==4 for b in prep),'imminent_P1_preserved':bool(urgent) and all(b.get('prio')==1 for b in urgent),
    'both_stages_completed':len(spoken)==2,'spotter_completed':any(u.get('kind')=='side_by_side' and 'completed' in u.get('states',[]) for u in obs['utterances']),'timer_errors0':not obs.get('timerErrors')}
   out={'checks':checks,'radio':mc,'received':t.received,'generated_candidates':t.result.broadcasts,'utterances':obs['utterances'],'logs':t.result.logs,'outbound':t.to_bridge}
   dest=Path(os.environ.get('GAP_FREQUENCY_E2E_OUTPUT','/tmp/gap-frequency-e2e.json'));dest.parent.mkdir(parents=True,exist_ok=True);dest.write_text(json.dumps(out,ensure_ascii=False,indent=2,default=str));print(json.dumps({'checks':checks,'output':str(dest)},indent=2));return 0 if all(checks.values()) else 1

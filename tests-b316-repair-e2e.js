@@ -43,11 +43,21 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
     ck('R2b 返答の秒数が相手の値と違えば落とし、値が無い時は秒数を認めない',
       h.ev("judgeGapClaim('前、6.8秒。',6.8).ok") === true && h.ev("judgeGapClaim('前、0.9秒。',6.8).ok") === false && h.ev("judgeGapClaim('前、6.8秒。',null).ok") === false && h.ev("judgeGapClaim('前が近い。',null).ok") === true);
     const rc = { auxiliary_observations: { gap_ahead: 0.9, gap_behind: 12.4 }, current_facts: { available: false }, freshness: { available: false }, active_plan: { available: false }, calculation_references: { available: false } };
-    const line = (kind, extra) => { const t = buildSystem({ character: 'LunaJP', mode: 'race', telemetry: 'live', judgeCall: Object.assign({ kind, gap: 6.8, stage: 2 }, extra), raceContext: rc, raceContextModern: true, liveData: { session_type: 'Race' }, sessionType: 'Race' }); const s = typeof t === 'string' ? t : JSON.stringify(t); const i = s.indexOf('レースイベント（内部'); return s.slice(i, i + 90); };
-    ck('R2c 追走／防御のpromptは相手本人の秒差を使い、別の車のauxを使わない', /ギャップ6\.8秒/.test(line('catchup', { target_gap_s: 6.8 })) && /ギャップ6\.8秒/.test(line('defend', { target_gap_s: 6.8 })) && /接近中/.test(line('defend', { target_gap_s: null })), line('catchup', { target_gap_s: 6.8 }));
+    const line = (kind, extra) => { const t = buildSystem({ character: 'LunaJP', mode: 'race', telemetry: 'live', judgeCall: Object.assign({ kind, gap: 6.8, stage: 2 }, extra), raceContext: rc, raceContextModern: true, liveData: { session_type: 'Race' }, sessionType: 'Race' }); const s = typeof t === 'string' ? t : JSON.stringify(t); const i = s.indexOf('レースイベント（内部'); return s.slice(i, i + 550); };
+    ck('R2c 追走／防御のpromptは相手本人の秒差を使い、別の車のauxを使わない', /ギャップ6\.8秒[\s\S]*周あたりの詰まりやラップタイム/.test(line('catchup', { target_gap_s: 6.8 })) && /ギャップ6\.8秒/.test(line('defend', { target_gap_s: 6.8 })) && /接近中/.test(line('defend', { target_gap_s: null })), line('catchup', { target_gap_s: 6.8 }));
   }
   // R-316-2 実入口：judge_call → 実renderer → chat要求 → 発話
-  for (const [label, reply, want] of [['相手の秒差を話す', 'SAY: 前の車、6.8秒。', true], ['別の車の秒数', 'SAY: 前の車、0.9秒。', false]]) {
+  for (const [label, reply, want] of [['相手の秒差を話す', 'SAY: 前の車、6.8秒。', true], ['別の車の秒数', 'SAY: 前の車、0.9秒。', false],
+    ['周あたりの詰まり', 'SAY: 前の車、1周で0.4秒ずつ詰まってる。', true],
+    ['車間と周あたりの詰まり', 'SAY: 6.8秒、周0.4秒詰めてる。', true],
+    ['概数', 'SAY: 前まで約7秒、詰まってる。', true],
+    ['閾値', 'SAY: 前の車まで7秒を切った。', true],
+    ['ラップタイム', 'SAY: さっきの1分48秒2、いいペース。', true],
+    ['英語の別単位', 'SAY: Gap 6.8 seconds, gaining 0.3 seconds a lap.', true],
+    ['ラップは秒だけ', 'SAY: ラップは48秒2、前の車、6.8秒。', true],
+    ['ペース差', 'SAY: ペースは0.3秒速い。前まで6.8秒。', true],
+    ['誤った閾値', 'SAY: 6秒を切った。', false],
+    ['誤った秒台', 'SAY: 前まで八秒台。', false]]) {
     const h = await boot({ chat: async () => ({ text: JSON.stringify({ content: [{ type: "text", text: reply }] }) }) });
     const s = h.raceSnap({ race: 'sub:j', driver: 7, session: 2, lap: 5, fuel: 30, frame: 101 });
     await h.bridge({ type: 'telemetry_live', lap: 5, laps_total: 20, fuel: 30, session_type: 'Race', on_track: true, on_pit_road: false, competitors: [{ car_idx: 7, car_number: '12', gap_s: -6.8, rel_gap_s: -6.8 }], race_instance_id: s.race_instance_id, session_num: s.session_num, bridge_process_epoch: s.bridge_process_epoch, canonical_snapshot_id: s.snapshot_id, canonical_snapshot_sequence: s.snapshot_sequence, source_frame_sequence: s.source_frame.sequence });
@@ -55,7 +65,13 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
     await h.bridge({ type: 'judge_call', kind: 'catchup', stage: 2, gap: 6.9, target_car_idx: 7, car_number: '12', confident: true, message: 'x' });
     await h.sleep(500);
     const body = h.state.chats[h.state.chats.length - 1], said = json(h, '__sp').join(' ');
-    ck('R2d judge_callの実入口：' + label, body && body.judgeCall.target_gap_s === 6.8 && (want ? /6\.8秒/.test(said) : !/0\.9/.test(said)), { sent: body && body.judgeCall, said });
+    ck('R2d judge_callの実入口：' + label, body && body.judgeCall.target_gap_s === 6.8 && (want ? said.includes(reply.slice(5)) : !said.includes(reply.slice(5))), { sent: body && body.judgeCall, said });
+  }
+  {
+    const h = await boot();
+    const later = (said, now) => h.ev(`judgeGapClaim(${JSON.stringify(said)},6.8).stillValid(${now})`);
+    ck('C1b 再生直前：小さな変化では落とさず、成り立たなくなった閾値・大きな変化は落とす',
+      later('前の車、6.8秒。', 6.6) && later('約7秒。', 6.4) && later('7秒を切った。', 6.5) && !later('7秒を切った。', 7.2) && !later('6秒台。', 7.1) && !later('前の車、6.8秒。', 9.0) && !later('前の車、6.8秒。', null));
   }
   // R-316-3 停止車両の距離換算
   for (const [label, delta, want] of [['SDK欠落', null, null], ['SDK=1.3', 1.3, '1.3秒']]) {
@@ -75,7 +91,7 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
     await h.bridge(ev(1, 9, 5.8, 4)); await h.bridge(ev(2, 9, 2.9, 1)); await h.bridge(ev(2, 10, 2.8, 1)); await h.sleep(200);
     const q = json(h, 'speakQueue.map(x=>x.text)');
     ck('R5 同じ車の3秒は待機中の6秒と入れ替わり、別の車の3秒も残る', q.length === 2 && q.some(t => /2\.9/.test(t)) && q.some(t => /2\.8/.test(t)) && !q.some(t => /5\.8/.test(t)), q);
-    ck('R5b 待ちすぎた秒数は再生前に捨てる', h.ev('speakQueue[0].precheck()') === true && h.ev('(()=>{const n=Date.now;Date.now=()=>n()+3500;const r=speakQueue[0].precheck();Date.now=n;return r})()') === false);
+    ck('R5b 待ちすぎた秒数は再生前に捨てる', h.ev('speakQueue[0].precheck()') === true && h.ev('(()=>{const n=Date.now;Date.now=()=>n()+3500;const r=speakQueue[1].precheck();Date.now=n;return r})()') === false);
   }
   // R-316-6 訂正と指定の言い方
   {
@@ -117,6 +133,20 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
     const sent = h.state.ws.filter(m => m.includes('pit_sample_invalidate')).length, chats = h.state.chats.length, watching = h.ev('pitWatchState.target&&pitWatchState.target.source') === 'driver_declared';
     const got = sent ? 'drop' : watching && !chats ? 'watch' : chats ? 'chat' : 'ask';
     ck('R9 発話「' + say + '」→' + want, got === want, { got, sent, chats, watching });
+  }
+  // R-316R-2 長い返事の後ろで待った6秒コール
+  for (const [label, waitMs, closing, want] of [['返事2秒', 2000, true, 'number'], ['返事4秒・接近継続', 4000, true, 'late'], ['返事4秒・接近が消えた', 4000, false, 'silent'], ['返事4秒・別の車が接近', 4000, 'other', 'silent']]) {
+    const h = await boot({ audioPlay: () => Promise.resolve() });
+    const s = h.raceSnap({ race: 'sub:m', driver: 7, session: 2, lap: 5, fuel: 30, frame: 101 });
+    const tel = () => h.bridge({ type: 'telemetry_live', lap: 5, laps_total: 20, fuel: 30, session_type: 'Race', on_track: true, on_pit_road: false, faster_behind: closing ? [{ car_idx: closing === 'other' ? 10 : 9, class_name: 'GTP', gap_s: 3.6, closing: true }] : [], race_instance_id: s.race_instance_id, session_num: 2, bridge_process_epoch: s.bridge_process_epoch, canonical_snapshot_id: s.snapshot_id, canonical_snapshot_sequence: 1, source_frame_sequence: 101 });
+    await tel();
+    h.ev("speak('今の燃料と残り周回の返事を長めに話しています。',{prio:2,kind:'reply'})"); await h.sleep(200);
+    await h.bridge({ type: 'radio', trigger: 'multiclass', stage: 1, class_name: 'GTP', delta: 5.8, count: 1, gap_source: 'sdk_est_time', target_car_idx: 9, target_car_number: '9', shape: 'single', clusters: [1], prio: 4, message: 'x' });
+    await h.sleep(waitMs); await tel();
+    for (let i = 0; i < 5; i++) { const a = h.state.audios[h.state.audios.length - 1]; if (a && a.finish) a.finish(); await h.sleep(400); await tel(); }
+    const done = json(h, '__tr').filter(x => x[1] === 'spoken').map(x => x[0]).filter(t => /GTP/.test(t));
+    const ok = want === 'number' ? done.length === 1 && /5\.8/.test(done[0]) : want === 'late' ? done.length === 1 && /接近/.test(done[0]) && !/秒/.test(done[0]) : done.length === 0;
+    ck('R10 ' + label, ok, { done, tr: json(h, '__tr') });
   }
   console.log(`B316 repair: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
