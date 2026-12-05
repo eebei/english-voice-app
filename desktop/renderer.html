@@ -7916,13 +7916,17 @@ function normalizeSpokenSeconds(text){
   const digits='零一二三四五六七八九';
   const one=c=>c==='〇'?0:digits.indexOf(c);
   const whole=v=>{ let total=0,d=0; for(const c of v){ if(c==='百'||c==='十'){total+=(d||1)*(c==='百'?100:10);d=0;} else d=one(c); } return String(total+d); };
+  // 小数にまとめた直後が周あたりの形だと、前の「N秒」ごと車間の照合から外れる。その時はまとめない。
+  const perLap=String.raw`ずつ|毎周|\/\s*(?:周|lap)|(?:per|each|a) lap`;
+  const commaJoin=new RegExp(String.raw`(?<![\d.])(\d+)\s*秒?\s*、?\s*コンマ\s*(\d+)(?!\d)(?!(?:\s*秒)?\s*(?:${perLap}|詰|縮|離))(?:\s*秒)?`,'g');
+  const bareJoin=new RegExp(String.raw`(?<![\d.])(\d+)\s*秒\s*(\d{1,3})(?![\d.:周台番位人回車分秒度%ラ杯])(?!\s*(?:${perLap}))`,'g');
   return String(text).normalize('NFKC')
     .replace(/[〇零一二三四五六七八九十百]+(?=\s*(?:秒|、?\s*コンマ|点[〇零一二三四五六七八九]+\s*秒))/g,whole)
     .replace(/(?<=秒|コンマ\s?|\d点)[〇零一二三四五六七八九]+(?![周台番位人回車分度つ十百杯気瞬旦])/g,v=>[...v].map(one).join(''))
     .replace(/(\d+)\s*(?:点|\s+point\s+|\s+Komma\s+)(\d+)(?=\s*(?:秒|seconds?\b|secs?\b|Sekunden))/gi,'$1.$2')
-    .replace(/(?<![\d.])(\d+)\s*秒?\s*、?\s*コンマ\s*(\d+)(?:\s*秒)?/g,'$1.$2秒')
+    .replace(commaJoin,'$1.$2秒')
     .replace(/コンマ\s*(\d+)(?:\s*秒)?/g,'0.$1秒')
-    .replace(/(?<![\d.])(\d+)\s*秒\s*(\d{1,3})(?![\d.:周台番位人回車分秒度%ラ杯])/g,'$1.$2秒');
+    .replace(bareJoin,'$1.$2秒');
 }
 function judgeGapClaim(speech,targetGap){
   if(targetGap===undefined) return {ok:true,claimed:false,rest:speech};
