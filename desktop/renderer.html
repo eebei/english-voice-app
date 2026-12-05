@@ -7912,10 +7912,24 @@ function judgeTargetGap(data,live){
 }
 function judgeGapClaim(speech,targetGap){
   if(targetGap===undefined) return {ok:true,claimed:false,rest:speech};
-  const normalized=String(speech).normalize('NFKC');
+  // 「6秒8」「三秒八」「6秒半」は小数の秒として照合する（直後が周・台・番などの時は別の数）。
+  const kanjiDigit=c=>'零一二三四五六七八九'.indexOf(c==='〇'?'零':c);
+  const normalized=String(speech).normalize('NFKC')
+    .replace(/(\d+)\s*秒\s*(\d{1,3})(?![\d.:周台番位人回車分秒度%ラ])/g,'$1.$2秒')
+    .replace(/(\d+)\s*秒半/g,'$1.5秒')
+    .replace(/([一二三四五六七八九])秒([一二三四五六七八九])(?![周台番位人回車分秒度つ十百])/g,(m,a,b)=>kanjiDigit(a)+'.'+kanjiDigit(b)+'秒');
   // 数値の前後を句内で確認し、ペースについての秒数は車間の照合から外す。
   const seconds=/(\d+(?:\.\d+)?|[〇零一二三四五六七八九十百]+)\s*(?:秒|seconds?\b|secs?\b|s\b|Sekunden)/gi;
-  const nonGap=/(?:\d+\s*分\s*\d+(?:\.\d+)?\s*秒\d*|\d+:\d+(?:\.\d+)?|(?:1周(?:で|ごとに)|周(?:あたり|当たり|毎)?|(?:per|each) lap|lap time(?: of| is)?)\s*\d+(?:\.\d+)?\s*(?:秒|seconds?\b|secs?\b|s\b)|(?:ラップ(?:タイム)?|タイム)(?:は|が)?\s*\d+(?:\.\d+)?\s*秒\d*|ペース(?:は|が)?[^。、\d]{0,6}\d+(?:\.\d+)?\s*秒\s*(?:速|遅)|\d+(?:\.\d+)?\s*(?:秒|seconds?\b|secs?\b|s\b)\s*(?:\/\s*(?:lap\b|周)|(?:per|each|a) lap\b|毎周|ずつ(?:詰|離)))/gi;
+  // 車間から外すのは、周あたり・ラップタイム・ペース差と明示している形だけ。裸の「周N秒」「タイムはN秒」は車間として照合する。
+  const unit='(?:秒|seconds?\\b|secs?\\b|s\\b)', num='\\d+(?:\\.\\d+)?', lapTime='(?:[2-9]\\d|\\d{3})(?:\\.\\d+)?';
+  const nonGap=new RegExp([
+    '\\d+\\s*分\\s*'+num+'\\s*秒\\d*', '\\d+:\\d+(?:\\.\\d+)?',
+    '(?:(?<!\\d|あと|残り)1周(?:で|につき|ごとに?|あたり|当たり)|周(?:あたり|当たり|毎に?|ごとに?)|毎周|(?:per|each) lap(?: by)?)\\s*(?:約|およそ)?\\s*'+num+'\\s*'+unit,
+    '(?<=(?:^|[、。,!?])\\s*)周\\s*'+num+'\\s*秒(?=\\s*(?:ずつ)?\\s*(?:詰|縮|離|速|遅))',
+    num+'\\s*'+unit+'\\s*(?:\\/\\s*(?:lap\\b|周)|(?:per|each|a) lap\\b|毎周|ずつ\\s*(?:詰|縮|離|速|遅))',
+    '(?:ラップ(?:タイム)?|ベスト(?:タイム)?|lap time(?: of| is)?)\\s*(?:は|が)?\\s*'+lapTime+'\\s*'+unit+'\\d*',
+    'ペース(?:は|が)?\\s*(?:相手より|向こうより|約)?\\s*'+num+'\\s*秒\\s*(?:速|遅)'
+  ].join('|'),'gi');
   const paceSpans=[...normalized.matchAll(nonGap)];
   const claims=[...normalized.matchAll(seconds)].filter(m=>!paceSpans.some(p=>m.index>=p.index&&m.index<p.index+p[0].length));
   const kanjiDigits='零一二三四五六七八九';

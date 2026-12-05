@@ -47,7 +47,7 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
     ck('R2c 追走／防御のpromptは相手本人の秒差を使い、別の車のauxを使わない', /ギャップ6\.8秒[\s\S]*周あたりの詰まりやラップタイム/.test(line('catchup', { target_gap_s: 6.8 })) && /ギャップ6\.8秒/.test(line('defend', { target_gap_s: 6.8 })) && /接近中/.test(line('defend', { target_gap_s: null })), line('catchup', { target_gap_s: 6.8 }));
   }
   // R-316-2 実入口：judge_call → 実renderer → chat要求 → 発話
-  for (const [label, reply, want] of [['相手の秒差を話す', 'SAY: 前の車、6.8秒。', true], ['別の車の秒数', 'SAY: 前の車、0.9秒。', false],
+  for (const [label, reply, want, gap = 6.8] of [['相手の秒差を話す', 'SAY: 前の車、6.8秒。', true], ['別の車の秒数', 'SAY: 前の車、0.9秒。', false],
     ['周あたりの詰まり', 'SAY: 前の車、1周で0.4秒ずつ詰まってる。', true],
     ['車間と周あたりの詰まり', 'SAY: 6.8秒、周0.4秒詰めてる。', true],
     ['概数', 'SAY: 前まで約7秒、詰まってる。', true],
@@ -56,16 +56,22 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
     ['英語の別単位', 'SAY: Gap 6.8 seconds, gaining 0.3 seconds a lap.', true],
     ['ラップは秒だけ', 'SAY: ラップは48秒2、前の車、6.8秒。', true],
     ['ペース差', 'SAY: ペースは0.3秒速い。前まで6.8秒。', true],
+    ['N秒M', 'SAY: 前の車、6秒8。', true], ['N秒M（対象6.9）', 'SAY: 前まで6秒9。', true, 6.9],
+    ['誤ったN秒M（3.4）', 'SAY: 前の車、3秒8。', false, 3.4], ['誤ったN秒M（1.2）', 'SAY: 前の車、1秒9。', false, 1.2],
+    ['残り周と秒差', 'SAY: 残り3周2秒差。', false], ['あと2周の秒差', 'SAY: あと2周2秒、前が近い。', false],
+    ['この周の秒差', 'SAY: この周3秒まで詰めた。', false], ['タイムは秒差', 'SAY: 前の車とのタイムは2秒。', false], ['残り1周で秒差', 'SAY: 残り1周で2秒差。', false],
+    ['1周につき', 'SAY: 1周につき0.4秒詰めてる。', true], ['車間と1周あたり', 'SAY: 前まで6.8秒、1周あたり0.4秒詰めてる。', true],
+    ['漢数字の誤った小数', 'SAY: 前の車、三秒八。', false, 3.4],
     ['誤った閾値', 'SAY: 6秒を切った。', false],
     ['誤った秒台', 'SAY: 前まで八秒台。', false]]) {
     const h = await boot({ chat: async () => ({ text: JSON.stringify({ content: [{ type: "text", text: reply }] }) }) });
     const s = h.raceSnap({ race: 'sub:j', driver: 7, session: 2, lap: 5, fuel: 30, frame: 101 });
-    await h.bridge({ type: 'telemetry_live', lap: 5, laps_total: 20, fuel: 30, session_type: 'Race', on_track: true, on_pit_road: false, competitors: [{ car_idx: 7, car_number: '12', gap_s: -6.8, rel_gap_s: -6.8 }], race_instance_id: s.race_instance_id, session_num: s.session_num, bridge_process_epoch: s.bridge_process_epoch, canonical_snapshot_id: s.snapshot_id, canonical_snapshot_sequence: s.snapshot_sequence, source_frame_sequence: s.source_frame.sequence });
+    await h.bridge({ type: 'telemetry_live', lap: 5, laps_total: 20, fuel: 30, session_type: 'Race', on_track: true, on_pit_road: false, competitors: [{ car_idx: 7, car_number: '12', gap_s: -gap, rel_gap_s: -gap }], race_instance_id: s.race_instance_id, session_num: s.session_num, bridge_process_epoch: s.bridge_process_epoch, canonical_snapshot_id: s.snapshot_id, canonical_snapshot_sequence: s.snapshot_sequence, source_frame_sequence: s.source_frame.sequence });
     h.ev('__sp.length=0');
-    await h.bridge({ type: 'judge_call', kind: 'catchup', stage: 2, gap: 6.9, target_car_idx: 7, car_number: '12', confident: true, message: 'x' });
+    await h.bridge({ type: 'judge_call', kind: 'catchup', stage: 2, gap, target_car_idx: 7, car_number: '12', confident: true, message: 'x' });
     await h.sleep(500);
     const body = h.state.chats[h.state.chats.length - 1], said = json(h, '__sp').join(' ');
-    ck('R2d judge_callの実入口：' + label, body && body.judgeCall.target_gap_s === 6.8 && (want ? said.includes(reply.slice(5)) : !said.includes(reply.slice(5))), { sent: body && body.judgeCall, said });
+    ck('R2d judge_callの実入口：' + label, body && body.judgeCall.target_gap_s === gap && (want ? said.includes(reply.slice(5)) : !said.includes(reply.slice(5))), { sent: body && body.judgeCall, said });
   }
   {
     const h = await boot();
