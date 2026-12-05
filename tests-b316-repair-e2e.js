@@ -62,6 +62,11 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
     ['この周の秒差', 'SAY: この周3秒まで詰めた。', false], ['タイムは秒差', 'SAY: 前の車とのタイムは2秒。', false], ['残り1周で秒差', 'SAY: 残り1周で2秒差。', false],
     ['1周につき', 'SAY: 1周につき0.4秒詰めてる。', true], ['車間と1周あたり', 'SAY: 前まで6.8秒、1周あたり0.4秒詰めてる。', true],
     ['漢数字の誤った小数', 'SAY: 前の車、三秒八。', false, 3.4],
+    ['コンマ（誤）', 'SAY: 前の車、コンマ8秒。', false, 8], ['コンマ（正）', 'SAY: 前の車、コンマ8秒。', true, 0.8], ['0.8秒', 'SAY: 前の車、0.8秒。', true, 0.8],
+    ['秒コンマ（誤）', 'SAY: 前の車、3秒コンマ8。', false, 3.4], ['秒、コンマ（誤）', 'SAY: 前の車、3秒、コンマ8。', false, 3.4], ['秒コンマ（正）', 'SAY: 前の車、6秒コンマ8。', true],
+    ['毎周コンマ', 'SAY: 前まで6.8秒、毎周コンマ4秒詰めてる。', true], ['周コンマずつ', 'SAY: 前まで6.8秒、周コンマ4ずつ詰めてる。', true], ['N秒Mと毎周コンマ', 'SAY: 前まで6秒8、毎周コンマ4秒詰めてる。', true],
+    ['タイムは30秒以上の小数', 'SAY: タイムは48秒2、いいペース。', true], ['秒半ば', 'SAY: 前の車、3秒半ば。', true, 3.4], ['秒半（誤）', 'SAY: 前の車、3秒半。', false], ['点の小数（誤）', 'SAY: 前の車、三点八秒。', false, 3.4],
+    ['周3秒（誤）', 'SAY: 周3秒まで詰めた。', false], ['次の周の秒差（誤）', 'SAY: 次の周2秒差。', false],
     ['誤った閾値', 'SAY: 6秒を切った。', false],
     ['誤った秒台', 'SAY: 前まで八秒台。', false]]) {
     const h = await boot({ chat: async () => ({ text: JSON.stringify({ content: [{ type: "text", text: reply }] }) }) });
@@ -78,6 +83,12 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
     const later = (said, now) => h.ev(`judgeGapClaim(${JSON.stringify(said)},6.8).stillValid(${now})`);
     ck('C1b 再生直前：小さな変化では落とさず、成り立たなくなった閾値・大きな変化は落とす',
       later('前の車、6.8秒。', 6.6) && later('約7秒。', 6.4) && later('7秒を切った。', 6.5) && !later('7秒を切った。', 7.2) && !later('6秒台。', 7.1) && !later('前の車、6.8秒。', 9.0) && !later('前の車、6.8秒。', null));
+  }
+  {
+    const h = await boot();
+    const table = [['前の車、6秒8。', '前の車、6.8秒。'], ['三秒八', '3.8秒'], ['3点8秒', '3.8秒'], ['三点八秒', '3.8秒'], ['3秒コンマ8', '3.8秒'], ['3秒、コンマ8。', '3.8秒。'], ['コンマ8秒', '0.8秒'], ['毎周コンマ4秒', '毎周0.4秒'], ['周コンマ4ずつ', '周0.4秒ずつ'], ['1分48秒2', '1分48.2秒'], ['残り3周2秒差', '残り3周2秒差'], ['6.8秒、コンマ4秒', '6.8秒、0.4秒'], ['2秒3周', '2秒3周']];
+    const bad = table.filter(([i, o]) => h.ev(`normalizeSpokenSeconds(${JSON.stringify(i)})`) !== o).map(([i]) => [i, h.ev(`normalizeSpokenSeconds(${JSON.stringify(i)})`)]);
+    ck('C1c 秒数の正規化（単体の表）', bad.length === 0, bad);
   }
   // R-316-3 停止車両の距離換算
   for (const [label, delta, want] of [['SDK欠落', null, null], ['SDK=1.3', 1.3, '1.3秒']]) {
