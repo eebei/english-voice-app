@@ -5230,6 +5230,7 @@ function speak(text, opts){
                 // ★2026-09-13：drainQueue が実際に読み上げる直前に呼ぶ生存確認。
                 //   falseを返したら**一度も喋らず**discardする（GAP鮮度チェックと同じ形）。
                 precheck:(typeof o.precheck==='function')?o.precheck:null,
+                compose:(typeof o.compose==='function')?o.compose:null,
                 reflexAudio:o.reflexAudio===true,observedAtMs:Number.isFinite(o.observedAtMs)?o.observedAtMs:null,
                 costId:(typeof costReplyId==='function'?costReplyId(kind):null),
                 immediate:(prio<=SPEAK_PRIO.P1_HAZARD || IMMEDIATE_PIT_KINDS.has(kind))};
@@ -5409,6 +5410,19 @@ async function drainQueue(){
     draining=false; isSpeaking=false;
     setTimeout(drainQueue,0);
     return;
+  }
+  // 316：車間を含むjudge発話は、ここ（再生開始の直前）の値で本文を作る。
+  if(_it && typeof _it === 'object' && typeof _it.compose === 'function'){
+    const _text=_it.compose();
+    if(!_text){
+      finalizeUtterance(_it,'dropped',null,'judge_no_text_without_gap');
+      draining=false; isSpeaking=false; setTimeout(drainQueue,0); return;
+    }
+    _it.text=_text; _it.textHash=stableTextHash(_text);
+    if(_it.deferredRender && !_it.displayEl){
+      _it.displayEl = addMsg('ai', _text, {uid:_it.utteranceId});
+      _it.deferredRender = false;
+    }
   }
   // ★G2（2026-08-25）再生開始の直前に GAP の鮮度を照合する。
   //   8/23 実走では queue 14,742ms 後に古い「前5.5秒」を再生した。対象車が
@@ -7904,19 +7918,26 @@ function judgeTargetGap(data,live){
   if(!data||!['battle','catchup','defend','danger'].includes(data.kind)) return undefined;
   const rows=Array.isArray(live?.competitors)?live.competitors:[];
   const row=rows.find(c=>c&&(Number.isInteger(data.target_car_idx)?c.car_idx===data.target_car_idx:(!!data.car_number&&String(c.car_number)===String(data.car_number))));
+  if(row&&data.car_number&&row.car_number!=null&&String(row.car_number)!==String(data.car_number)) return null;   // 同じcar_idxでも車が替わった
   const g=row?row.rel_gap_s:null;
   if(!Number.isFinite(g)) return null;
   const behind=data.kind==='battle'||data.kind==='defend'||(data.kind==='danger'&&data.behind===true);
   if(g!==0&&(g>0)!==behind) return null;
   return Math.round(Math.abs(g)*10)/10;
 }
-// 話し言葉の秒数を「N.M秒」にそろえる。照合と除外はこの後の文字列だけを見る。
+// 読み上げてよいのは、今も届いているテレメトリの値だけ。
+function judgeGapNow(data){
+  if(!lastTelemetry||!(lastTelemetryAt>0)||Date.now()-lastTelemetryAt>3000) return null;
+  const g=judgeTargetGap(data,lastTelemetry);
+  return typeof g==='number'?g:null;
+}
+// 話し言葉の秒数を「N.M秒」にそろえる。数値の判定はこの後の文字列だけを見る。
 //   「6秒8」「三秒八」「3点8秒」「3秒コンマ8」「3秒、コンマ8」→N.M秒、「コンマ8（秒）」→0.8秒。直後が周・台・番などの数は秒の小数にしない。
 function normalizeSpokenSeconds(text){
   const digits='零一二三四五六七八九';
   const one=c=>c==='〇'?0:digits.indexOf(c);
   const whole=v=>{ let total=0,d=0; for(const c of v){ if(c==='百'||c==='十'){total+=(d||1)*(c==='百'?100:10);d=0;} else d=one(c); } return String(total+d); };
-  // 小数にまとめた直後が周あたりの形だと、前の「N秒」ごと車間の照合から外れる。その時はまとめない。
+  // 小数にまとめた直後が周あたりの形だと、周あたりの数として残ってしまう。その時はまとめない。
   const perLap=String.raw`ずつ|毎周|\/\s*(?:周|lap)|(?:per|each|a) lap`;
   const commaJoin=new RegExp(String.raw`(?<![\d.])(\d+)\s*秒?\s*、?\s*コンマ\s*(\d+)(?!\d)(?!(?:\s*秒)?\s*(?:${perLap}|詰|縮|離))(?:\s*秒)?`,'g');
   const bareJoin=new RegExp(String.raw`(?<![\d.])(\d+)\s*秒\s*(\d{1,3})(?![\d.:周台番位人回車分秒度%ラ杯])(?!\s*(?:${perLap}))`,'g');
@@ -7928,57 +7949,103 @@ function normalizeSpokenSeconds(text){
     .replace(/コンマ\s*(\d+)(?:\s*秒)?/g,'0.$1秒')
     .replace(bareJoin,'$1.$2秒');
 }
-function judgeGapClaim(speech,targetGap){
-  if(targetGap===undefined) return {ok:true,claimed:false,rest:speech};
-  const normalized=normalizeSpokenSeconds(speech);
-  // 数値の前後を句内で確認し、ペースについての秒数は車間の照合から外す。
-  const seconds=/(\d+(?:\.\d+)?|[〇零一二三四五六七八九十百]+)\s*(?:秒|seconds?\b|secs?\b|s\b|Sekunden)/gi;
-  // 車間から外すのは、周あたり・ラップタイム・ペース差と明示している形だけ。裸の「周N秒」「タイムはN秒」は車間として照合する。
+// 316：追走・防御・背後接近・危険車では、車間の数値をLunaの文から読まない。
+//   周あたり・ラップタイム・周回数・順位・車番など、車間でないと分かる形を除いて数が残れば車間とみなす（分からない数は読まない側へ）。
+function judgeHasGapNumber(text){
   const unit='(?:秒|seconds?\\b|secs?\\b|s\\b)', num='\\d+(?:\\.\\d+)?', lapTime='(?:[2-9]\\d|\\d{3})(?:\\.\\d+)?';
-  const nonGap=new RegExp([
+  const enNum='(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)';
+  const deOnes='(?:null|eins|zwei|drei|vier|fünf|fuenf|sechs|sieben|acht|neun)';
+  const deNum='(?:'+deOnes+'|zehn|elf|zwölf|zwoelf|(?:drei|vier|fünf|sech|sieb|acht|neun)zehn|(?:(?:ein|zwei|drei|vier|fünf|sechs|sieben|acht|neun)und)?(?:zwanzig|dreißig|vierzig|fünfzig|sechzig|siebzig|achtzig|neunzig)|hundert)';
+  const anyNum='(?:'+num+'|'+enNum+'(?:[\\s-]+(?:point[\\s-]+)?'+enNum+')*|'+deNum+'|a|half\\s+a|ein(?:e|en)?(?:\\s+halbe[ns]?)?)';
+  const notGap=[
+    // 周あたり・ラップタイム・ペース差
     '\\d+\\s*分\\s*'+num+'\\s*秒\\d*', '\\d+:\\d+(?:\\.\\d+)?',
     '(?:(?<!\\d|あと|残り)1周(?:で|につき|ごとに?|あたり|当たり)|周(?:あたり|当たり|毎に?|ごとに?)|毎周|(?:per|each) lap(?: by)?)\\s*(?:約|およそ)?\\s*'+num+'\\s*'+unit,
     '(?<=(?:^|[、。,!?])\\s*)周\\s*'+num+'\\s*秒(?=\\s*(?:ずつ)?\\s*(?:詰|縮|離|速|遅))',
     num+'\\s*'+unit+'\\s*(?:\\/\\s*(?:lap\\b|周)|(?:per|each|a) lap\\b|毎周|ずつ\\s*(?:詰|縮|離|速|遅))',
+    '\\b'+anyNum+'\\s*(?:(?:seconds?|secs?|tenths?(?:\\s+of\\s+a\\s+second)?|Sekunden?|Zehntel)\\s+)?(?:a|per|each|pro)\\s+(?:lap|Runde)\\b',
     '(?:ラップ(?:タイム)?|ベスト(?:タイム)?|lap time(?: of| is)?)\\s*(?:は|が)?\\s*'+lapTime+'\\s*'+unit+'\\d*',
     '(?<!との|との差の)タイム\\s*(?:は|が)?\\s*(?:[3-9]\\d|[12]\\d\\d)\\.\\d+\\s*秒',
-    'ペース(?:は|が)?\\s*(?:相手より|向こうより|約)?\\s*'+num+'\\s*秒\\s*(?:速|遅)'
-  ].join('|'),'gi');
-  const paceSpans=[...normalized.matchAll(nonGap)];
-  const claims=[...normalized.matchAll(seconds)].filter(m=>!paceSpans.some(p=>m.index>=p.index&&m.index<p.index+p[0].length));
-  const kanjiDigits='零一二三四五六七八九';
-  const readSeconds=value=>{
-    if(/^\d/.test(value)) return Number(value);
-    let total=0, digit=0;
-    for(const char of value){
-      if(char==='百'||char==='十'){total+=(digit||1)*(char==='百'?100:10);digit=0;}
-      else digit=Math.max(0,kanjiDigits.indexOf(char));
-    }
-    return total+digit;
-  };
-  // nowを渡すと再生直前の照合。閾値・秒台は今の値でも成り立つこと、値そのものは取得待ちの小さな変化（1秒か25%まで）を許す。
-  const valid=(m,now)=>{
-    const gap=now===undefined?targetGap:now;
-    if(!Number.isFinite(targetGap)||!Number.isFinite(gap)) return false;
-    const n=readSeconds(m[1]);
-    const before=normalized.slice(0,m.index), after=normalized.slice(m.index+m[0].length);
-    if(/^\s*(?:を切|未満|より少|以下|以内)/.test(after)||/(?:under|less than|below)\s*$/i.test(before))
-      return /^\s*(?:以下|以内)/.test(after)?gap<=n:gap<n;
-    if(/^\s*(?:以上|を超|より大)/.test(after)||/(?:over|more than|above)\s*$/i.test(before))
-      return /^\s*以上/.test(after)?gap>=n:gap>n;
-    if(/^\s*台/.test(after)) return gap>=n&&gap<n+1;
-    if(/^\s*半ば/.test(after)) return gap>=n+0.3&&gap<=n+0.7;
-    if(/^\s*半/.test(after)) return gap>=n+0.35&&gap<=n+0.65;
-    if(now!==undefined) return valid(m)&&Math.abs(gap-targetGap)<=Math.max(1,targetGap*0.25);
-    if(/(?:約|およそ|だいたい|about|around|roughly)\s*$/i.test(before)||/^\s*(?:くらい|ぐらい|前後|ほど)/.test(after)||!m[1].includes('.'))
-      return Math.round(targetGap)===n;
-    return Math.abs(targetGap-n)<=0.05;
-  };
-  const withoutPace=normalized.replace(nonGap,match=>' '.repeat(match.length));
-  const withoutGap=withoutPace.replace(seconds,(match,value,offset)=>claims.some(m=>m.index===offset)?'':match);
-  return {ok:claims.every(m=>valid(m)),claimed:claims.length>0,rest:withoutGap,stillValid:now=>claims.every(m=>valid(m,now))};
+    'ペース(?:は|が)?\\s*(?:相手より|向こうより|約)?\\s*'+num+'\\s*秒\\s*(?:速|遅)',
+    // 車番・順位・記録・周回数など
+    '(?:#|\\bNo\\.\\s*|\\bP|\\bT(?=\\d)|ターン\\s*|\\b(?:turn|lap|car|number|position|gear|sector|Kurve|Runde|Wagen)\\s+#?)\\d+(?!\\d|[.,]\\d|\\s*(?:秒|seconds?\\b|secs?\\b|s\\b|tenths?\\b|Sekunden?\\b))',
+    '(?:\\bSR|\\biR(?:ating)?|レーティング)\\s*(?:は|が)?\\s*'+num,
+    '(?<![\\d.,])\\d+\\s*(?:周目?|番手|番目|番車|番(?![台後前])|位|台(?!半|後半|前半)|号車|コーナー|回|人|ストップ|速(?![いくか])|分(?!\\s*\\d)|(?:more\\s+)?(?:laps?|corners?|cars?|stops?|places?|positions?|minutes?|Runden?|Kurven?|Autos?|Plätze|Minuten)\\b|(?:st|nd|rd|th)\\b)',
+    num+'\\s*(?:リットル|L\\b|度|℃|%|パーセント|kg\\b)',
+    '\\b(?:turn|lap|car|number|position|gear|sector)\\s+'+enNum+'\\b(?![\\s-]*(?:point\\b|seconds?\\b|secs?\\b|tenths?\\b))',
+    '\\b(?:this|that|which|no|each|every|another|other|next|last|good|nice|great|big|clean|the)\\s+one\\b',
+    '\\bone\\s+(?=(?:more|of|thing|time|by)\\b)',
+    '\\b(?:'+enNum+'|'+deNum+'|ein(?:e|en)?)\\s+(?:more\\s+)?(?:laps?|corners?|cars?|stops?|places?|positions?|minutes?|Runden?|Kurven?|Autos?|Plätze|Minuten)\\b'
+  ];
+  const rest=normalizeSpokenSeconds(text).replace(new RegExp(notGap.join('|'),'gi'),' ');
+  if(/\d|半秒|\bquarter\s+(?:of\s+)?a\s+second\b|Viertelsekunde/i.test(rest)) return true;
+  const k='[〇零一二三四五六七八九十百]+';
+  if(new RegExp(k+'(?=\\s*(?:秒|半(?!端)|点[〇零一二三四五六七八九\\d]|コンマ|台(?:半|後半|前半|[、。]|$)|割(?!り)|未満|以内|以下|以上))').test(rest)) return true;
+  if(new RegExp('(?:^|[、。,!?\\s]|は|が|まで|差|前|後ろ|約)'+k+'(?=$|[、。,!?\\s]|だ|です|後ろ|前|差|弱|強|くらい|ぐらい|ほど|切|まで)').test(rest)) return true;
+  return new RegExp('\\b'+enNum+'\\b|\\btenths?\\b|\\b(?:a|half\\s+a|a\\s+half)\\s+second\\b(?!\\s+(?:place|car|stint|stop))','i').test(rest)
+    || new RegExp('(?<![a-zäöüß])(?:'+deNum+'(?![a-zäöüß])|'+deOnes+'komma|(?:eineinhalb|anderthalb|zweieinhalb|dreieinhalb|Zehntel)|(?:eine?|halbe)\\s+(?:halbe\\s+)?Sekunde)','i').test(rest);
 }
-
+// 数を含む句を除いて、Lunaの接近傾向・助言だけを残す。条件の句（〜たら／if …）を除く時は、残りが無条件の指示にならないよう文ごと除く。
+function judgeProseWithoutGap(speech){
+  if(!judgeHasGapNumber(speech)) return {text:speech,removed:false,lostTrend:false};
+  const trend=/詰|縮|迫|近|離|開|clos|gain|catch|pull|drop|näher|aufhol|kommt/i;
+  const conditional=/(?:たら|なら|れば|(?:切る|入る|来る)と|まで(?:は)?|うちは|間は|あいだは)\s*[。!?]?$|^\s*(?:if|when|once|until|unless|while|wenn|sobald|bis|falls|solange)\b|\b(?:if|when|once|until|unless|wenn|sobald|falls)\b/i;
+  const leans=/^\s*(?:それ|そこ|そうし|then\b|until then|dann\b|bis dahin)/i;
+  const label=/^\s*(?:今|現在)?(?:の)?(?:前|後ろ)?(?:の)?(?:車|相手)?(?:との)?(?:車間|差|ギャップ)?(?:は|が|まで)?[、。,.!?\s]*$|^\s*(?:the\s+)?(?:car\s+)?(?:gap|ahead|behind|Abstand|vorne|hinten)?(?:\s+(?:ahead|behind|is|ist))*[、。,.:!?\s]*$/i;
+  const sentences=speech.match(/(?:[^。！？!?.]|\.(?=\d)|(?<=\bNo)\.)+[。！？!?.]*/g)||[speech];
+  let lostTrend=false;
+  const kept=[];
+  for(const sentence of sentences){
+    const parts=sentence.match(/(?:[^、，,;—…]|(?<=\d),(?=\d))+[、，,;—…]*/g)||[sentence];
+    const out=[]; let dropped=false, whole=false;
+    for(const part of parts){
+      const bare=part.replace(/[、，,;—…。！？!?.\s]+$/,'');
+      if(judgeHasGapNumber(part)){
+        // 「6.8秒で詰めてきてる」「closing to 6.8 seconds」は数の所だけ外せる。
+        const trimmed=normalizeSpokenSeconds(part)
+          .replace(/(?:約|およそ)?\d+(?:\.\d+)?\s*秒(?:差)?(?:の差)?(?:まで|で)(?=詰|縮|迫|近づ)/g,'')
+          .replace(/(?<=\b(?:closing|closed|catching))\s+(?:in\s+)?(?:to|at)\s+\d+(?:\.\d+)?\s*(?:seconds?|secs?|s)\b/gi,'');
+        if(!conditional.test(bare)&&!judgeHasGapNumber(trimmed)){ out.push(trimmed); continue; }
+        dropped=true; if(trend.test(part)) lostTrend=true;
+        if(conditional.test(bare)) whole=true;
+        continue;
+      }
+      if(dropped&&leans.test(part)){ if(trend.test(part)) lostTrend=true; continue; }
+      out.push(part);
+    }
+    if(whole){ if(trend.test(sentence)) lostTrend=true; continue; }
+    const useful=out.filter(x=>!label.test(x));
+    if(!useful.length) continue;
+    let line=useful.join('').trim().replace(/[、，,;—…]+$/,'');
+    if(!/[。！？!?.]$/.test(line)) line+=/[ぁ-んァ-ヶ一-龠]/.test(line)?'。':'.';
+    kept.push(line);
+  }
+  let text=kept.join(/[ぁ-んァ-ヶ一-龠]/.test(speech)?'':' ').trim();
+  if(judgeHasGapNumber(text)) text='';   // 句に分けても数が残るなら、Lunaの文は読まない
+  return {text,removed:true,lostTrend:lostTrend&&!trend.test(text)};
+}
+function judgeSpeechLang(){
+  return (sel==='Kanbe'||sel==='Oishi'||sel==='HajimeJP'||sel==='LunaJP')?'ja':sel==='Matthias'?'de':'en';
+}
+// Lunaの文が残らない時に添える接近傾向。bridgeが検知した事実だけを言う。
+function judgeTrendLine(data,lang){
+  const i=lang==='ja'?0:lang==='de'?2:1;
+  if(data.kind==='battle') return ['後ろが迫ってる。','The car behind is closing on you.','Von hinten wird es eng.'][i];
+  if(data.kind!=='catchup'&&data.kind!=='defend') return '';
+  if(!data.confident) return ['差が動き始めた。','The gap is starting to move.','Der Abstand bewegt sich.'][i];
+  return data.kind==='catchup' ? ['詰まってきてる。',"You're closing in.",'Du kommst näher.'][i]
+    : ['詰められてきてる。',"They're closing on you.",'Er kommt näher.'][i];
+}
+// 車間はアプリが組み立てる。gapがnull＝今その車の値が無いので数を言わない。
+function composeJudgeSpeech(data,prose,gap){
+  const lang=judgeSpeechLang();
+  const behind=data.kind==='battle'||data.kind==='defend'||(data.kind==='danger'&&data.behind===true);
+  let head='';
+  if(gap!==null) head=lang==='de' ? (behind?'Hinten ':'Vorne ')+gap.toFixed(1).replace('.',',')+' Sekunden.'
+    : buildGapUtterance({direction:behind?'behind':'ahead',gap_s:gap,lang});
+  const tail=(!prose.text||prose.lostTrend) ? judgeTrendLine(data,lang) : '';
+  return [head,tail,prose.text].filter(Boolean).join(lang==='ja'?'':' ');
+}
 async function runJudgeCall(data){
   // 最終周の通常バトル情報は、追い上げられている事実だけを伝えて
   // 不要なプレッシャーにしない。P0の横並び／停止車はbridgeから別経路で即時に来る。
@@ -8035,29 +8102,36 @@ async function runJudgeCall(data){
     diagnosticLog('JUDGE_CALL_SUPPRESSED','reason=stale_binding_discarded kind='+data.kind);
     return;
   }
+  // 316：車間の数を含む返答は、数を除いた傾向・助言と、アプリが読む車間に分けて組み立て直す。
+  const prose=targetGap===undefined?{text:speech,removed:false,lostTrend:false}:judgeProseWithoutGap(speech);
   // ★WO015：本文が燃料/周回の具体的数値を主張する場合は'facts'を追加でAND。
-  const judgeFinalBinding=strategyProjection.bindAll([strategyNumericFactBinding(speech,judgeFactsBindingAtRequest),judgeBinding])||judgeBinding;
-  const gapCheck=judgeGapClaim(speech,targetGap);
-  if(!gapCheck.ok){ diagnosticLog('JUDGE_CALL_SUPPRESSED','reason=gap_not_of_judged_car kind='+data.kind); return; }
-  // 相手本人の秒差と一致した数値は再生直前に同じ車で照合する。残りの本文は従来のGAP／順位の照合へ。
-  const gapStillValid=()=>{ if(!gapCheck.claimed) return true; const now=judgeTargetGap(data,lastTelemetry);
-    return typeof now==='number'&&gapCheck.stillValid(now); };
-  if(!gapStillValid()||!strategyReplyBindingValid(judgeFinalBinding,gapCheck.rest,judgeAuxAtRequest,judgeBinding)){
+  const judgeFinalBinding=strategyProjection.bindAll([strategyNumericFactBinding(prose.text,judgeFactsBindingAtRequest),judgeBinding])||judgeBinding;
+  if(!strategyReplyBindingValid(judgeFinalBinding,prose.text,judgeAuxAtRequest,judgeBinding)){
     diagnosticLog('JUDGE_CALL_SUPPRESSED','reason=stale_numeric_fact_binding kind='+data.kind);
     return;
   }
-  addMsg('ai',speech);
+  const preview=prose.removed?composeJudgeSpeech(data,prose,judgeGapNow(data)):speech;
+  if(!preview){ diagnosticLog('JUDGE_CALL_SUPPRESSED','reason=no_text_without_gap kind='+data.kind); return; }
+  if(prose.removed) diagnosticLog('JUDGE_GAP_RECOMPOSED','kind='+data.kind);
+  // 車間は再生直前の値で組み立て、読み始めるまでに値が崩れたら捨てる。
+  let spokenGap=null;
+  const compose=prose.removed?()=>{ spokenGap=judgeGapNow(data); return composeJudgeSpeech(data,prose,spokenGap); }:null;
+  const gapStillValid=()=>{ if(spokenGap===null) return true; const now=judgeGapNow(data);
+    return now!==null&&Math.abs(now-spokenGap)<=Math.max(1,spokenGap*0.25); };
+  const deferred=!!compose&&voiceOn;   // 組み立てる文は、読む直前に確定してから表示する
+  const shown=deferred?null:addMsg('ai',preview);
   // ★kindごとの優先度で発話（会話がこれを止められないように・安全は最優先で割り込む）
   // ★2026-07-24 towing 削除（Yuji方針）
   const JUDGE_PRIO = {multiclass:SPEAK_PRIO.P1_HAZARD, danger:SPEAK_PRIO.P3_STRATEGY,
                       battle:SPEAK_PRIO.P3_STRATEGY,
                       catchup:SPEAK_PRIO.P3_STRATEGY, defend:SPEAK_PRIO.P3_STRATEGY,
                       best_lap:SPEAK_PRIO.P4_INFO, time_loss:SPEAK_PRIO.P4_INFO};
-  speak(speech, {prio:(JUDGE_PRIO[data.kind] ?? SPEAK_PRIO.P4_INFO), kind:data.kind,
+  speak(preview, {prio:(JUDGE_PRIO[data.kind] ?? SPEAK_PRIO.P4_INFO), kind:data.kind,
                  dedupeKey:data.kind + (data.car_number||''),
                  strategyBinding:judgeFinalBinding,auxAtRequest:judgeAuxAtRequest,
-                 precheck:()=>gapStillValid()&&strategyReplyBindingValid(judgeFinalBinding,gapCheck.rest,judgeAuxAtRequest)});
-  pushRecentCall(data.kind + (data.car_number?' #'+data.car_number:''), speech);  // 実発話も保存
+                 compose,deferredRender:deferred,displayEl:shown,
+                 precheck:()=>gapStillValid()&&strategyReplyBindingValid(judgeFinalBinding,prose.text,judgeAuxAtRequest)});
+  pushRecentCall(data.kind + (data.car_number?' #'+data.car_number:''), preview);  // 実発話も保存
 }
 
 function injectBriefing(data){

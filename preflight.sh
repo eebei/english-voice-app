@@ -536,6 +536,7 @@ echo "316 差戻し修復（実director・訂正の採点し直し）"
 if out=$(python3 irsdk-bridge/tests_b316_repair.py 2>&1); then echo "   ✅ $(echo "$out"|tail -3|tr '\n' ' ')"; else echo "   ❌ 不合格"; echo "$out"|tail -15; fail=1; fi
 echo "316 差戻し修復（実renderer入口）"
 if out=$(node tests-b316-repair-e2e.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep -E "❌|FATAL"|head -10; fail=1; fi
+if out=$(node irsdk-bridge/tests_b316_server_start_log.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|tail -15; fail=1; fi
 
 echo ""
 if [ "$fail" -eq 0 ]; then echo "✅ source preflight合格（artifact・Windows・実走は別ゲート）"; else echo "❌ 出荷不可（上記を直すこと）"; fi

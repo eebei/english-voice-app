@@ -1005,7 +1005,8 @@ function runJudgeCallCase() {
   const extractSrc = (renderer.match(/function extractJudgeSpeech\(reply, kind\)\{[\s\S]*?\n\}/) || [null])[0];
   const rawJudgeSrc = (renderer.match(/async function runJudgeCall\(data\)\{[\s\S]*?\n\}/) || [null])[0];
   check('actual runJudgeCall()/extractJudgeSpeech() extracted from renderer.html', !!banned && !!extractSrc && !!rawJudgeSrc);
-  const judgeSrc = rawJudgeSrc && numericFactBindingSrc ? numericFactBindingSrc + '\n' + rawJudgeSrc : rawJudgeSrc;
+  const targetGapSrc = (renderer.match(/function judgeTargetGap\(data,live\)\{[\s\S]*?\n\}/) || [''])[0];
+  const judgeSrc = rawJudgeSrc && numericFactBindingSrc ? numericFactBindingSrc + '\n' + targetGapSrc + '\n' + rawJudgeSrc : rawJudgeSrc;
   if (!banned || !extractSrc || !judgeSrc) { finish(); return; }
 
   const jcSnap = canonicalFixture({ frame: 10, decision: 'd-active' });

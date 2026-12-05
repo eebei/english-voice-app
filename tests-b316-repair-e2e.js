@@ -40,8 +40,9 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
     ck('R2 判定した車の現在の相対秒差だけを取る（向きが合わない・見えない時は無し）',
       h.ev(`judgeTargetGap({kind:'catchup',target_car_idx:7},${live})`) === 6.8 && h.ev(`judgeTargetGap({kind:'defend',target_car_idx:7},${live})`) === null
       && h.ev(`judgeTargetGap({kind:'battle',target_car_idx:99},${live})`) === null && h.ev(`judgeTargetGap({kind:'best_lap'},${live})`) === undefined);
-    ck('R2b 返答の秒数が相手の値と違えば落とし、値が無い時は秒数を認めない',
-      h.ev("judgeGapClaim('前、6.8秒。',6.8).ok") === true && h.ev("judgeGapClaim('前、0.9秒。',6.8).ok") === false && h.ev("judgeGapClaim('前、6.8秒。',null).ok") === false && h.ev("judgeGapClaim('前が近い。',null).ok") === true);
+    ck('R2b 車間らしい数を含む句は除き、車番・周あたり・ラップタイムは残す',
+      h.ev("judgeProseWithoutGap('前の車、3.2。').text") === '' && h.ev("judgeProseWithoutGap('前の車、6.8秒。詰まってる。').text") === '詰まってる。'
+      && h.ev("['後ろの32号車、記録が荒い。','周0.4秒詰めてる。','さっきの1分48秒2、いいペース。','焦らず一気に行こう。','SR1.8の相手だ。'].every(t=>!judgeProseWithoutGap(t).removed)"));
     const rc = { auxiliary_observations: { gap_ahead: 0.9, gap_behind: 12.4 }, current_facts: { available: false }, freshness: { available: false }, active_plan: { available: false }, calculation_references: { available: false } };
     const line = (kind, extra) => { const t = buildSystem({ character: 'LunaJP', mode: 'race', telemetry: 'live', judgeCall: Object.assign({ kind, gap: 6.8, stage: 2 }, extra), raceContext: rc, raceContextModern: true, liveData: { session_type: 'Race' }, sessionType: 'Race' }); const s = typeof t === 'string' ? t : JSON.stringify(t); const i = s.indexOf('レースイベント（内部'); return s.slice(i, i + 550); };
     ck('R2c 追走／防御のpromptは相手本人の秒差を使い、別の車のauxを使わない', /ギャップ6\.8秒[\s\S]*周あたりの詰まりやラップタイム/.test(line('catchup', { target_gap_s: 6.8 })) && /ギャップ6\.8秒/.test(line('defend', { target_gap_s: 6.8 })) && /接近中/.test(line('defend', { target_gap_s: null })), line('catchup', { target_gap_s: 6.8 }));
@@ -79,13 +80,69 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
     await h.bridge({ type: 'judge_call', kind: 'catchup', stage: 2, gap, target_car_idx: 7, car_number: '12', confident: true, message: 'x' });
     await h.sleep(500);
     const body = h.state.chats[h.state.chats.length - 1], said = json(h, '__sp').join(' ');
-    ck('R2d judge_callの実入口：' + label, body && body.judgeCall.target_gap_s === gap && (want ? said.includes(reply.slice(5)) : !said.includes(reply.slice(5))), { sent: body && body.judgeCall, said });
+    const luna = reply.slice(5), changed = h.ev(`judgeProseWithoutGap(${JSON.stringify(luna)}).removed`);
+    const head = '前' + gap.toFixed(1) + '秒。';
+    ck('R2d judge_callの実入口：' + label, body && body.judgeCall.target_gap_s === gap && (changed ? said.startsWith(head) && !h.ev(`judgeHasGapNumber(${JSON.stringify(said.slice(head.length))})`) : want && said === luna), { sent: body && body.judgeCall, said });
+  }
+  // 316追加：車間はアプリが再生直前の値で読み、Lunaの数は出さない（実renderer入口→TTS要求）
+  const gapRun = async (reply, { kind = 'catchup', rel = -6.8, later, number = '12', behindFlag, wait = 700, character = 'LunaJP', hold, tts } = {}) => {
+    let h;
+    h = await boot({ tts: tts ? async (url, init, state, resp) => { await tts(h, send); return resp(200, { 'content-type': 'application/json' }, JSON.stringify({ audioContent: 'AAAA' })); } : undefined, chat: async () => { if (later) await later(h, send); return { text: JSON.stringify({ content: [{ type: 'text', text: reply }] }) }; } });
+    h.set('sel', character);
+    const s = h.raceSnap({ race: 'sub:j', driver: 7, session: 2, lap: 5, fuel: 30, frame: 101 });
+    const send = async (competitors) => h.bridge({ type: 'telemetry_live', lap: 5, laps_total: 20, fuel: 30, session_type: 'Race', on_track: true, on_pit_road: false, competitors, race_instance_id: s.race_instance_id, session_num: s.session_num, bridge_process_epoch: s.bridge_process_epoch, canonical_snapshot_id: s.snapshot_id, canonical_snapshot_sequence: s.snapshot_sequence, source_frame_sequence: s.source_frame.sequence });
+    await send([{ car_idx: 7, car_number: number, gap_s: rel, rel_gap_s: rel }]);
+    h.ev('__sp.length=0');
+    if (hold) h.ev('isSpeaking=true');
+    await h.bridge({ type: 'judge_call', kind, stage: 2, gap: Math.abs(rel), behind: behindFlag, reason: 'SR1.8', target_car_idx: 7, car_number: '12', confident: true, message: 'x' });
+    await h.sleep(wait);
+    if (hold) { await hold(h, send); h.ev('isSpeaking=false;draining=false;drainQueue()'); await h.sleep(wait); }
+    return { h, said: json(h, '__sp').join(' | ') };
+  };
+  const ttsText = (h) => json(h, '__tts').join(' | ');
+  for (const [label, reply, opts, want] of [
+    ['単位なしの誤った数', 'SAY: 前の車、3.2。', {}, '前6.8秒。詰まってきてる。'],
+    ['傾向は残す', 'SAY: 前の車、3.2、詰まってる。', {}, '前6.8秒。詰まってる。'],
+    ['漢数字', 'SAY: 三点二、詰まってる。', {}, '前6.8秒。詰まってる。'],
+    ['秒で詰め', 'SAY: 前の車、3秒2で詰めてきてる。', {}, '前6.8秒。詰めてきてる。'],
+    ['条件つきの指示は文ごと除く', 'SAY: 仕掛けろ、1秒切ったら。', {}, '前6.8秒。詰まってきてる。'],
+    ['後方', 'SAY: 後ろ、3.2。ラインを守ろう。', { kind: 'defend', rel: 6.8 }, '後ろ6.8秒。ラインを守ろう。'],
+    ['battle', 'SAY: 3.2だ。', { kind: 'battle', rel: 0.6 }, '後ろ0.6秒。後ろが迫ってる。'],
+    ['danger', 'SAY: 前の車、3.2。記録が荒い。', { kind: 'danger', behindFlag: false }, '前6.8秒。記録が荒い。'],
+    ['英語の数詞', 'SAY: Car ahead, three point two, keep pushing.', { character: 'Luna' }, '6.8 seconds ahead. keep pushing.'],
+    ['独語の数詞', 'SAY: Vorne drei Komma zwei, du kommst näher.', { character: 'Matthias' }, 'Vorne 6,8 Sekunden. du kommst näher.'],
+    ['向きが逆なら数を言わない', 'SAY: 前の車、3.2、詰まってる。', { rel: 6.8 }, '詰まってる。'],
+    ['車が替わったら数を言わない', 'SAY: 前の車、3.2、詰まってる。', { number: '99' }, '詰まってる。'],
+    ['車が消えたら数を言わない', 'SAY: 前の車、3.2、詰まってる。', { later: async (h, send) => send([]) }, '詰まってる。'],
+    ['応答までに動いた値で読む', 'SAY: 前の車、6.8秒、詰まってる。', { later: async (h, send) => send([{ car_idx: 7, car_number: '12', gap_s: -5.9, rel_gap_s: -5.9 }]) }, '前5.9秒。詰まってる。'],
+    ['古いテレメトリは数を言わない', 'SAY: 前の車、3.2、詰まってる。', { later: async (h) => h.ev('lastTelemetryAt=Date.now()-4000') }, '詰まってる。'],
+    ['数のない返答はそのまま', 'SAY: 詰まってきてる、焦るな。', {}, '詰まってきてる、焦るな。'],
+  ]) {
+    const r = await gapRun(reply, opts);
+    const spoken = r.h.state.tts.map(x => { const b = JSON.parse(x.init.body); return b.text || b.input?.text || JSON.stringify(b); });
+    ck('R11 車間はアプリが組み立てる（TTS要求の本文）：' + label, spoken.length === 1 && spoken[0] === want, { said: r.said, spoken, want });
   }
   {
     const h = await boot();
-    const later = (said, now) => h.ev(`judgeGapClaim(${JSON.stringify(said)},6.8).stillValid(${now})`);
-    ck('C1b 再生直前：小さな変化では落とさず、成り立たなくなった閾値・大きな変化は落とす',
-      later('前の車、6.8秒。', 6.6) && later('約7秒。', 6.4) && later('7秒を切った。', 6.5) && !later('7秒を切った。', 7.2) && !later('6秒台。', 7.1) && !later('前の車、6.8秒。', 9.0) && !later('前の車、6.8秒。', null));
+    const leak = ['前の車、3.2。', '前まで半秒。', '差は二。', 'コンマ8。', '前まで八秒台。', 'The car 3 seconds behind.', 'The car three seconds behind.', 'half a second', 'a quarter of a second', 'two tenths', 'gap one', 'anderthalb Sekunden', 'dreikommazwei', 'eine halbe Sekunde', 'Runde 3 Sekunden', '車間3分の1秒', '3.2周', 'car 3.2'];
+    const keep = ['後ろの32号車、記録が荒い。', '残り3周。', '周0.4秒詰めてる。', 'さっきの1分48秒2、いいペース。', '焦らず一気に行こう。', 'もう十分、落ち着いて。', 'Gaining 0.3 seconds a lap, nice one.', 'Watch turn 1.', 'SR1.8の相手だ。'];
+    const bad = [...leak.filter(t => !h.ev(`judgeHasGapNumber(${JSON.stringify(t)})`)), ...keep.filter(t => h.ev(`judgeHasGapNumber(${JSON.stringify(t)})`))];
+    ck('C4 車間らしい数の判定表（漏れと誤除去）', bad.length === 0, bad);
+  }
+  {
+    const texts = h => h.state.tts.map(x => { const b = JSON.parse(x.init.body); return b.text || b.input?.text; });
+    const car = v => [{ car_idx: 7, car_number: '12', gap_s: v, rel_gap_s: v }];
+    let r = await gapRun('SAY: 前の車、3.2、詰まってる。', { hold: async (h, send) => send(car(-5.4)) });
+    ck('R12 待ち行列の後は再生直前の値で組み立てる', texts(r.h).join('|') === '前5.4秒。詰まってる。', texts(r.h));
+    r = await gapRun('SAY: 前の車、3.2、詰まってる。', { hold: async (h, send) => send([]) });
+    ck('R12b 待ち行列の後に値が無ければ数を言わない', texts(r.h).join('|') === '詰まってる。', texts(r.h));
+    r = await gapRun('SAY: 前の車、3.2、詰まってる。', { tts: async (h, send) => send(car(-12)) });
+    const done = json(r.h, '__tr');
+    ck('R12c 音声取得中に値が大きく変われば、古い車間は再生しない', done.some(x => x[1] === 'dropped') && !done.some(x => x[1] === 'spoken'), done);
+  }
+  {
+    const r = await gapRun('NO_CALL', {});
+    ck('R11b NO_CALLは無音', r.said === '', r.said);
   }
   {
     const h = await boot();

@@ -286,10 +286,24 @@ function spawnServer(port, env) {
       ['-r', path.join(ROOT, 'tests-wo001-anthropic-stream-stub-preload.js'),
         '-r', path.join(__dirname, 'wo019_server_clock_preload.js'), path.join(ROOT, 'server.js')],
       { cwd: ROOT, env: { ...process.env, ...env, PORT: String(port), ANTHROPIC_API_KEY: 'sk-test-local-stub', DATABASE_URL: '', JWT_SECRET: '', STRIPE_SECRET_KEY: '', GOOGLE_API_KEY: '', GOOGLE_APPLICATION_CREDENTIALS: '' } });
-    const timer = setTimeout(() => reject(new Error('server.js did not start in time')), 15000);
-    child.stdout.on('data', d => { consoleBuf.push('[server] ' + d); if (d.toString().includes('is running')) { clearTimeout(timer); resolve(child); } });
-    child.stderr.on('data', d => consoleBuf.push('[server] ' + d));
-    child.on('exit', code => { clearTimeout(timer); reject(new Error('server.js exited early: code=' + code)); });
+    // 起動に失敗した時は、理由が分かる stderr を再実行の前にファイルへ残す（自動の再試行はしない）。
+    let stderr = '', done = false;
+    const fail = why => {
+      if (done) return; done = true; clearTimeout(timer);
+      const dir = process.env.PITWALL_HARNESS_LOG_DIR || require('os').tmpdir();
+      const file = path.join(dir, 'pitwall-server-start-failure-' + port + '-' + process.pid + '-' + process.hrtime.bigint() + '.log');
+      let saved = file;
+      try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, why + ' port=' + port + '\n--- server stderr ---\n' + stderr); }
+      catch (e) { saved = 'not saved: ' + e.message; }
+      child.kill();
+      reject(new Error(why + ' port=' + port + ' stderr_log=' + saved + '\n' + stderr.slice(-1500)));
+    };
+    const timer = setTimeout(() => fail('server.js did not start in time'), 15000);
+    child.stdout.on('data', d => { consoleBuf.push('[server] ' + d); if (d.toString().includes('is running')) { done = true; clearTimeout(timer); resolve(child); } });
+    child.stderr.on('data', d => { if (!done) stderr = (stderr + d).slice(-20000); consoleBuf.push('[server] ' + d); });
+    // close は stderr を読み切った後に来る（exit だと末尾が欠ける）。
+    child.on('close', (code, signal) => fail('server.js exited early: code=' + code + ' signal=' + signal));
+    child.on('error', e => fail('server.js could not be spawned: ' + e.message));
   });
 }
 
