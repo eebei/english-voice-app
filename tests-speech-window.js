@@ -29,8 +29,13 @@ check('renderer再接続時にも現在の安全窓を同期',
 check('即時ピット手順のホワイトリスト',
   renderer.includes("'pit_entry','limiter_off','pit_box_here','pit_box_countdown'")
   && !renderer.includes("'pit_entry','limiter_off','pit_box_here','pit_box_stop','pit_box_countdown'"));
-check('P0/P1または期限付きピット手順だけimmediate',
-  renderer.includes('immediate:(prio<=SPEAK_PRIO.P1_HAZARD || IMMEDIATE_PIT_KINDS.has(kind))'));
+// 317：GTP／P217の後方接近（multiclass）は、旋回・制動中でも話す（Monza実走で保留→破棄されていた）。immediateになる種類は、P0/P1・期限付きピット手順・multiclass の3つだけ。
+check('P0/P1・期限付きピット手順・multiclass（後方接近）だけimmediate',
+  renderer.includes("immediate:(prio<=SPEAK_PRIO.P1_HAZARD || kind==='multiclass' || IMMEDIATE_PIT_KINDS.has(kind))"));
+check('immediate式に他の種類（reply・lap_time・gap_trend等）が加わっていない',
+  (renderer.match(/immediate:\(prio<=SPEAK_PRIO\.P1_HAZARD[^)]*\)/g) || []).every(e => (e.match(/kind==='/g) || []).length === 1 && /kind==='multiclass'/.test(e)));
+check('多クラス以外のP4（gap_trend等）は安全窓を越えない（immediate式に含まれない）',
+  !/immediate:\(prio<=SPEAK_PRIO\.P1_HAZARD[^)]*(gap_trend|rolling_gap|lap_time|reply)/.test(renderer));
 check('通常の会話継続チャンクはimmediateではない',
   renderer.includes("kind:'reply_chunk', ts:Date.now(), dedupeKey:null, immediate:false"));
 check('閉窓中は開始可能な即時発話だけをキューから選ぶ',
