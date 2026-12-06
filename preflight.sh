@@ -18,7 +18,7 @@ else
 fi
 
 echo "── JavaScript: 構文"
-for f in prompts.js server.js engineer-card.js desktop/memory-action-layer.js desktop/strategy-playbook.js desktop/pit-strategy-compare.js desktop/field-snapshot.js desktop/undercut-forecast.js desktop/fuel-window.js desktop/race-rules.js; do
+for f in prompts.js server.js engineer-card.js desktop/memory-action-layer.js desktop/strategy-playbook.js desktop/pit-strategy-compare.js desktop/field-snapshot.js desktop/car-lookup.js desktop/undercut-forecast.js desktop/fuel-window.js desktop/race-rules.js; do
   if node --check "$f" 2>&1 | head -3; then echo "   ✅ $f"; else echo "   ❌ $f"; fail=1; fi
 done
 
@@ -536,6 +536,8 @@ echo "316 差戻し修復（実director・訂正の採点し直し）"
 if out=$(python3 irsdk-bridge/tests_b316_repair.py 2>&1); then echo "   ✅ $(echo "$out"|tail -3|tr '\n' ' ')"; else echo "   ❌ 不合格"; echo "$out"|tail -15; fail=1; fi
 echo "316 差戻し修復（実renderer入口）"
 if out=$(node tests-b316-repair-e2e.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep -E "❌|FATAL"|head -10; fail=1; fi
+echo "317 車番指定の他車の質問（実renderer入口）"
+if out=$(node tests-b317-car-lookup.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep -E "❌|FATAL"|head -10; fail=1; fi
 if out=$(node irsdk-bridge/tests_b316_server_start_log.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|tail -15; fail=1; fi
 
 echo ""

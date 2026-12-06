@@ -1546,6 +1546,11 @@
   // normalizeLapWords を公開するのは検査のため。route() 経由だけでは
   // 「来週」を壊しても intent が変わらず**変異が検出できなかった**（2026-09-06）。
   function route(input){
+    // 317：車番を指定した他車の直近周・平均・クラス順位は、全車snapshot由来の値だけで答える（自車の値や別車の値に取り違えない）。
+    if(input&&input.carLookup&&typeof input.carLookup.answer==='function'){
+      const car=input.carLookup.answer(String(input.text||''),input.lang==='en'?'en':'ja');
+      if(car&&car.handled&&car.reply)return answer(car.intent||'car_lookup',car.reply,null);
+    }
     const out=routeLegacy(input);
     if(out?.handled&&out.intent==='fuel_status'&&/(?:周回数|何周目|ラップ数|lap count|current lap)/i.test(String(input?.text||''))){
       const live=input.live||{},lap=integer(live.lap),left=integer(live.finish_crossings_authority),jp=isJP(input.lang||'ja');

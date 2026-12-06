@@ -708,6 +708,7 @@ h2.sec-title{font-size:clamp(28px,4vw,42px);font-weight:800;line-height:1.1;marg
 
 <script src="memory-action-layer.js"></script>
 <script src="field-snapshot.js"></script>
+<script src="car-lookup.js"></script>
 <script src="undercut-forecast.js"></script>
 <script src="pit-strategy-compare.js"></script>
 <script src="fuel-window.js"></script>
@@ -3191,7 +3192,9 @@ async function sendMsg(inputSource, entry){
   }
   // R-B315-3：本人がやめると言い切った発話の「いや」は、直前の数値への訂正ではない。
   const retireDeclared=!!window.PitwallLocalIntentRouter?.isRetireDeclaration?.(text);
-  const disputeHit=(!retireDeclared && !_afterFinish && !(typeof _hypothetical!=='undefined'&&_hypothetical) && !historicalRecallTurn && cmBox && window.PitwallDisputeDetector)
+  // 317：車番を指定した他車の質問（「15番のラップタイム…遅いんじゃないかな？」）は、直前のLunaの発話への異議ではない。
+  const _carQuestion=!!(window.PitwallCarLookup&&window.PitwallCarLookup.parse(text,null));
+  const disputeHit=(!retireDeclared && !_carQuestion && !_afterFinish && !(typeof _hypothetical!=='undefined'&&_hypothetical) && !historicalRecallTurn && cmBox && window.PitwallDisputeDetector)
     ? window.PitwallDisputeDetector.detect(text,{
         lunaTurns:window.PitwallConversationMemoryBox.turnContext(cmBox,Date.now())
           .filter(t=>t.who==='luna'),
@@ -3244,6 +3247,7 @@ async function sendMsg(inputSource, entry){
     && localRouterAvailable && !(typeof effectiveRaceFormat==='function' && effectiveRaceFormat(lastTelemetry)?.corrected && !window.PitwallPitStrategyCompare.isRetrospectivePitQuestion(text) && /ピット|給油|燃料|残り.*周|あと.*周/.test(text)))
     ? window.PitwallLocalIntentRouter.route({
       text,driverIntent,
+      carLookup:{answer:(t,l)=>carLookup.answer(t,l,carLookupSnapshot())},
       lang:(sel==='Kanbe'||sel==='Oishi'||sel==='HajimeJP'||sel==='LunaJP')?'ja':'en',
       // ★P0-3修正（本セッションで新規発見）：Bridge の telemetry_live ペイロードには
       //   track/car_class/car_model が含まれない（session_info 経由でのみ届く）。
@@ -6881,6 +6885,12 @@ function buildCurrentRaceContext(){
 // U1：全車snapshotの受信（field-snapshot.js）。採用できたものだけ currentFieldSnapshot() が返す。
 const fieldSnapshotReceiver=PitwallFieldSnapshot.createReceiver();
 function currentFieldSnapshot(expect){return fieldSnapshotReceiver.current(expect);}
+// 317：車番指定の他車の質問（car-lookup.js）。採用済み・同race/session・新しい全車snapshotだけを渡す。
+const carLookup=PitwallCarLookup.create();
+function carLookupSnapshot(){
+  if(!lastTelemetry) return null;
+  return currentFieldSnapshot({race_instance_id:lastTelemetry.race_instance_id,session_num:lastTelemetry.session_num,max_age_s:8,now_s:Date.now()/1000});
+}
 function fieldSnapshotStats(){return fieldSnapshotReceiver.stats();}
 // ══ U2/U3：全車snapshotから「今／次周／燃料の限界」を毎Lap比較（undercut-forecast.js・決定論）══════════════
 //   後ろ2台が先に入る場合も試算し、給油後の共通地点でどちらが前に出そうかを返す。計算結果は STR-001 のパケットへ付き、
@@ -6958,6 +6968,7 @@ function maybeAnnounceRivalStopped(){
 }
 function undercutSkip(reason){undercutState.skips[reason]=(undercutState.skips[reason]||0)+1;return null;}
 function onFieldSnapshotAccepted(msg){
+  try{carLookup.update(msg);}catch(e){diagnosticLog('CAR_LOOKUP_ERROR',String(e&&e.message||e));}
   undercutTracker.update(msg);
   try{maybeAnnounceRivalStopped();}catch(e){diagnosticLog('PIT_RIVAL_UPDATE_ERROR',String(e&&e.message||e));}
   // 相手のピットIN/OUT・ピット状態の変化は、Lapの途中でも再計算する（2秒に1回まで）。毎標本は計算しない。
