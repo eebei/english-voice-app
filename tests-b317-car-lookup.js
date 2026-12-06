@@ -27,7 +27,7 @@ async function boot() {
   const h = H.boot({ chat: () => ({ text: 'LLM-REPLY。' }) });
   await h.sleep(300);
   h.enterRace({ race: RACE, track: 'Suzuka', car: 'Porsche 963', carClass: 'GTP' });
-  h.w.eval('globalThis.__said=[];const _am=addMsg;addMsg=function(r,t){if(r===\'ai\')__said.push(String(t));return _am.apply(this,arguments)}');
+  h.w.eval('globalThis.__said=[];globalThis.__usr=[];const _am=addMsg;addMsg=function(r,t){if(r===\'ai\')__said.push(String(t));if(r===\'user\')__usr.push(String(t));return _am.apply(this,arguments)}');
   await h.live({ type: 'telemetry_live', lap: 8, laps_total: 40, fuel: 40, session_type: 'Race', on_track: true, on_pit_road: false, position: 5, class_position: 3, gap_ahead: 2.1, gap_behind: 3.3 }, { race: RACE, driver: 7, session: 2, lap: 8, fuel: 40, frame: 101 });
   return h;
 }
@@ -208,6 +208,23 @@ const feed = async (h, cars, o) => { await h.bridge(snap(cars, o)); };
     }
     const ok = await ask(h, '15番の直近のラップタイムは？');
     ck('C15b 直近周の質問は従来どおり答える', /1:48\.2/.test(ok.text), ok);
+    h.dom.window.close();
+  }
+  // 16 クラス語の表記揺れ（Owner指定）：GDP／gdp／ジーディーピー→GTP。車両・接近の文脈だけ。原文は診断ログに残す。
+  {
+    const h = await boot();
+    await feed(h, [car(0, 7), car(3, 15, { lc: 7, ll: 108.234 })]);
+    for (const [say, wantGtp] of [['GDPが後ろから来てる', true], ['次のgdpが1.0秒の以内に入ってるよ', true], ['ジーディーピーが詰めてきてる', true], ['GTPが後ろから来てる', true], ['gtpが接近してる', true],
+      ['GDPが3年連続で成長した', false], ['gdpって何の略？', false], ['日本のGDPは円安で伸びた', false]]) {
+      await h.say(say); await h.sleep(60);
+      const u = JSON.parse(h.w.eval('JSON.stringify(__usr)')).pop() || '';
+      const ok = wantGtp ? /GTP/.test(u) && !/GDP|gdp|ジーディーピー/.test(u) : u === say;
+      ck('C16 クラス語の表記揺れ: ' + say + (wantGtp ? ' → GTPとして渡す' : ' → 変えない'), ok, { say, shown: JSON.parse(h.w.eval('JSON.stringify(__usr)')).pop() });
+    }
+    const diag = h.diag(/STT_CLASS_NORMALIZED/);
+    ck('C16b 原文は診断ログに残る（再現用）', diag.some(t => /GDP/.test(t) && /GTP/.test(t)) , diag);
+    const nonum = await ask(h, 'GTPの直近のラップは？');
+    ck('C16c クラス語だけで車が特定できない質問に、数値を作らない', !/\d:\d\d\.\d/.test(nonum.text), nonum);
     h.dom.window.close();
   }
   console.log(`\n${pass} passed / ${fail} failed`);

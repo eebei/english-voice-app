@@ -120,5 +120,15 @@
     }
     return { update, answer, _state: st };
   }
-  return { create, parse, fmtLap };
+  // 317（Owner指定）：走行中の車両・接近の会話で、Google STTが返す GDP／gdp／ジーディーピー は、正規名 GTP の表記揺れとして扱う。
+  //   車両・接近・クラスの話の手がかりが無い文（「GDPが成長した」など）は変えない。原文は呼び出し側が診断ログへ残す。
+  const VEHICLE_CUE = /後ろ|後方|前|来て|来る|来た|接近|詰め|近づ|抜|追|車|クラス|台|秒|以内|近い|速い|譲|ミラー|ライン|ピット|class|behind|ahead|\bcars?\b|\bgap\b|closing|faster/i;
+  const NOT_VEHICLE = /経済|国内総生産|成長率|景気|ドル|円安|円高|インフレ|economy|inflation/i;
+  function normalizeClassWords(raw) {
+    const text = String(raw == null ? '' : raw);
+    if (!VEHICLE_CUE.test(text) || NOT_VEHICLE.test(text)) return { text, changed: false };
+    const out = text.replace(/ジーディーピー|ジ[ーｰ]?ディ[ーｰ]?ピ[ーｰ]?/g, 'GTP').replace(/(?<![A-Za-z0-9])g[dt]p(?![A-Za-z0-9])/gi, 'GTP');
+    return { text: out, changed: out !== text };
+  }
+  return { create, parse, fmtLap, normalizeClassWords };
 });

@@ -3066,7 +3066,13 @@ async function sendMsg(inputSource, entry){
   const inp = document.getElementById('chat-input');
   // WO016: PTT/STT・待機入力は本文を明示的に渡す。編集中の入力欄を上書き/消去しない。
   const fromEditor = !(entry && typeof entry.text==='string');
-  const text = fromEditor ? inp.value.trim() : String(entry.text).trim();
+  const _rawInputText = fromEditor ? inp.value.trim() : String(entry.text).trim();
+  // 317：走行中の車両・接近の会話で、STTの GDP／ジーディーピー は正規名 GTP の表記揺れとして扱う（原文は診断ログに残す）。
+  let text = _rawInputText;
+  try{
+    const _cn=window.PitwallCarLookup&&window.PitwallCarLookup.normalizeClassWords?window.PitwallCarLookup.normalizeClassWords(_rawInputText):null;
+    if(_cn&&_cn.changed){ text=_cn.text.trim(); diagnosticLog('STT_CLASS_NORMALIZED',JSON.stringify({raw:_rawInputText,normalized:text})); }
+  }catch(_){}
   if(!text) return;
   // R-C313-5: 確定したDriver入力はローカル応答・ミュート・待機受付より前に旧回復を失効させる。
   // numberless答え直しはsendMsgを通らずcallAPIへ進むため、新Driverターンに数えない。
