@@ -200,7 +200,7 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
     h.ev("speak('停止車両。',{prio:0,kind:'x'})"); await h.sleep(100);
     await h.bridge(ev(1, 9, 5.8, 4)); await h.bridge(ev(2, 9, 2.9, 1)); await h.bridge(ev(2, 10, 2.8, 1)); await h.sleep(200);
     const q = json(h, 'speakQueue.map(x=>x.text)');
-    ck('R5 同じ車の3秒は待機中の6秒と入れ替わり、別の車の3秒も残る', q.length === 2 && q.some(t => /2\.9/.test(t)) && q.some(t => /2\.8/.test(t)) && !q.some(t => /5\.8/.test(t)), q);
+    ck('R5 同じ車の3秒は待機中の6秒と入れ替わり、別の車の3秒も残る', q.length === 2 && q.every(t => /後方3秒以内/.test(t) && !/\d\.\d/.test(t)), q);   // 317：小数の秒差は読まない。待機中の6秒（5.8）は残らず、同じ車は1回、別の車の3秒も残る
     ck('R5b 待ちすぎた秒数は再生前に捨てる', h.ev('speakQueue[0].precheck()') === true && h.ev('(()=>{const n=Date.now;Date.now=()=>n()+3500;const r=speakQueue[1].precheck();Date.now=n;return r})()') === false);
   }
   // R-316-6 訂正と指定の言い方
@@ -245,17 +245,18 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
     ck('R9 発話「' + say + '」→' + want, got === want, { got, sent, chats, watching });
   }
   // R-316R-2 長い返事の後ろで待った6秒コール
-  for (const [label, waitMs, closing, want, G = 3.6] of [['返事2秒・秒差が安定（5.8のまま）', 2000, true, 'number', 5.8], ['返事2秒・待機中に5.8→3.6秒へ変動（古い5.8秒は読まない）', 2000, true, 'late'], ['返事4秒・接近継続', 4000, true, 'late'], ['返事4秒・接近が消えた', 4000, false, 'silent'], ['返事4秒・別の車が接近', 4000, 'other', 'silent']]) {
+  for (const [label, waitMs, closing, want, G = 3.6] of [['返事2秒・秒差が安定（5.8のまま）', 2000, true, 'number', 5.8], ['返事2秒・待機中に5.8→3.6秒へ変動（古い5.8秒は読まない）', 2000, true, 'number'], ['返事4秒・接近継続', 4000, true, 'late'], ['返事4秒・接近が消えた', 4000, false, 'silent'], ['返事4秒・別の車が接近', 4000, 'other', 'silent']]) {
     const h = await boot({ audioPlay: () => Promise.resolve() });
     const s = h.raceSnap({ race: 'sub:m', driver: 7, session: 2, lap: 5, fuel: 30, frame: 101 });
     const tel = () => h.bridge({ type: 'telemetry_live', lap: 5, laps_total: 20, fuel: 30, session_type: 'Race', on_track: true, on_pit_road: false, faster_behind: closing ? [{ car_idx: closing === 'other' ? 10 : 9, class_name: 'GTP', gap_s: G, closing: true }] : [], race_instance_id: s.race_instance_id, session_num: 2, bridge_process_epoch: s.bridge_process_epoch, canonical_snapshot_id: s.snapshot_id, canonical_snapshot_sequence: 1, source_frame_sequence: 101 });
     await tel();
     h.ev("speak('今の燃料と残り周回の返事を長めに話しています。',{prio:2,kind:'reply'})"); await h.sleep(200);
-    await h.bridge({ type: 'radio', trigger: 'multiclass', stage: 1, class_name: 'GTP', delta: 5.8, count: 1, gap_source: 'sdk_est_time', target_car_idx: 9, target_car_number: '9', shape: 'single', clusters: [1], prio: 4, message: 'x' });
+    await h.bridge({ type: 'radio', trigger: 'multiclass', stage: 1, class_name: 'GTP', delta: 5.8, count: 1, gap_source: 'sdk_est_time', target_car_idx: 9, target_car_number: '9', shape: 'single', clusters: [1], prio: 4, approach_limit_s: 6, message: 'x' });
     await h.sleep(waitMs); await tel();
     for (let i = 0; i < 5; i++) { const a = h.state.audios[h.state.audios.length - 1]; if (a && a.finish) a.finish(); await h.sleep(400); await tel(); }
     const done = json(h, '__tr').filter(x => x[1] === 'spoken').map(x => x[0]).filter(t => /GTP/.test(t));
-    const ok = want === 'number' ? done.length === 1 && /5\.8/.test(done[0]) : want === 'late' ? done.length === 1 && /接近/.test(done[0]) && !/秒|5\.8/.test(done[0]) : done.length === 0;
+    const noDecimal = done.every(t => !/\d\.\d/.test(t));   // 317：小数の秒差は発話に出さない（Owner指定）
+    const ok = want === 'number' ? done.length === 1 && /後方6秒以内/.test(done[0]) && noDecimal : want === 'late' ? done.length === 1 && /後方(?:接近|6秒以内)/.test(done[0]) && noDecimal : done.length === 0;
     ck('R10 ' + label, ok, { done, tr: json(h, '__tr') });
   }
   console.log(`B316 repair: ${pass} passed, ${fail} failed`);

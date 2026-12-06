@@ -6551,8 +6551,11 @@ function oishiRadio(d, forSpeech=false){
       //     等間隔で来てる場合、"GTPが等間隔に7台くるぞ"」
       //   固まる=一度譲れば終わる / 分かれる=間に息継ぎ / 等間隔=長く付き合う。対処が変わる。
       const cls = d.class_name || '速いクラス';
-      if(d.delta == null) return `${cls}、後方から接近。`;
-      const sec = `${d.delta}秒後方`;
+      // 317（Owner指定）：GTP／P217の後方接近は小数の秒差を読まず、「後方6秒以内」「後方3秒以内」の二段階に固定する。
+      //   段階はBridgeが渡す approach_limit_s（無ければ stage：1=6秒、2=3秒）。圏内を言えない時は「後方接近」。
+      const _lim = Number.isFinite(Number(d.approach_limit_s)) ? Number(d.approach_limit_s) : (d.stage === 2 ? 3 : d.stage === 1 ? 6 : null);
+      if(_lim == null) return `${cls}、後方接近。`;
+      const sec = `後方${_lim}秒以内`;
       const cl  = Array.isArray(d.clusters) ? d.clusters : [];
       if(d.shape === 'train')  return `${cls}が等間隔で${d.count}台来ている。先頭${sec}。`;
       if(d.shape === 'pack')   return `${cls}${d.count}台、固まって${sec}。`;
@@ -7666,8 +7669,8 @@ function speakLateApproach(data,key,scope){
   };
   const within=isWithinLimit();
   const text=within
-    ? (ja?`${cls}、後方${limit}秒圏内。`:sel==='Matthias'?`${cls}, weniger als ${limit} Sekunden dahinter.`:`${cls}, within ${limit} seconds behind.`)
-    : (ja?`${cls}、後方から接近。`:sel==='Matthias'?`${cls} kommt von hinten.`:`${cls} closing from behind.`);
+    ? (ja?`${cls}、後方${limit}秒以内。`:sel==='Matthias'?`${cls}, weniger als ${limit} Sekunden dahinter.`:`${cls}, within ${limit} seconds behind.`)
+    : (ja?`${cls}、後方接近。`:sel==='Matthias'?`${cls} kommt von hinten.`:`${cls} closing from behind.`);
   const uid=nextUtteranceId();
   diagnosticLog('MULTICLASS_LATE_NOTICE',JSON.stringify({car_idx:data.target_car_idx,stage:data.stage??null}));
   speak(text,{displayEl:addMsg('ai',text,{uid}),utteranceId:uid,lang:ja?'ja':'en',prio:typeof data.prio==='number'?data.prio:SPEAK_PRIO.P4_INFO,
