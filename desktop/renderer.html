@@ -7583,6 +7583,15 @@ function injectRadio(data){
   }
   else if(sel==='Matthias') text=matthiasRadio(data)||data.message||'';
   else                   text=data.message||'';   // James/Luna/Hajime
+  // 317（Owner指定）：多クラスの後方接近は、英語・ドイツ語のキャラでも小数の秒差を読まず「within 6／3 seconds」の二段階に固定する（日本語は multiclass の文面と同じ方針）。
+  if(data.trigger==='multiclass'&&!(sel==='Kanbe'||sel==='Oishi'||sel==='HajimeJP'||sel==='LunaJP')){
+    const _cls=data.class_name||'faster class',_lim=Number.isFinite(Number(data.approach_limit_s))?Number(data.approach_limit_s):(data.stage===2?3:data.stage===1?6:null);
+    const _n=Number(data.count)>1?Number(data.count):0;
+    text=sel==='Matthias'
+      ? (_lim==null?`${_cls} kommt von hinten.`:`${_cls}${_n?`, ${_n} Autos`:''}, weniger als ${_lim} Sekunden dahinter.`)
+      : (_lim==null?`${_cls} closing from behind.`:`${_cls}${_n?`, ${_n} cars`:''}, within ${_lim} seconds behind.`);
+    spokenText=text;
+  }
   if(!text) return;
   // Radio receipts are historical delivery evidence; current facts come from canonical.
   if(['personal_best','first_lap','session_best'].includes(data.trigger) && data.time){
