@@ -2666,7 +2666,8 @@ def broadcast(event):
         return BROADCAST_DROPPED
     # ── 発話「間合い」ゲート ──
     try:
-        if (event.get('type') == 'radio' and (event.get('trigger') in GATEABLE_TRIGGERS or _is_gap_information(event))
+        # 上位クラス接近は6秒・3秒とも走行操作による保留の対象外。
+        if (event.get('type') == 'radio' and event.get('trigger') in GATEABLE_TRIGGERS
                 and not event.get('_admitted')
                 and _gate_active and not _gate_window_ok):
             event['_admitted'] = True
@@ -8869,6 +8870,7 @@ def poll_iracing():
                                 'stage': _stg, 'class_name': _cn,
                                 'delta': round(_near, 1) if _numeric else None, 'count': len(_gaps),
                                 'gap_source': _primary['source'],
+                                'approach_limit_s': (MC_IMMINENT_SEC if _stg == 2 else MC_PREPARE_SEC) if _numeric else None,
                                 'target_car_idx': _primary['car_idx'],
                                 'target_car_number': car_number_map.get(_primary['car_idx']),
                                 'pack_car_idxs': [row['car_idx'] for row in _candidates

@@ -286,7 +286,7 @@ function spawnServer(port, env) {
       ['-r', path.join(ROOT, 'tests-wo001-anthropic-stream-stub-preload.js'),
         '-r', path.join(__dirname, 'wo019_server_clock_preload.js'), path.join(ROOT, 'server.js')],
       { cwd: ROOT, env: { ...process.env, ...env, PORT: String(port), ANTHROPIC_API_KEY: 'sk-test-local-stub', DATABASE_URL: '', JWT_SECRET: '', STRIPE_SECRET_KEY: '', GOOGLE_API_KEY: '', GOOGLE_APPLICATION_CREDENTIALS: '' } });
-    // 起動に失敗した時は、理由が分かる stderr を再実行の前にファイルへ残す（自動の再試行はしない）。
+    // 起動に失敗した時は、理由が分かる stderr を試行ごとにファイルへ残す。
     let stderr = '', done = false;
     const fail = why => {
       if (done) return; done = true; clearTimeout(timer);
@@ -296,7 +296,11 @@ function spawnServer(port, env) {
       try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, why + ' port=' + port + '\n--- server stderr ---\n' + stderr); }
       catch (e) { saved = 'not saved: ' + e.message; }
       child.kill();
-      reject(new Error(why + ' port=' + port + ' stderr_log=' + saved + '\n' + stderr.slice(-1500)));
+      const error = new Error(why + ' port=' + port + ' stderr_log=' + saved + '\n' + stderr.slice(-1500));
+      // Nodeのlisten失敗と要求したportの一致を確認する。別の起動例外は再試行しない。
+      error.listenCollision = stderr.split('\n').some(line =>
+        /^Error: listen EADDRINUSE:/.test(line) && line.trimEnd().endsWith(':' + port));
+      reject(error);
     };
     const timer = setTimeout(() => fail('server.js did not start in time'), 15000);
     child.stdout.on('data', d => { consoleBuf.push('[server] ' + d); if (d.toString().includes('is running')) { done = true; clearTimeout(timer); resolve(child); } });
@@ -305,6 +309,24 @@ function spawnServer(port, env) {
     child.on('close', (code, signal) => fail('server.js exited early: code=' + code + ' signal=' + signal));
     child.on('error', e => fail('server.js could not be spawned: ' + e.message));
   });
+}
+
+async function spawnServerWithRetry(port, env) {
+  try {
+    return { child: await spawnServer(port, env), port };
+  } catch (error) {
+    if (!error.listenCollision) throw error;
+    process.stderr.write('[harness] EADDRINUSE on port ' + port + '; retrying once\n' + error.message + '\n');
+    const retryPort = await new Promise((resolve, reject) => {
+      const probe = require('net').createServer();
+      probe.once('error', reject);
+      probe.listen(0, () => {
+        const availablePort = probe.address().port;
+        probe.close(error => error ? reject(error) : resolve(availablePort));
+      });
+    });
+    return { child: await spawnServer(retryPort, env), port: retryPort };
+  }
 }
 
 // ── read-only observation helpers (never mutate product state) ─────────────────
@@ -333,7 +355,7 @@ function drainOutbound() { return outbound.splice(0, outbound.length); }
   const queueDir = process.argv[3];
   const captureFile = process.argv[4];
   if (!port || !queueDir || !captureFile) throw new Error('usage: wo019_desktop_runtime.js <port> <sdkQueueDir> <captureFile>');
-  const server = await spawnServer(port, { WO019_SDK_QUEUE_DIR: queueDir, WO014_SYSTEM_CAPTURE_FILE: captureFile });
+  const { child: server, port: listenPort } = await spawnServerWithRetry(port, { WO019_SDK_QUEUE_DIR: queueDir, WO014_SYSTEM_CAPTURE_FILE: captureFile });
   const respond = (id, payload) => process.stdout.write(JSON.stringify({ id, ...payload }) + '\n');
 
   async function handle(msg) {
@@ -345,7 +367,7 @@ function drainOutbound() { return outbound.splice(0, outbound.length); }
         store.set('pw_auth_user', JSON.stringify(msg.user));
         store.set('pw_auth_token', 'wo019-local-token');
         store.set('pw_ui_lang', 'ja');
-        const built = buildRuntime('http://127.0.0.1:' + port);
+        const built = buildRuntime('http://127.0.0.1:' + listenPort);
         const purpose=msg.purpose==='practice'?'practice':'race_weekend';
         ev('userName=' + JSON.stringify(msg.user.name) + ';selectEng("LunaJP");selectMode('+JSON.stringify(purpose)+');startSession();');
         await settle();

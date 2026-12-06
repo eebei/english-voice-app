@@ -41,7 +41,12 @@ class Delivery(unittest.TestCase):
  def test_failed_and_held_not_consumed_then_flush(self):
   b.connected_clients=set();self.assertEqual(b.broadcast(self.event()),b.BROADCAST_DROPPED);self.assertIsNone(b._gap_radio_budget.delivered_at)
   b.connected_clients={'test'};b._gate_active=True;b._gate_window_ok=False
-  self.assertEqual(b.broadcast(self.event()),b.BROADCAST_HELD);self.assertIsNone(b._gap_radio_budget.delivered_at)
+  scope = b._gap_live_context.copy()
+  self.addCleanup(b._gap_live_context.update, scope)
+  generation = b._update_gap_live_context(('r',1), self.now, 9, None, 5.6, None, 2, 0)
+  event = self.event('gap_trend')
+  event.update(context_generation=generation, direction='ahead', car_idx=9, gap_s=5.6)
+  self.assertEqual(b.broadcast(event),b.BROADCAST_HELD);self.assertIsNone(b._gap_radio_budget.delivered_at)
   self.now=101;b._gate_window_ok=True;b.flush_radio();self.assertEqual(b._gap_radio_budget.delivered_at,101);self.assertIsNone(b._gate_state['pending'])
  def test_real_director_priority_preserves_safety(self):
   self.patches[2].stop()
@@ -49,21 +54,23 @@ class Delivery(unittest.TestCase):
    for event,priority in [(self.event(),4),(self.event('gap_trend'),4),(self.event(stage=2),1),({'type':'radio','trigger':'side_by_side'},0)]:
     self.assertTrue(b.director_gate(event));self.assertEqual(event['prio'],priority)
   self.patches[2].start()
- def test_urgent_cancels_same_target_held_preparation(self):
+ def test_both_approach_stages_bypass_closed_window(self):
   b._gate_active=True;b._gate_window_ok=False
-  self.assertEqual(b.broadcast(self.event()),b.BROADCAST_HELD)
-  b._gate_active=False
-  self.assertEqual(b.broadcast(self.event(stage=2)),b.BROADCAST_DISPATCHED)
-  self.assertIsNone(b._gate_state['pending'])
-  self.assertIsNone(b._gap_radio_budget.delivered_at)
- def test_held_scope_target_expiry_fail_closed(self):
-  for mutate in ['scope','target','expired']:
-   b._gap_radio_budget.delivered_at=None;b._gate_active=True;b._gate_window_ok=False;self.now=100
-   self.assertEqual(b.broadcast(self.event()),b.BROADCAST_HELD)
-   if mutate=='scope':b._gap_radio_budget.ensure_scope(('new',2))
-   elif mutate=='target':b._mc_delivery_context.clear()
-   else:self.now=110
-   b._gate_window_ok=True;b.flush_radio();self.assertIsNone(b._gap_radio_budget.delivered_at)
-   b._gap_radio_budget.ensure_scope(('r',1,101,'epoch'));b._mc_delivery_context[('GTP',9)]={'gap':5.6,'approaching':True}
+  for stage in (1,2):
+   self.assertEqual(b.broadcast(self.event(stage=stage)),b.BROADCAST_DISPATCHED)
+   self.assertIsNone(b._gate_state['pending'])
+   self.assertEqual(b._mc_approach_latch.stages[('GTP',9)],stage)
+ def test_stale_preparation_does_not_bypass_freshness(self):
+  for invalid in ('scope','target','expired'):
+   with self.subTest(invalid=invalid):
+    self.now=100
+    b._gap_radio_budget.ensure_scope(('r',1,101,'epoch'))
+    b._mc_delivery_context[('GTP',9)]={'gap':5.6,'approaching':True}
+    event=self.event()
+    if invalid=='scope':b._gap_radio_budget.ensure_scope(('new',2))
+    elif invalid=='target':b._mc_delivery_context.clear()
+    else:self.now=110
+    self.assertEqual(b.broadcast(event),b.BROADCAST_DROPPED)
+    self.assertIsNone(b._gap_radio_budget.delivered_at)
 
 if __name__=='__main__':unittest.main()
