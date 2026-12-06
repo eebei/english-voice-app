@@ -245,17 +245,17 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
     ck('R9 発話「' + say + '」→' + want, got === want, { got, sent, chats, watching });
   }
   // R-316R-2 長い返事の後ろで待った6秒コール
-  for (const [label, waitMs, closing, want] of [['返事2秒', 2000, true, 'number'], ['返事4秒・接近継続', 4000, true, 'late'], ['返事4秒・接近が消えた', 4000, false, 'silent'], ['返事4秒・別の車が接近', 4000, 'other', 'silent']]) {
+  for (const [label, waitMs, closing, want, G = 3.6] of [['返事2秒・秒差が安定（5.8のまま）', 2000, true, 'number', 5.8], ['返事2秒・待機中に5.8→3.6秒へ変動（古い5.8秒は読まない）', 2000, true, 'late'], ['返事4秒・接近継続', 4000, true, 'late'], ['返事4秒・接近が消えた', 4000, false, 'silent'], ['返事4秒・別の車が接近', 4000, 'other', 'silent']]) {
     const h = await boot({ audioPlay: () => Promise.resolve() });
     const s = h.raceSnap({ race: 'sub:m', driver: 7, session: 2, lap: 5, fuel: 30, frame: 101 });
-    const tel = () => h.bridge({ type: 'telemetry_live', lap: 5, laps_total: 20, fuel: 30, session_type: 'Race', on_track: true, on_pit_road: false, faster_behind: closing ? [{ car_idx: closing === 'other' ? 10 : 9, class_name: 'GTP', gap_s: 3.6, closing: true }] : [], race_instance_id: s.race_instance_id, session_num: 2, bridge_process_epoch: s.bridge_process_epoch, canonical_snapshot_id: s.snapshot_id, canonical_snapshot_sequence: 1, source_frame_sequence: 101 });
+    const tel = () => h.bridge({ type: 'telemetry_live', lap: 5, laps_total: 20, fuel: 30, session_type: 'Race', on_track: true, on_pit_road: false, faster_behind: closing ? [{ car_idx: closing === 'other' ? 10 : 9, class_name: 'GTP', gap_s: G, closing: true }] : [], race_instance_id: s.race_instance_id, session_num: 2, bridge_process_epoch: s.bridge_process_epoch, canonical_snapshot_id: s.snapshot_id, canonical_snapshot_sequence: 1, source_frame_sequence: 101 });
     await tel();
     h.ev("speak('今の燃料と残り周回の返事を長めに話しています。',{prio:2,kind:'reply'})"); await h.sleep(200);
     await h.bridge({ type: 'radio', trigger: 'multiclass', stage: 1, class_name: 'GTP', delta: 5.8, count: 1, gap_source: 'sdk_est_time', target_car_idx: 9, target_car_number: '9', shape: 'single', clusters: [1], prio: 4, message: 'x' });
     await h.sleep(waitMs); await tel();
     for (let i = 0; i < 5; i++) { const a = h.state.audios[h.state.audios.length - 1]; if (a && a.finish) a.finish(); await h.sleep(400); await tel(); }
     const done = json(h, '__tr').filter(x => x[1] === 'spoken').map(x => x[0]).filter(t => /GTP/.test(t));
-    const ok = want === 'number' ? done.length === 1 && /5\.8/.test(done[0]) : want === 'late' ? done.length === 1 && /接近/.test(done[0]) && !/秒/.test(done[0]) : done.length === 0;
+    const ok = want === 'number' ? done.length === 1 && /5\.8/.test(done[0]) : want === 'late' ? done.length === 1 && /接近/.test(done[0]) && !/秒|5\.8/.test(done[0]) : done.length === 0;
     ck('R10 ' + label, ok, { done, tr: json(h, '__tr') });
   }
   console.log(`B316 repair: ${pass} passed, ${fail} failed`);
