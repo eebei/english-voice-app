@@ -1548,7 +1548,7 @@
   function route(input){
     // 317：車番を指定した他車の直近周・平均・クラス順位は、全車snapshot由来の値だけで答える（自車の値や別車の値に取り違えない）。
     if(input&&input.carLookup&&typeof input.carLookup.answer==='function'){
-      const car=input.carLookup.answer(String(input.text||''),input.lang==='en'?'en':'ja');
+      let car=null;try{car=input.carLookup.answer(String(input.text||''),input.lang==='en'?'en':'ja');}catch(_){car=null;}
       if(car&&car.handled&&car.reply)return answer(car.intent||'car_lookup',car.reply,null);
     }
     const out=routeLegacy(input);

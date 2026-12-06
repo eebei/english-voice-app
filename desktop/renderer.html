@@ -3193,7 +3193,7 @@ async function sendMsg(inputSource, entry){
   // R-B315-3：本人がやめると言い切った発話の「いや」は、直前の数値への訂正ではない。
   const retireDeclared=!!window.PitwallLocalIntentRouter?.isRetireDeclaration?.(text);
   // 317：車番を指定した他車の質問（「15番のラップタイム…遅いんじゃないかな？」）は、直前のLunaの発話への異議ではない。
-  const _carQuestion=!!(window.PitwallCarLookup&&window.PitwallCarLookup.parse(text,null));
+  let _carQuestion=false;try{_carQuestion=!!(window.PitwallCarLookup&&window.PitwallCarLookup.parse(text,null));}catch(_){}
   const disputeHit=(!retireDeclared && !_carQuestion && !_afterFinish && !(typeof _hypothetical!=='undefined'&&_hypothetical) && !historicalRecallTurn && cmBox && window.PitwallDisputeDetector)
     ? window.PitwallDisputeDetector.detect(text,{
         lunaTurns:window.PitwallConversationMemoryBox.turnContext(cmBox,Date.now())
@@ -3247,7 +3247,7 @@ async function sendMsg(inputSource, entry){
     && localRouterAvailable && !(typeof effectiveRaceFormat==='function' && effectiveRaceFormat(lastTelemetry)?.corrected && !window.PitwallPitStrategyCompare.isRetrospectivePitQuestion(text) && /ピット|給油|燃料|残り.*周|あと.*周/.test(text)))
     ? window.PitwallLocalIntentRouter.route({
       text,driverIntent,
-      carLookup:{answer:(t,l)=>carLookup.answer(t,l,carLookupSnapshot())},
+      carLookup:{answer:(t,l)=>{try{return carLookup.answer(t,l,carLookupSnapshot());}catch(_){return {handled:false};}}},   // 宣言前・例外でも会話全体を止めない
       lang:(sel==='Kanbe'||sel==='Oishi'||sel==='HajimeJP'||sel==='LunaJP')?'ja':'en',
       // ★P0-3修正（本セッションで新規発見）：Bridge の telemetry_live ペイロードには
       //   track/car_class/car_model が含まれない（session_info 経由でのみ届く）。
