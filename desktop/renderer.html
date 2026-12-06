@@ -5237,7 +5237,7 @@ function speak(text, opts){
                 compose:(typeof o.compose==='function')?o.compose:null,
                 reflexAudio:o.reflexAudio===true,observedAtMs:Number.isFinite(o.observedAtMs)?o.observedAtMs:null,
                 costId:(typeof costReplyId==='function'?costReplyId(kind):null),
-                immediate:(prio<=SPEAK_PRIO.P1_HAZARD || IMMEDIATE_PIT_KINDS.has(kind))};
+                immediate:(prio<=SPEAK_PRIO.P1_HAZARD || kind==='multiclass' || IMMEDIATE_PIT_KINDS.has(kind))};
   // ★9/14：same_topic判定の配送確認先を追跡する唯一の場所。callAPI() は
   //   このreplyの最後の文を積んだ直後に同期的に読む（間にawaitが無いので
   //   他のspeak()呼出に割り込まれない）。
@@ -6551,7 +6551,8 @@ function oishiRadio(d, forSpeech=false){
       //     等間隔で来てる場合、"GTPが等間隔に7台くるぞ"」
       //   固まる=一度譲れば終わる / 分かれる=間に息継ぎ / 等間隔=長く付き合う。対処が変わる。
       const cls = d.class_name || '速いクラス';
-      const sec = (d.delta != null) ? `${d.delta}秒後方` : '後方';
+      if(d.delta == null) return `${cls}、後方から接近。`;
+      const sec = `${d.delta}秒後方`;
       const cl  = Array.isArray(d.clusters) ? d.clusters : [];
       if(d.shape === 'train')  return `${cls}が等間隔で${d.count}台来ている。先頭${sec}。`;
       if(d.shape === 'pack')   return `${cls}${d.count}台、固まって${sec}。`;
@@ -7632,31 +7633,45 @@ function injectRadio(data){
 }
 const MULTICLASS_CALL_MAX_WAIT_MS=3000;
 // 同じ車の接近が今も続いているか（Bridgeの毎frame観測）。
-function multiclassStillClosing(data){
-  if(!lastTelemetry||Date.now()-Number(lastTelemetryAt||0)>3000) return false;
-  return (Array.isArray(lastTelemetry.faster_behind)?lastTelemetry.faster_behind:[]).some(c=>c&&c.car_idx===data.target_car_idx&&c.class_name===data.class_name&&c.closing===true&&!(c.gap_s>8));
+function multiclassClosingTarget(data){
+  if(!lastTelemetry||Date.now()-Number(lastTelemetryAt||0)>3000) return null;
+  return (Array.isArray(lastTelemetry.faster_behind)?lastTelemetry.faster_behind:[]).find(c=>c&&c.car_idx===data.target_car_idx&&c.class_name===data.class_name&&c.closing===true&&!(c.gap_s>8));
 }
 // 秒数つきの接近コールは待ちすぎたら言わない。接近が続いていれば、秒数なしの短い通知に言い直す。
 function multiclassFreshness(data,key,at,scope){
+  const telemetryAtReceipt=lastTelemetry;
   let replaced=false;
   return ()=>{
     const now=Date.now();
-    if(currentDriverInputScopeKey()!==scope) return false;
-    if(now-at<=MULTICLASS_CALL_MAX_WAIT_MS) return true;
+    if(currentDriverInputScopeKey()!==scope||!iracingLive||!bridgeConnected) return false;
+    const target=multiclassClosingTarget(data);
+    const newerObservation=lastTelemetry!==telemetryAtReceipt&&Array.isArray(lastTelemetry?.faster_behind);
+    if(newerObservation&&!target) return false;
+    const gapChanged=newerObservation&&Number.isFinite(data.delta)
+      &&(!Number.isFinite(target.gap_s)||Math.abs(target.gap_s-data.delta)>1);
+    if(now-at<=MULTICLASS_CALL_MAX_WAIT_MS&&!gapChanged) return true;
     if(!replaced){replaced=true;setTimeout(()=>speakLateApproach(data,key,scope),0);}
     return false;
   };
 }
 function speakLateApproach(data,key,scope){
-  const stillRelevant=()=>currentDriverInputScopeKey()===scope&&iracingLive&&bridgeConnected&&multiclassStillClosing(data);
+  const stillRelevant=()=>currentDriverInputScopeKey()===scope&&iracingLive&&bridgeConnected&&!!multiclassClosingTarget(data);
   if(!stillRelevant()||currentSpeakItem?.supersedeKey===key||speakQueue.some(q=>q.supersedeKey===key)) return;
   const ja=(sel==='Kanbe'||sel==='Oishi'||sel==='HajimeJP'||sel==='LunaJP');
   const cls=data.class_name||(ja?'速いクラス':'faster class');
-  const text=ja?`${cls}、後方から接近。`:sel==='Matthias'?`${cls} kommt von hinten.`:`${cls} closing from behind.`;
+  const limit=data.approach_limit_s;
+  const isWithinLimit=()=>{
+    const target=multiclassClosingTarget(data);
+    return Number.isFinite(limit)&&Number.isFinite(target?.gap_s)&&target.gap_s<=limit;
+  };
+  const within=isWithinLimit();
+  const text=within
+    ? (ja?`${cls}、後方${limit}秒圏内。`:sel==='Matthias'?`${cls}, weniger als ${limit} Sekunden dahinter.`:`${cls}, within ${limit} seconds behind.`)
+    : (ja?`${cls}、後方から接近。`:sel==='Matthias'?`${cls} kommt von hinten.`:`${cls} closing from behind.`);
   const uid=nextUtteranceId();
   diagnosticLog('MULTICLASS_LATE_NOTICE',JSON.stringify({car_idx:data.target_car_idx,stage:data.stage??null}));
   speak(text,{displayEl:addMsg('ai',text,{uid}),utteranceId:uid,lang:ja?'ja':'en',prio:typeof data.prio==='number'?data.prio:SPEAK_PRIO.P4_INFO,
-    kind:'multiclass',dedupeKey:key+'|late',supersedeKey:key,precheck:stillRelevant});
+    kind:'multiclass',dedupeKey:key+'|late',supersedeKey:key,precheck:()=>stillRelevant()&&(!within||isWithinLimit())});
 }
 
 function buildActiveRaceFactsNote(isJP){
