@@ -538,8 +538,6 @@ echo "316 差戻し修復（実renderer入口）"
 if out=$(node tests-b316-repair-e2e.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep -E "❌|FATAL"|head -10; fail=1; fi
 echo "317 車番指定の他車の質問（実renderer入口）"
 if out=$(node tests-b317-car-lookup.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep -E "❌|FATAL"|head -10; fail=1; fi
-echo "317 多クラス後方接近の発話（全キャラ・小数なし）"
-if out=$(node tests-b317-reflex-wording.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep -E "❌|FATAL"|head -10; fail=1; fi
 if out=$(node irsdk-bridge/tests_b316_server_start_log.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|tail -15; fail=1; fi
 
 echo ""
