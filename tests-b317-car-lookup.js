@@ -198,6 +198,18 @@ const feed = async (h, cars, o) => { await h.bridge(snap(cars, o)); };
     }
     h.dom.window.close();
   }
+  // 15 質問と違う量を答えない（独立検査 R-1／R-2）：タイム差・ベスト・ファステスト・予選・ラップ数は車番問い合わせにしない
+  {
+    const h = await boot();
+    await feed(h, [car(0, 7), car(3, 15, { lc: 7, ll: 108.234 })]);
+    for (const t of ['15番とのタイム差は？', '15番にどれくらいタイム差ある？', '15番のベストラップは？', '15番のファステストタイムは？', '15番の予選タイムは？', '15番のラップ数は？', '15番のギャップは？', '15番のベストタイムとの差は？']) {
+      const r = await ask(h, t);
+      ck('C15 別の量の質問を車番問い合わせにしない: ' + t, !/15番の直近|15番の平均|15番はクラス/.test(r.text), r);
+    }
+    const ok = await ask(h, '15番の直近のラップタイムは？');
+    ck('C15b 直近周の質問は従来どおり答える', /1:48\.2/.test(ok.text), ok);
+    h.dom.window.close();
+  }
   console.log(`\n${pass} passed / ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(2); });

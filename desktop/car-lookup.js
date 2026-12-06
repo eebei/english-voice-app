@@ -24,6 +24,8 @@
     if (/もし|仮に|たとえ|万が一/.test(text)) return null;
     // 本物の異議・訂正（「15番のあのラップ、さっきの違うよ」）は問い合わせにせず、従来の異議の経路へ
     if (/違う|ちがう|違って|間違|まちがい|おかしい|嘘|うそ|訂正|取り消|取消/.test(text)) return null;
+    // 直近周・平均・クラス順位以外の量（ベスト／ファステスト／予選／ラップ数／差）は答えられないので、問い合わせにしない（従来の経路へ）
+    if (/ベスト|ファステスト|最速|自己ベ|予選|ラップ数|周回数|何周|周数|差|ギャップ|gap|best|fastest|qualif|delta|diff/i.test(text)) return null;
     let topic = null;
     if (/平均|アベレージ|average/i.test(text)) topic = 'avg';
     else if (/クラス.{0,4}(?:何位|順位|ポジション)|何位|順位|ポジション|何番手|何番(?!目|号)|position/i.test(text)) topic = 'class_pos';
