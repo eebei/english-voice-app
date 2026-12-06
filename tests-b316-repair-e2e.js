@@ -40,9 +40,9 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
     ck('R2 判定した車の現在の相対秒差だけを取る（向きが合わない・見えない時は無し）',
       h.ev(`judgeTargetGap({kind:'catchup',target_car_idx:7},${live})`) === 6.8 && h.ev(`judgeTargetGap({kind:'defend',target_car_idx:7},${live})`) === null
       && h.ev(`judgeTargetGap({kind:'battle',target_car_idx:99},${live})`) === null && h.ev(`judgeTargetGap({kind:'best_lap'},${live})`) === undefined);
-    ck('R2b 車間らしい数を含む句は除き、車番・周あたり・ラップタイムは残す',
+    ck('R2b 車間らしい数を含む句は除き、車番・周あたりは残す',
       h.ev("judgeProseWithoutGap('前の車、3.2。').text") === '' && h.ev("judgeProseWithoutGap('前の車、6.8秒。詰まってる。',6.8).text") === '詰まってる。'
-      && h.ev("['後ろの32号車、記録が荒い。','周0.4秒詰めてる。','さっきの1分48秒2、いいペース。','焦らず一気に行こう。','SR1.8の相手だ。'].every(t=>!judgeProseWithoutGap(t).removed)"));
+      && h.ev("['後ろの32号車、記録が荒い。','周0.4秒詰めてる。','焦らず一気に行こう。','SR1.8の相手だ。'].every(t=>!judgeProseWithoutGap(t).removed)"));
     const rc = { auxiliary_observations: { gap_ahead: 0.9, gap_behind: 12.4 }, current_facts: { available: false }, freshness: { available: false }, active_plan: { available: false }, calculation_references: { available: false } };
     const line = (kind, extra) => { const t = buildSystem({ character: 'LunaJP', mode: 'race', telemetry: 'live', judgeCall: Object.assign({ kind, gap: 6.8, stage: 2 }, extra), raceContext: rc, raceContextModern: true, liveData: { session_type: 'Race' }, sessionType: 'Race' }); const s = typeof t === 'string' ? t : JSON.stringify(t); const i = s.indexOf('レースイベント（内部'); return s.slice(i, i + 550); };
     ck('R2c 追走／防御のpromptは相手本人の秒差を使い、別の車のauxを使わない', /ギャップ6\.8秒[\s\S]*君は車間の数を言わない[\s\S]*周あたりの詰まりやラップタイム/.test(line('catchup', { target_gap_s: 6.8 })) && /ギャップ6\.8秒/.test(line('defend', { target_gap_s: 6.8 })) && /接近中/.test(line('defend', { target_gap_s: null })), line('catchup', { target_gap_s: 6.8 }));
@@ -87,7 +87,7 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
     ck('R2d judge_callの実入口：' + label, body && body.judgeCall.target_gap_s === gap && said.startsWith(head) && (changed ? !h.ev(`judgeHasGapNumber(${JSON.stringify(said.slice(head.length))})`) : want && said === head + luna), { sent: body && body.judgeCall, said });
   }
   // 316追加：車間はアプリが再生直前の値で読み、Lunaの数は出さない（実renderer入口→TTS要求）
-  const gapRun = async (reply, { kind = 'catchup', rel = -6.8, later, number = '12', behindFlag, wait = 700, character = 'LunaJP', hold, tts } = {}) => {
+  const gapRun = async (reply, { kind = 'catchup', rel = -6.8, later, number = '12', behindFlag, wait = 700, character = 'LunaJP', hold, tts, extra } = {}) => {
     let h;
     h = await boot({ tts: tts ? async (url, init, state, resp) => { await tts(h, send); return resp(200, { 'content-type': 'application/json' }, JSON.stringify({ audioContent: 'AAAA' })); } : undefined, chat: async () => { if (later) await later(h, send); return { text: JSON.stringify({ content: [{ type: 'text', text: reply }] }) }; } });
     h.set('sel', character);
@@ -96,7 +96,7 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
     await send([{ car_idx: 7, car_number: number, gap_s: rel, rel_gap_s: rel }]);
     h.ev('__sp.length=0');
     if (hold) h.ev('isSpeaking=true');
-    await h.bridge({ type: 'judge_call', kind, stage: 2, gap: Math.abs(rel), behind: behindFlag, reason: 'SR1.8', target_car_idx: 7, car_number: '12', confident: true, message: 'x' });
+    await h.bridge({ type: 'judge_call', kind, stage: 2, gap: Math.abs(rel), behind: behindFlag, reason: 'SR1.8', target_car_idx: 7, car_number: '12', confident: true, message: 'x', ...extra });
     await h.sleep(wait);
     if (hold) { await hold(h, send); h.ev('isSpeaking=false;draining=false;drainQueue()'); await h.sleep(wait); }
     return { h, said: json(h, '__sp').join(' | ') };
@@ -111,7 +111,7 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
     ['値の違う読み上げが前提なら助言も読まない', 'SAY: 前の車まで1秒。仕掛けろ。', {}, '前6.8秒。詰まってきてる。'],
     ...['Go for it. At 1 second, not now.', 'Attack. 1 second is the trigger.', '仕掛けろ。1秒がスイッチだ。', '行け。1秒の話だ、今じゃない。', '仕掛けていい。目印は1秒、まだ先。', '目標は1秒差。仕掛けるのはそこから。', '前の車、6.8秒。切ったら仕掛けろ。']
       .map(t => ['読み上げ以外の数があればLunaの文は読まない：' + t, 'SAY: ' + t, { character: /[ぁ-んァ-ヶ一-龠]/.test(t) ? 'LunaJP' : 'Luna' }, /[ぁ-んァ-ヶ一-龠]/.test(t) ? '前6.8秒。詰まってきてる。' : "6.8 seconds ahead. You're closing in."]),
-    ...['あと10分、集中していこう。', '5分耐えれば終わりよ。', 'Ten minutes to go, hold your line.', 'Hold your line, five minutes left.']
+    ...['あと10分、集中していこう。', 'Ten minutes to go, hold your line.']
       .map(t => ['残り時間の分は助言のまま：' + t, 'SAY: ' + t, { character: /[ぁ-んァ-ヶ一-龠]/.test(t) ? 'LunaJP' : 'Luna' }, (/[ぁ-んァ-ヶ一-龠]/.test(t) ? '前6.8秒。' : '6.8 seconds ahead. ') + t]),
     ['条件つきの指示は文ごと除く', 'SAY: 仕掛けろ、1秒切ったら。', {}, '前6.8秒。詰まってきてる。'],
     ['後方', 'SAY: 後ろ、6.8。ラインを守ろう。', { kind: 'defend', rel: 6.8 }, '後ろ6.8秒。ラインを守ろう。'],
@@ -133,8 +133,18 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
     ...['車間は今3分', '差は今3分', '車間、3分', '前との差、3分', '前の車は今3分', '車間は3分半。', '車間は今三分。', '今3分。仕掛けろ。', '前と3分。', '前あと3分。', '差は残り3分。', '前まであと3分。', 'He is a minute and a half ahead.', 'The gap is half a minute.',
       '次の車まであと3分', 'あの車まであと3分、いける', 'ターゲットまであと3分', 'ライバルとは残り3分', '前は残り3分', '後ろの車は残り3分', '車間は、残り3分', '3番手の車まであと3分', '車はあと3分', 'リーダーまで残り3分', 'トップは残り3分', '佐藤まで残り3分', 'Three more minutes to the car ahead', 'Noch drei Minuten bis zum Vordermann', 'Car ahead, three more minutes.', 'Three minutes left to the leader.', 'Three more minutes to P2.', 'Car ahead, three minutes', "He's three minutes up the road", "He's a minute up the road.", 'Gap, 3 minutes. Attack.', 'Abstand drei Minuten.', '差は残り3秒。', 'Three minutes. Go.']
       .map(t => ['分単位の車間は読まない：' + t, 'SAY: ' + t, { character: /[ぁ-んァ-ヶ一-龠]/.test(t) ? 'LunaJP' : /Abstand|Noch/.test(t) ? 'Matthias' : 'Luna' }, /[ぁ-んァ-ヶ一-龠]/.test(t) ? '前6.8秒。詰まってきてる。' : /Abstand|Noch/.test(t) ? 'Vorne 6,8 Sekunden. Du kommst näher.' : "6.8 seconds ahead. You're closing in."]),
-    ...['残り10分、前を追おう。', '差はいい感じ、残り5分。', '終わりまであと3分。', 'ゴールまで残り5分、集中。', 'ラスト5分、集中していこう。', '最後の5分、丁寧に。', 'フィニッシュまで残り5分、集中。', 'レース残り5分。', '残り時間3分。', 'Die letzten fünf Minuten, volle Konzentration.', 'Push for the last five minutes.', 'Car behind, ten minutes to go.', 'Give it a minute.', 'Noch fünf Minuten, bleib dran.', '5 more minutes, stay tidy.']
-      .map(t => ['時間の分は助言のまま：' + t, 'SAY: ' + t, { character: /[ぁ-んァ-ヶ一-龠]/.test(t) ? 'LunaJP' : /Noch|letzten/.test(t) ? 'Matthias' : 'Luna' }, (/[ぁ-んァ-ヶ一-龠]/.test(t) ? '前6.8秒。' : /Noch|letzten/.test(t) ? 'Vorne 6,8 Sekunden. ' : '6.8 seconds ahead. ') + t]),
+    // 分を含む返答は、全体が残り時間通知の許可形の時だけ読む（下の2つの表が許可形の例と落とす例）
+    ...['残り5分。', '残り時間3分。', '残り時間はあと5分。', 'あと3分。', 'レース残り5分。', 'ゴールまで残り5分、集中。', 'フィニッシュまで残り5分、集中。', '終わりまであと3分。', 'ラスト5分、集中していこう。', '最後の5分、丁寧に。', '残り十分、落ち着いて。', '残り5分。集中していこう。', '残り５分、焦るな。',
+      'Five minutes left.', '3 minutes left.', '5 more minutes, stay tidy.', 'One minute to go, stay focused.', 'Last five minutes, keep it clean.', 'Time remaining: 10 minutes.',
+      'Noch fünf Minuten.', 'Noch fünf Minuten, bleib dran.', 'Die letzten fünf Minuten, volle Konzentration.', 'Zehn Minuten noch.']
+      .map(t => { const de = /Noch|noch|letzten/.test(t), ja = /[ぁ-んァ-ヶ一-龠]/.test(t); return ['許可形の残り時間は読む：' + t, 'SAY: ' + t, { character: ja ? 'LunaJP' : de ? 'Matthias' : 'Luna' }, (ja ? '前6.8秒。' : de ? 'Vorne 6,8 Sekunden. ' : '6.8 seconds ahead. ') + t]; }),
+    ...['車間なら、あと3分', '差はね、残り3分', '相手は最後の3分', 'He is another three minutes', 'Der Vordermann ist noch drei Minuten weg',
+      '残り5分。車間なら詰まる', '残り5分になったら仕掛けろ', 'あと10分、前の車を追おう', '車間は、あと3分。', '前の車。残り3分。', '残り3分。前の車。', '残り3分、いける。', '残り3分なら仕掛けろ', '残り3分？', 'あと3分で追いつく', '前まで数分。', '何分も離れてる。', '車間は3分48秒。', '車間は3分4秒だ。', '前は三分半。', '差はあと十分。', 'さんぷん差。', 'さっきの1分48秒2、いいペース。', '5分耐えれば終わりよ。', '残り10分、前を追おう。', '差はいい感じ、残り5分。',
+      'Five minutes left, then attack', 'Gap is a few minutes.', 'Three min to him.', 'Gap 3:00.', 'Hold your line, five minutes left.', 'Car behind, ten minutes to go.', 'Push for the last five minutes.', 'Give it a minute.', 'Five minutes left. Car ahead.',
+      'Noch drei Minuten, dann Angriff.', 'Er ist noch drei Minuten weg.', 'Abstand: noch drei Minuten.', 'Dreiminutenabstand.']
+      .map(t => { const de = /Noch|noch|Abstand|minuten/.test(t), ja = /[ぁ-んァ-ヶ一-龠]/.test(t); return ['許可形でない分の返答は読まない：' + t, 'SAY: ' + t, { character: ja ? 'LunaJP' : de ? 'Matthias' : 'Luna' }, ja ? '前6.8秒。詰まってきてる。' : de ? 'Vorne 6,8 Sekunden. Du kommst näher.' : "6.8 seconds ahead. You're closing in."]; }),
+    ...['自分の走りに集中。', '十分いける。', 'もう十分、落ち着いて。', '車間は十分、焦るな。', '気分よくいこう。', '勝負は五分五分、丁寧に。', '半分は来た、焦るな。', 'Mind the exit.', 'Minimum risk here.']
+      .map(t => { const ja = /[ぁ-んァ-ヶ一-龠]/.test(t); return ['分でない数なし助言は残る：' + t, 'SAY: ' + t, { character: ja ? 'LunaJP' : 'Luna' }, (ja ? '前6.8秒。' : '6.8 seconds ahead. ') + t]; }),
     ['分の車間と別の文', 'SAY: 車間は3分。いける。', {}, '前6.8秒。詰まってきてる。'],
   ]) {
     const r = await gapRun(reply, opts);
@@ -143,8 +153,8 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
   }
   {
     const h = await boot();
-    const leak = ['前の車、3.2。', '前まで半秒。', '差は二。', 'コンマ8。', '前まで八秒台。', 'The car 3 seconds behind.', 'The car three seconds behind.', 'half a second', 'a quarter of a second', 'two tenths', 'gap one', 'anderthalb Sekunden', 'dreikommazwei', 'eine halbe Sekunde', 'Runde 3 Sekunden', '車間3分の1秒', '3.2周', 'car 3.2', '前の車まで三てん二。', '車間は3分。', '車間は三分。', 'gap is three minutes', '前まであと3分。', '差は3分。', 'a couple of seconds'];
-    const keep = ['後ろの32号車、記録が荒い。', '残り3周。', '残り10分。', '残り時間はあと5分。', '3 minutes left.', 'あと10分、集中していこう。', '5分耐えれば終わりよ。', 'Ten minutes to go, hold your line.', 'Hold your line, five minutes left.', '終わりまであと3分。', 'もう十分、差は十分。', '周0.4秒詰めてる。', 'さっきの1分48秒2、いいペース。', '焦らず一気に行こう。', 'もう十分、落ち着いて。', 'Gaining 0.3 seconds a lap, nice one.', 'Watch turn 1.', 'SR1.8の相手だ。'];
+    const leak = ['前の車、3.2。', '前まで半秒。', '差は二。', 'コンマ8。', '前まで八秒台。', 'The car 3 seconds behind.', 'The car three seconds behind.', 'half a second', 'a quarter of a second', 'two tenths', 'gap one', 'anderthalb Sekunden', 'dreikommazwei', 'eine halbe Sekunde', 'Runde 3 Sekunden', '車間3分の1秒', '3.2周', 'car 3.2', '前の車まで三てん二。', '車間は3分。', '車間は三分。', 'gap is three minutes', '車間なら、あと3分', '5分耐えれば終わりよ。', 'Hold your line, five minutes left.', 'さっきの1分48秒2、いいペース。', '車間は3分48秒。', '前まであと3分。', '差は3分。', 'a couple of seconds'];
+    const keep = ['後ろの32号車、記録が荒い。', '残り3周。', '残り10分。', '残り時間はあと5分。', '3 minutes left.', 'あと10分、集中していこう。', 'Ten minutes to go, hold your line.', '終わりまであと3分。', 'もう十分、差は十分。', '周0.4秒詰めてる。', '焦らず一気に行こう。', 'もう十分、落ち着いて。', 'Gaining 0.3 seconds a lap, nice one.', 'Watch turn 1.', 'SR1.8の相手だ。'];
     const bad = [...leak.filter(t => !h.ev(`judgeHasGapNumber(${JSON.stringify(t)})`)), ...keep.filter(t => h.ev(`judgeHasGapNumber(${JSON.stringify(t)})`))];
     ck('C4 車間らしい数の判定表（漏れと誤除去）', bad.length === 0, bad);
   }
@@ -158,6 +168,10 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
     r = await gapRun('SAY: 前の車、3.2、詰まってる。', { tts: async (h, send) => send(car(-12)) });
     const done = json(r.h, '__tr');
     ck('R12c 音声取得中に値が大きく変われば、古い車間は再生しない', done.some(x => x[1] === 'dropped') && !done.some(x => x[1] === 'spoken'), done);
+  }
+  {
+    const r = await gapRun('SAY: ベスト更新、1分48秒2。', { kind: 'best_lap', extra: { best_kind: 'session', time: 108.2 } });
+    ck('R11d 車間を持たないjudge種類の分は変えない', /1分48/.test(r.said) && !/前6\.8秒/.test(r.said), r.said);
   }
   {
     const r = await gapRun('NO_CALL', {});
