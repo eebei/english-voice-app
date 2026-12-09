@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build 316 GAP：10/7/3秒、GTP 6/2秒、秒数は相対秒差だけ、6秒コールは共通60秒枠で落とさない。外部通信0。"""
+"""Build 316 GAP：10/7/3秒、GTP 6/3秒、秒数は相対秒差だけ、6秒コールは共通60秒枠で落とさない。外部通信0。"""
 import os
 import sys
 import unittest
@@ -19,21 +19,21 @@ class Stages(unittest.TestCase):
     def test_same_class_keeps_10_7_3_and_has_no_1_5_stage(self):
         self.assertEqual([b._catchup_stage_of(g) for g in (10.1, 10.0, 7.0, 3.0, 1.5, 0.4)], [0, 1, 2, 3, 3, 3])
 
-    def test_faster_class_is_fixed_at_6_and_2(self):
-        self.assertEqual((b.MC_PREPARE_SEC, b.MC_IMMINENT_SEC), (6.0, 2.0))
+    def test_faster_class_is_fixed_at_6_and_3(self):
+        self.assertEqual((b.MC_PREPARE_SEC, b.MC_IMMINENT_SEC), (6.0, 3.0))
         self.assertIsNone(b._multiclass_due('GTP', [row(1, 6.1)], {}))
         self.assertEqual(b._multiclass_due('GTP', [row(1, 6.0)], {})[1], 1)
-        self.assertEqual(b._multiclass_due('GTP', [row(1, 2.1)], {})[1], 1)
-        self.assertEqual(b._multiclass_due('GTP', [row(1, 2.0)], {})[1], 2)
+        self.assertEqual(b._multiclass_due('GTP', [row(1, 3.1)], {})[1], 1)
+        self.assertEqual(b._multiclass_due('GTP', [row(1, 3.0)], {})[1], 2)
 
-    def test_a_fast_approach_that_jumps_to_2_goes_straight_to_stage_2(self):
-        self.assertEqual(b._multiclass_due('GTP', [row(1, 1.4)], {})[1], 2)
+    def test_a_fast_approach_that_jumps_to_3_goes_straight_to_stage_2(self):
+        self.assertEqual(b._multiclass_due('GTP', [row(1, 2.4)], {})[1], 2)
 
     def test_a_reported_front_car_does_not_hide_the_next_car(self):
         due = b._multiclass_due('GTP', [row(1, 2.0, eta=1.0), row(2, 5.5, eta=9.0)], {('GTP', 1): 2})
         self.assertEqual((due[0]['car_idx'], due[1]), (2, 1))
 
-    def test_a_distance_estimate_never_decides_the_2_second_stage(self):
+    def test_a_distance_estimate_never_decides_the_3_second_stage(self):
         self.assertEqual(b._multiclass_due('GTP', [row(1, 2.0, 'distance_estimate')], {})[1], 1)
         self.assertIsNone(b._multiclass_due('GTP', [row(1, 2.0, 'distance_estimate')], {('GTP', 1): 1}))
 

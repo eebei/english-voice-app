@@ -526,7 +526,7 @@ if out=$(node tests-qualify-phase.js 2>&1); then echo "   ✅ $(echo "$out"|tail
 echo "▶ 燃料の本人finish判定と給油後の再ピット抑止（B314 #1・#2：周内位置を引く／ぎりぎり・節約・再停止の区別／旧入庫案を話さない）"
 if out=$(node tests-fuel-finish.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
 
-echo "▶ B316 GAP反射（GTP6/2秒・1.5秒段階の除去・相対秒差の出所・数値なし接近）"
+echo "▶ B316 GAP反射（GTP6/3秒・1.5秒段階の除去・相対秒差の出所・数値なし接近）"
 if out=$(python3 irsdk-bridge/tests_b316_gap.py 2>&1); then echo "   ✅ $(echo "$out"|tail -3|tr '\n' ' ')"; else echo "   ❌ 不合格"; echo "$out"|tail -15; fail=1; fi
 echo "▶ B316 ピット実測の保存（給油のみ適格・停止の二重計上なし・次session取得・訂正・予測誤差）"
 if out=$(python3 irsdk-bridge/tests_b316_pit.py 2>&1); then echo "   ✅ $(echo "$out"|tail -3|tr '\n' ' ')"; else echo "   ❌ 不合格"; echo "$out"|tail -15; fail=1; fi
