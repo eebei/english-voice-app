@@ -12,7 +12,7 @@ async function boot(extra = {}) {
   await h.sleep(300);
   h.enterRace({ race: RACE, track: 'Autodromo Nazionale Monza', car: 'Mercedes-AMG GT3 2020', carClass: 'GT3' });
   h.w.eval('globalThis.__said=[];const _am=addMsg;addMsg=function(r,t){if(r===\'ai\')__said.push(String(t));return _am.apply(this,arguments)}');
-  await h.live(Object.assign({ type: 'telemetry_live', lap: 17, laps_total: 21, fuel: 21.4, session_type: 'Race', on_track: true, on_pit_road: false, position: 39, class_position: 30, gap_ahead: 39.39, gap_behind: null }, extra), { race: RACE, lap: extra.lap || 17, fuel: extra.fuel === undefined ? null : extra.fuel });
+  await h.live(Object.assign({ type: 'telemetry_live', lap: 17, laps_total: 21, fuel: 21.4, session_type: 'Race', on_track: true, on_pit_road: false, position: 39, class_position: 30, gap_ahead: 39.39, gap_behind: null }, extra), { race: RACE, lap: extra.lap === undefined ? 17 : extra.lap, fuel: extra.fuel === undefined ? null : extra.fuel });
   return h;
 }
 const said = h => JSON.parse(h.w.eval('JSON.stringify(__said)'));
@@ -152,9 +152,9 @@ async function ask(h, text) { const b = said(h).length, c = h.state.chats.length
   }
   // C-6：実走 7243–7404行（21:58、SessionState 1・順位未付与）。「このクラスのグリッド何番か」→ LLMの汎用文、続く「ちなみに9番手です」は「了解」だけで記録されなかった
   {
-    const h = await boot({ position: 0, class_position: 0 });
+    const h = await boot({ position: 0, class_position: 0, lap: 0 });
     const r1 = await ask(h, '俺のこのクラスのグリッド 何番か知ってる？');
-    ck('C-6a グリッドが取れない時は理由を言う（LLMへ回さず、数を作らない）', /グリッド順位はまだ取れていない/.test(r1.text) && !/\d番手/.test(r1.text) && r1.chatCalls === 0, r1);
+    ck('C-6a グリッドが取れない時は理由を言う（LLMへ回さず、数を作らない）', /グリッド順位はまだ取れていない/.test(r1.text) && !/スタート後に言う/.test(r1.text) && !/\d番手/.test(r1.text) && r1.chatCalls === 0, r1);
     const r2 = await ask(h, 'ちなみに 9 番手です。');
     ck('C-6b 申告は「ドライバー申告」として記録する', /クラス9番手.{0,12}ドライバー申告/.test(r2.text) && r2.chatCalls === 0, r2);
     const r3 = await ask(h, 'グリッド何番だった？');
@@ -166,7 +166,23 @@ async function ask(h, text) { const b = said(h).length, c = h.state.chats.length
     const h = await boot({});
     const r = await ask(h, '今 9番手です。');
     const r2 = await ask(h, 'グリッド何番？');
-    ck('C-6d グリッドの文脈が無い「9番手です」は記録しない', /まだ取れていない/.test(r2.text) && !/9番手/.test(r2.text), { r, r2 });
+    ck('C-6d グリッドの文脈が無い「9番手です」は記録しない', /取れていない/.test(r2.text) && !/9番手/.test(r2.text), { r, r2 });
+    h.dom.window.close();
+  }
+  // R-318-5：レース中の質問・現在順位の報告・用語の質問を、グリッドの答え／記録にしない
+  {
+    const h = await boot({ lap: 17 });
+    const g1 = await ask(h, 'グリッドって何番だった？');
+    ck('R-318-5b 走行中は「スタート後に言う」と約束しない（取れていない・開始時の記録が無い・申告で記録）', /開始時の記録が無い/.test(g1.text) && !/スタート後に言う/.test(g1.text), g1);
+    const g2 = await ask(h, '今は7番手です。');
+    const g3 = await ask(h, 'グリッドは何番？');
+    ck('R-318-5a 現在を指す「今は7番手です」を、グリッドとして記録しない', !/記録した/.test(g2.text) && !/7番手/.test(g3.text) && /開始時の記録が無い/.test(g3.text), { g2, g3 });
+    h.dom.window.close();
+  }
+  for (const q of ['グリッド走行って何？', '予選順位のこと教えて', 'スタート位置とは？', 'グリッドの並び方の説明をして']) {
+    const h = await boot({ lap: 17 });
+    const r = await ask(h, q);
+    ck('R-318-5c 「' + q + '」はグリッド順位の答えにならない', !/グリッド順位は|グリッドはクラス/.test(r.text), r);
     h.dom.window.close();
   }
   console.log(`B318 field repro: ${pass} passed, ${fail} failed`);
