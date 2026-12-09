@@ -3254,6 +3254,13 @@ async function sendMsg(inputSource, entry){
     ? window.PitwallLocalIntentRouter.route({
       text,driverIntent,
       carLookup:{answer:(t,l)=>{try{return carLookup.answer(t,l,carLookupSnapshot());}catch(_){return {handled:false};}}},   // 宣言前・例外でも会話全体を止めない
+      // 318：首位周回。Bridgeのleadersに周回が無い時だけ、同じ新しさの全車snapshotの首位車（クラス＝自車と同じクラスのcp1／総合＝p1）の周回で補う。
+      fieldLeaderLap:(overall)=>{try{const sn=carLookupSnapshot();if(!sn||!Array.isArray(sn.cars))return null;
+        const own=sn.cars.find(c=>c&&c.i===sn.player_car_idx);const ownC=own?own.c:null;
+        const lead=sn.cars.find(c=>c&&c.r==='car'&&c.st==='ok'&&(overall?c.p===1:(c.cp===1&&ownC!==null&&c.c===ownC)));
+        return lead&&Number.isInteger(lead.l)&&lead.l>0?lead.l:null;}catch(_){return null;}},
+      // 318：直前のローカル回答が「取れていない」だった時の追質問（「取得しとけよ」「そのデータを教えろ」）を、LLMの作り話にしない。
+      recentLocal:(typeof lastLocalMemo!=='undefined'&&lastLocalMemo)?{intent:lastLocalMemo.intent,unavailable:lastLocalMemo.unavailable,ageMs:Date.now()-lastLocalMemo.at}:null,
       lang:(sel==='Kanbe'||sel==='Oishi'||sel==='HajimeJP'||sel==='LunaJP')?'ja':'en',
       // ★P0-3修正（本セッションで新規発見）：Bridge の telemetry_live ペイロードには
       //   track/car_class/car_model が含まれない（session_info 経由でのみ届く）。
@@ -3319,6 +3326,7 @@ async function sendMsg(inputSource, entry){
     : (_afterFinish&&_routedIntent&&_routedIntent.intent!=='acknowledgement'&&_routedIntent.action?.type!=='delete_race_memory') ? null
     : _routedIntent;
   if(localIntent && localIntent.handled){
+    lastLocalMemo={intent:localIntent.intent,unavailable:localIntent.confidence==='unavailable',at:Date.now()};
     let reply=localIntent.reply;
     if(localIntent.source!=='local_authority'&&!(localIntent.source==='race_history'&&localIntent.bindingKind==='conversation_scope')){
       diagnosticLog('LOCAL_INTENT_REJECTED','unexpected_source='+String(localIntent.source||'missing'));
@@ -6906,6 +6914,7 @@ function fieldSnapshotStats(){return fieldSnapshotReceiver.stats();}
 //   後ろ2台が先に入る場合も試算し、給油後の共通地点でどちらが前に出そうかを返す。計算結果は STR-001 のパケットへ付き、
 //   走行中のLUNA提案（決定論の文面・LLM 0回）と、Driverの質問/「じゃあ次周なら？」（LLM 1回/ターン）の両方が同じ計算版を使う。
 //   名簿の全車を同時に観測できない間は、復帰先を「空いている」と言わない。相手の給油予定は仮定。提案は実行指示ではない（採用は既存のPlan/ACK）。
+let lastLocalMemo=null;   // 318：直前のローカル回答の話題と「取れていない」だったか（追質問用）
 const undercutTracker=PitwallUndercutForecast.createTracker();
 const undercutState={lastEventAt:0,proposalKey:null,proposalLapKey:'',proposals:[],skips:{}};
 // Driverの停止依頼（Owner 2026-11-17：「黙っとけよ。もうピットないんだよ」「もうそれ喋らなくていいからさ」の後もU2提案が出続けた）。

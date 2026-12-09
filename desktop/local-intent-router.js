@@ -1005,6 +1005,28 @@
       }
       return answer('fuel_status', preFuelReply);
     }
+    // 318：首位周回。Bridgeの leaders に周回が無い時は、同じ新しさの全車snapshot（クラス首位＝cp 1）から補う。
+    //   無い時は「取れていない」と言い、機能が無い・SDKが提供していない、とは言わない（実走12/7：取得できないの後に「その機能は持ってない」「SDKが提供していない」と矛盾）。
+    const leaderLapNow = wantsOverall => {
+      const leader = wantsOverall ? live.leaders && live.leaders.overall : live.leaders && live.leaders.player_class;
+      let lap = integer(leader && leader.lap);
+      if (!(lap !== null && lap > 0) && typeof input.fieldLeaderLap === 'function') {
+        try { const f = integer(input.fieldLeaderLap(wantsOverall)); if (f !== null && f > 0) lap = f; } catch (_) { /* 補えなければ取れていない */ }
+      }
+      return lap !== null && lap > 0 ? lap : null;
+    };
+    const leaderLapReply = wantsOverall => {
+      const lap = leaderLapNow(wantsOverall);
+      const who = wantsOverall ? (isJP(lang) ? '総合首位' : 'overall') : (isJP(lang) ? 'クラス首位' : 'class');
+      return answer('leader_lap', lap !== null
+        ? (isJP(lang) ? `${who}は${lap}周目。` : `The ${who} leader is on lap ${lap}.`)
+        : (isJP(lang) ? `${who}の周回数は今は取れていない。取れたら言う。` : `The ${who} leader lap is not available right now. I will say it when I have it.`));
+    };
+    const recentLeaderMiss = input.recentLocal && input.recentLocal.intent === 'leader_lap' && input.recentLocal.unavailable === true
+      && Number.isFinite(Number(input.recentLocal.ageMs)) && Number(input.recentLocal.ageMs) <= 120000;
+    if (recentLeaderMiss && /取得し|取って|データ.{0,8}(?:届い|来て|ある)|そのデータ|教えろ|教えて|どうなって|なんで|なぜ|まだ/.test(text)) {
+      return leaderLapReply(/総合|GTP|gdp|overall/i.test(text));
+    }
     // Build 287 field replay: Google correctly transcribed both
     // "ベストラップ いくつ？" and the punctuation-shifted
     // "ベストラップ わかります。".  Sending either to the LLM let the
@@ -1408,12 +1430,7 @@
           : 'Sorry — the nearest gaps are not available yet. I will call them at the next measurement.');
     }
     if (!/ピットストップ/.test(text)&&/(?:トップ|首位|P1|leader).{0,10}(?:何周|何ラップ|周回|ラップ数|lap)|(?:何周|何ラップ|周回|ラップ数).{0,10}(?:トップ|首位|P1|leader)/i.test(text)) {
-      const wantsOverall = /総合|GTP|gdp|overall/i.test(text);
-      const leader = wantsOverall ? live.leaders && live.leaders.overall : live.leaders && live.leaders.player_class;
-      const lap = integer(leader && leader.lap);
-      return answer('leader_lap', lap !== null && lap > 0
-        ? (isJP(lang) ? `${wantsOverall ? '総合首位' : 'クラス首位'}は${lap}周目。` : `The ${wantsOverall ? 'overall' : 'class'} leader is on lap ${lap}.`)
-        : (isJP(lang) ? `${wantsOverall ? '総合首位' : 'クラス首位'}の周回数は取得できない。` : `The ${wantsOverall ? 'overall' : 'class'} leader lap is unavailable.`));
+      return leaderLapReply(/総合|GTP|gdp|overall/i.test(text));
     }
     if (/トップ|首位|P1|何秒|ギャップ|差|leader|gap/i.test(text)) {
       const wantsOverall = /総合|GTP|gdp|overall/i.test(text);

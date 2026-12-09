@@ -35,6 +35,38 @@ async function ask(h, text) { const b = said(h).length, c = h.state.chats.length
     ck('C-1c ' + label, want.test(r.text) && !/\d\.\d/.test(r.text) && !/755/.test(r.text) && (!/closing偽|不明/.test(label) || !/後方接近/.test(r.text)), r);
     h.dom.window.close();
   }
+  // C-2：実走 14522–15032行。首位周回は「取得できない」と答えた後、追質問に「その機能は持ってない」「SDKが提供していない」と矛盾した（LLMの作り話）
+  {
+    // 全車snapshotの首位車の周回で補う／補えない時は「取れていない」。機能が無いとは言わない。追質問もローカルで、LLMへ回さない。
+    const h = await boot({ leaders: { overall: null, player_class: { car_idx: 3, class_pos: 1, gap_s: -60, lap: null } } });
+    const r1 = await ask(h, 'じゃあ何週目ぐらいに トップが何週目に入った時点でビットアウトできるんだ。俺は。');
+    ck('C-2a 首位周回が取れない時は「今は取れていない」と言う', /取れていない/.test(r1.text) && !/機能|SDK|持って/.test(r1.text) && r1.chatCalls === 0, r1);
+    for (const q of ['取得しとけよ。', 'データ 届いてるはずだぞ。', 'そのデータを教えろよ。']) {
+      const r = await ask(h, q);
+      ck('C-2b 追質問「' + q + '」はLLMの作り話にせず、取れていないと答える', /首位の周回数は今は取れていない/.test(r.text) && !/機能|SDK|持って/.test(r.text) && r.chatCalls === 0, r);
+    }
+    h.dom.window.close();
+  }
+  {
+    const h = await boot({ leaders: { overall: null, player_class: { car_idx: 3, class_pos: 1, gap_s: -60, lap: 5 } } });
+    const r = await ask(h, '今 クラス首位は何周目？');
+    ck('C-2c leadersに周回があればそれを答える', /クラス首位は5周目/.test(r.text) && r.chatCalls === 0, r);
+    h.dom.window.close();
+  }
+  // C-2d：leadersに周回が無くても、同じ新しさの全車snapshotにクラス首位の周回があればそれを答える（無いものは作らない）
+  {
+    const F = require('./desktop/field-snapshot.js');
+    const h = await boot({ leaders: { overall: null, player_class: { car_idx: 3, class_pos: 1, gap_s: -60, lap: null } } });
+    const mk = (i, no, o) => Object.assign({ i, no: String(no), c: 1, r: 'car', p: i + 1, cp: i + 1, l: 5, lc: 4, d: 0.4, f2: 0, est: 0, ll: 108.2, pit: 0, s: 3, st: 'ok' }, o);
+    const cars = [mk(0, 7, { p: 12, cp: 3 }), mk(3, 23, { p: 1, cp: 1, l: 6, lc: 5 }), mk(4, 44, { c: 2, p: 2, cp: 1, l: 7, lc: 6 })];
+    const s = { type: 'field_snapshot', schema_version: 1, seq: 1, race_instance_id: RACE, session_num: 2, bridge_process_epoch: 'e1', source_frame_sequence: 1, session_time_s: 501, observed_at: Date.now() / 1000,
+      player_car_idx: 0, roster_session_num: 2, roster_update: 1, generation: 1, gen: 'consistent', ok: true, sample_interval_s: 1.0, counts: { target: 3, observed: 3, departed: 0, missing: 0, other: 0 }, events: [], cars };
+    const why = F.check(s); if (why) throw new Error('synthetic snapshot invalid: ' + why);
+    await h.bridge(s);
+    const r = await ask(h, '今 クラス首位は何周目？');
+    ck('C-2d 全車snapshotの同クラス首位（別クラスの首位は採らない）の周回で補う', /クラス首位は6周目/.test(r.text) && r.chatCalls === 0, r);
+    h.dom.window.close();
+  }
   console.log(`B318 field repro: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();
