@@ -29,10 +29,10 @@ async function ask(h, text) { const b = said(h).length, c = h.state.chats.length
   }
   // C-1c：速いクラスが実測されている時は、圏内（6秒／2秒）か「後方接近」。小数の秒差は読まず、遠い値は採らない
   for (const [label, fb, want] of [['5.2秒→6秒圏内', [{ car_idx: 40, class_name: 'GTP', gap_s: 5.2, closing: true }], /GTP、後方6秒以内/], ['1.8秒→2秒圏内', [{ car_idx: 40, class_name: 'GTP', gap_s: 1.8, closing: true }], /GTP、後方2秒以内/],
-    ['8秒→後方接近', [{ car_idx: 40, class_name: 'GTP', gap_s: 8, closing: true }], /GTP、後方接近/], ['755.6秒は採らない', [{ car_idx: 40, class_name: 'GTP', gap_s: 755.6, closing: false }], /確定できない/]]) {
+    ['8秒→後方接近', [{ car_idx: 40, class_name: 'GTP', gap_s: 8, closing: true }], /GTP、後方接近/], ['closing偽の20秒は「接近」と言わない', [{ car_idx: 40, class_name: 'GTP', gap_s: 20, closing: false }], /確定できない/], ['closing偽の5秒は圏内だけ言い接近と言わない', [{ car_idx: 40, class_name: 'GTP', gap_s: 5, closing: false }], /GTP、後方6秒以内。詰めてはいない/], ['closing偽の1.5秒も同様', [{ car_idx: 40, class_name: 'GTP', gap_s: 1.5, closing: false }], /GTP、後方2秒以内。詰めてはいない/], ['closingが無い（不明）の20秒', [{ car_idx: 40, class_name: 'GTP', gap_s: 20 }], /確定できない/], ['755.6秒は採らない', [{ car_idx: 40, class_name: 'GTP', gap_s: 755.6, closing: false }], /確定できない/]]) {
     const h = await boot({ faster_behind: fb, competitors: [] });
     const r = await ask(h, 'GTP来てる？');
-    ck('C-1c ' + label, want.test(r.text) && !/\d\.\d/.test(r.text) && !/755/.test(r.text), r);
+    ck('C-1c ' + label, want.test(r.text) && !/\d\.\d/.test(r.text) && !/755/.test(r.text) && (!/closing偽|不明/.test(label) || !/後方接近/.test(r.text)), r);
     h.dom.window.close();
   }
   console.log(`B318 field repro: ${pass} passed, ${fail} failed`);

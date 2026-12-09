@@ -1293,11 +1293,17 @@
       const nearest = fb[0];
       if (nearest) {
         const cls = nearest.cls || (isJP(lang) ? '速いクラス' : 'faster class');
-        // 小数の秒差は読まない（317）。圏内（6秒／2秒）か、「後方接近」。
+        // 小数の秒差は読まない（317）。圏内（6秒／2秒）なら距離の段階を言う。圏外は、接近が確かな時（closing）だけ「後方接近」。
+        //   closing=false（停止・減速・離脱中、または接近の傾向なし）の車に「接近」とは言わない。圏内なら「詰めてはいない」を添える。
         const lim = nearest.gap <= 2 ? 2 : nearest.gap <= 6 ? 6 : null;
-        return answer('faster_class_status', isJP(lang)
-          ? (lim ? cls + '、後方' + lim + '秒以内。' : cls + '、後方接近。')
-          : (lim ? cls + ', within ' + lim + ' seconds behind.' : cls + ' closing from behind.'));
+        if (lim) {
+          return answer('faster_class_status', isJP(lang)
+            ? cls + '、後方' + lim + '秒以内。' + (nearest.closing ? '' : '詰めてはいない。')
+            : cls + ', within ' + lim + ' seconds behind.' + (nearest.closing ? '' : ' Not closing.'));
+        }
+        if (nearest.closing) {
+          return answer('faster_class_status', isJP(lang) ? cls + '、後方接近。' : cls + ' closing from behind.');
+        }
       }
       return answer('faster_class_unavailable', isJP(lang)
         ? '上位クラスの接近は今の実測では確定できない。推測では言わない。'
