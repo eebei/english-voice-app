@@ -12,7 +12,7 @@ async function boot(extra = {}) {
   await h.sleep(300);
   h.enterRace({ race: RACE, track: 'Autodromo Nazionale Monza', car: 'Mercedes-AMG GT3 2020', carClass: 'GT3' });
   h.w.eval('globalThis.__said=[];const _am=addMsg;addMsg=function(r,t){if(r===\'ai\')__said.push(String(t));return _am.apply(this,arguments)}');
-  await h.live(Object.assign({ type: 'telemetry_live', lap: 17, laps_total: 21, fuel: 21.4, session_type: 'Race', on_track: true, on_pit_road: false, position: 39, class_position: 30, gap_ahead: 39.39, gap_behind: null }, extra), { race: RACE, lap: 17 });
+  await h.live(Object.assign({ type: 'telemetry_live', lap: 17, laps_total: 21, fuel: 21.4, session_type: 'Race', on_track: true, on_pit_road: false, position: 39, class_position: 30, gap_ahead: 39.39, gap_behind: null }, extra), { race: RACE, lap: extra.lap || 17 });
   return h;
 }
 const said = h => JSON.parse(h.w.eval('JSON.stringify(__said)'));
@@ -81,6 +81,31 @@ async function ask(h, text) { const b = said(h).length, c = h.state.chats.length
     await ask(h, 'トップは今何周目？'); await ask(h, '今何位？');
     const r = await ask(h, '取得しとけよ。');
     ck('R-318-2b 別の話題（順位）が挟まった後は、追質問を首位周回に戻さない', !/首位.{0,4}周回数は今は取れていない/.test(r.text), r);
+    h.dom.window.close();
+  }
+  // C-3：実走 12331–14175行。修理の相談は「持ち合わせていない」、復帰周回差の質問は「ピット宣言」と取り違えて「現在のプランを確認できない」だった
+  {
+    const lv = { overall: null, player_class: { car_idx: 3, class_pos: 1, gap_s: -60, lap: 6 } };
+    const h = await boot({ damage_s: 300, lap: 5, session_time_remaining_s: 1500, leaders: lv });
+    const r1 = await ask(h, 'optional リペアが5分あるけどこれ？  どう思う？');
+    ck('C-3a 修理の相談に、保存値（修理残り・周回差・残り時間）で答える。持ち合わせていない、とは言わない', /修理残り/.test(r1.text) && /1周差/.test(r1.text) && /残り/.test(r1.text) && !/持ち合わせ/.test(r1.text) && r1.chatCalls === 0, r1);
+    ck('C-3a2 復帰後の周回差を予測で言わない', /予測では言わない/.test(r1.text) && !/復帰後.{0,6}\d+周/.test(r1.text), r1);
+    const r2 = await ask(h, 'すでに ワンラップダウン だろう。今 これで。  何週 ダウンになってピットアウトするか教えて。');
+    ck('C-3b 「何週ダウンでピットアウトするか」をピット宣言と取り違えない（現在のプランを確認できない、と言わない）', !/プランを確認できない|適用していない/.test(r2.text) && /修理残り|周差|予測では言わない/.test(r2.text) && r2.chatCalls === 0, r2);
+    h.dom.window.close();
+  }
+  {
+    // 値が取れていない時は、取れていないと言う（数を作らない）
+    const h = await boot({ damage_s: null, lap: 5, leaders: { overall: null, player_class: { car_idx: 3, class_pos: 1, gap_s: -60, lap: null } } });
+    const r = await ask(h, 'optional リペアが5分あるけどこれ？  どう思う？');
+    ck('C-3c 修理残りも首位周回も無い時は「取れていない」と言い、数を作らない', /修理の残り時間は取れていない/.test(r.text) && /周回差は取れていない/.test(r.text) && !/\d+周差/.test(r.text), r);
+    h.dom.window.close();
+  }
+  {
+    // 修理中の報告・ほかの発話は相談にしない
+    const h = await boot({ damage_s: 33.9, lap: 5, leaders: { overall: null, player_class: { car_idx: 3, class_pos: 1, gap_s: -60, lap: 6 } } });
+    const r = await ask(h, 'だから今 オプショナル リペア やってんだよ。');
+    ck('C-3d 修理中だという報告は相談として扱わない', !/予測では言わない/.test(r.text), r);
     h.dom.window.close();
   }
   console.log(`B318 field repro: ${pass} passed, ${fail} failed`);

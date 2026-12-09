@@ -322,7 +322,7 @@
     const necessity=/(?:入らないと(?:いけない|だめ|ダメ)|入らなければならない)/.test(text)||/(?:入らないと|入んないと|入らなければ|入らなきゃ|行かないと).{0,24}(?:燃料|ガス|切れ|足り|止ま|もたない|持たない)/.test(text);
     const negated=/(?:^\s*(?:not|no)\s+(?:box|pit)|言ってない|言っていない|入らない|入んない|行かない|行かん|しない|つもりはない|やめないで|取り消さない|キャンセルしない|ではない|じゃない|入るな|行くな|don't|do not|won't|will not|not going)/i.test(necessity?negationText.replace(/入らないと|入んないと|入らなければ|入らなきゃ|行かないと/g,'入る必要がある'):negationText);
     const conditional=/(?:もし|仮に|だったら|ならば|なら|if\b|would\b)/i.test(text);
-    const question=/[?？]|(?:入って|行って|して)いい|入れる|入るべき|どう|べき|いいの|入るかな|入ろうか|合ってる|合っている|だよね|だった|should|can (?:we|i)|may i|could|whether/i.test(text);
+    const question=/[?？]|教えて|何(?:周|週|ラップ)|ダウン|(?:入って|行って|して)いい|入れる|入るべき|どう|べき|いいの|入るかな|入ろうか|合ってる|合っている|だよね|だった|should|can (?:we|i)|may i|could|whether/i.test(text);
     const penalty=/(?:黒旗|ブラックフラッグ|ペナルティ|ドライブスルー|ストップ.{0,2}ゴー|black flag|penalty|drive.?through|stop.?go)/i.test(text);
     if(windowTopic){
       // Remove only the window clause, then reuse the same operation parser.
@@ -1026,6 +1026,30 @@
       && Number.isFinite(Number(input.recentLocal.ageMs)) && Number(input.recentLocal.ageMs) <= 120000;
     if (recentLeaderMiss && /取得し(?:とけ|て)|取って|データ.{0,8}(?:届い|来て|入って|ある)|そのデータ|(?:周回|ラップ)(?:数)?(?:を|は)?.{0,4}(?:教え|取れ|わから|分から)|(?:トップ|首位).{0,6}(?:教え|取れ)/.test(text)) {
       return leaderLapReply(/総合|GTP|gdp|overall/i.test(text));
+    }
+    // 318：修理の相談と、復帰後の周回差（実走12/7 22:05–22:08：「オプショナルリペアが5分ある、どう思う？」→「その回答は今は持ち合わせていない」×2、
+    //   「何周ダウンになってピットアウトするか教えて」→ ピット宣言と取り違えて「現在のプランを確認できない」）。
+    //   保存値（SDKの修理残り・周回数・残り時間）だけで答え、復帰後の周回差は予測で言わない。取れていない値は「取れていない」と言う。
+    {
+      const repairWord = /(?:オプショナル|オプション|任意|optional)?\s*(?:リペア|修理|repair)/i.test(text);
+      const consult = repairWord && /どう思う|どうする|どう(?:すれば|したら)|やる(?:べき|べきか)?|やった方|する(?:べき|方が)|いい(?:かな|か|と思う)|これ[?？]|判断|\bshould\b|worth/i.test(text) && !/修理(?:した|してた|終わ|中だ|やってる|やってくれ)/.test(text);
+      const returnLaps = /何(?:周|週|ラップ).{0,6}ダウン|ダウン.{0,10}(?:ピット|ビット)アウト|(?:ピット|ビット)アウト.{0,14}(?:何(?:周|週|ラップ)|ダウン)|復帰.{0,6}(?:何(?:周|週|ラップ)|周回差)|laps? down.{0,20}(?:rejoin|come out|pit out)/i.test(text);
+      if (consult || returnLaps) {
+        const repairS = finite(live.damage_s);
+        const own = integer(live.lap), lead = leaderLapNow(/総合|overall/i.test(text));
+        const down = own !== null && own > 0 && lead !== null && lead >= own ? lead - own : null;
+        const rem = finite(live.session_time_remaining_s);
+        const ja = isJP(lang);
+        const parts = [];
+        parts.push(repairS === null ? (ja ? '修理の残り時間は取れていない' : 'The repair time is not available')
+          : repairS > 0 ? (ja ? `SDKの修理残り${formatDuration(repairS, lang)}` : `SDK repair time left ${formatDuration(repairS, lang)}`)
+          : (ja ? 'SDKの修理残りは0' : 'SDK repair time is 0'));
+        parts.push(down === null ? (ja ? '首位との周回差は取れていない' : 'The lap difference to the leader is not available')
+          : (ja ? (down === 0 ? '首位と同じ周回' : `今は首位と${down}周差`) : (down === 0 ? 'On the leader lap' : `${down} lap${down > 1 ? 's' : ''} behind the leader now`)));
+        if (rem !== null && rem > 0) parts.push(ja ? `レース残り${formatDuration(rem, lang)}` : `${formatDuration(rem, lang)} of the race left`);
+        const tail = ja ? '復帰後の周回差は、修理中も首位が走るので予測では言わない。' : 'I will not predict the rejoin lap difference; the leader keeps running during the repair.';
+        return answer('repair_consult', parts.join(ja ? '。' : '. ') + (ja ? '。' : '. ') + tail);
+      }
     }
     // Build 287 field replay: Google correctly transcribed both
     // "ベストラップ いくつ？" and the punctuation-shifted
