@@ -3259,6 +3259,12 @@ async function sendMsg(inputSource, entry){
         const own=sn.cars.find(c=>c&&c.i===sn.player_car_idx);const ownC=own?own.c:null;
         const lead=sn.cars.find(c=>c&&c.r==='car'&&c.st==='ok'&&(overall?c.p===1:(c.cp===1&&ownC!==null&&c.c===ownC)));
         return lead&&Number.isInteger(lead.l)&&lead.l>0?lead.l:null;}catch(_){return null;}},
+      // 318(R-318-3)：周回遅れの周数。同じ新しさの全車snapshotの（完了周＋周回内位置）で、首位車との差を1周単位で。取れなければ null（周回番号の差は周回遅れではない）。
+      fieldLapsDown:(overall)=>{try{const sn=carLookupSnapshot();if(!sn||!Array.isArray(sn.cars))return null;
+        const own=sn.cars.find(c=>c&&c.i===sn.player_car_idx);if(!own||own.r!=='car'||own.st!=='ok'||!Number.isInteger(own.lc)||typeof own.d!=='number'||own.d<0)return null;
+        const lead=sn.cars.find(c=>c&&c.r==='car'&&c.st==='ok'&&(overall?c.p===1:(c.cp===1&&c.c===own.c)));
+        if(!lead||!Number.isInteger(lead.lc)||typeof lead.d!=='number'||lead.d<0)return null;
+        const diff=(lead.lc+lead.d)-(own.lc+own.d);return diff<0?0:Math.floor(diff);}catch(_){return null;}},
       // 318：直前のローカル回答が「取れていない」だった時の追質問（「取得しとけよ」「そのデータを教えろ」）を、LLMの作り話にしない。
       recentLocal:(typeof lastLocalMemo!=='undefined'&&lastLocalMemo)?{intent:lastLocalMemo.intent,unavailable:lastLocalMemo.unavailable,ageMs:Date.now()-lastLocalMemo.at}:null,
       lang:(sel==='Kanbe'||sel==='Oishi'||sel==='HajimeJP'||sel==='LunaJP')?'ja':'en',

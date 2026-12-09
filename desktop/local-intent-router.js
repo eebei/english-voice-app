@@ -1036,16 +1036,26 @@
       const returnLaps = /何(?:周|週|ラップ).{0,6}ダウン|ダウン.{0,10}(?:ピット|ビット)アウト|(?:ピット|ビット)アウト.{0,14}(?:何(?:周|週|ラップ)|ダウン)|復帰.{0,6}(?:何(?:周|週|ラップ)|周回差)|laps? down.{0,20}(?:rejoin|come out|pit out)/i.test(text);
       if (consult || returnLaps) {
         const repairS = finite(live.damage_s);
-        const own = integer(live.lap), lead = leaderLapNow(/総合|overall/i.test(text));
-        const down = own !== null && own > 0 && lead !== null && lead >= own ? lead - own : null;
+        const ovr = /総合|overall/i.test(text);
+        const own = integer(live.lap), lead = leaderLapNow(ovr);
+        // 318(R-318-3)：周回番号の差は、首位が先に周回線を越えただけで1になる。「N周遅れ」は、同じ全車snapshotの
+        //   完了周＋周回内位置（lc＋d）の差が1周以上の時だけ言う。根拠が無い時は、周回番号の事実だけを言い、周回遅れかは確定できないと言う。
+        let lapsDown = null;
+        if (typeof input.fieldLapsDown === 'function') {
+          try { const v = input.fieldLapsDown(ovr); lapsDown = Number.isInteger(v) && v >= 0 ? v : null; } catch (_) { lapsDown = null; }
+        }
         const rem = finite(live.session_time_remaining_s);
         const ja = isJP(lang);
         const parts = [];
         parts.push(repairS === null ? (ja ? '修理の残り時間は取れていない' : 'The repair time is not available')
           : repairS > 0 ? (ja ? `SDKの修理残り${formatDuration(repairS, lang)}` : `SDK repair time left ${formatDuration(repairS, lang)}`)
           : (ja ? 'SDKの修理残りは0' : 'SDK repair time is 0'));
-        parts.push(down === null ? (ja ? '首位との周回差は取れていない' : 'The lap difference to the leader is not available')
-          : (ja ? (down === 0 ? '首位と同じ周回' : `今は首位と${down}周差`) : (down === 0 ? 'On the leader lap' : `${down} lap${down > 1 ? 's' : ''} behind the leader now`)));
+        parts.push(lapsDown !== null
+          ? (ja ? (lapsDown === 0 ? '首位と同一周回。周回遅れではない' : `首位から周回遅れ${lapsDown}周`)
+                : (lapsDown === 0 ? 'On the leader lap; not lapped' : `${lapsDown} lap${lapsDown > 1 ? 's' : ''} down on the leader`))
+          : (own !== null && own > 0 && lead !== null
+            ? (ja ? `首位は${lead}周目、自分は${own}周目。周回遅れかは今は確定できない` : `The leader is on lap ${lead}, we are on lap ${own}. I cannot confirm whether we are lapped`)
+            : (ja ? '首位との周回差は取れていない' : 'The lap difference to the leader is not available')));
         if (rem !== null && rem > 0) parts.push(ja ? `レース残り${formatDuration(rem, lang)}` : `${formatDuration(rem, lang)} of the race left`);
         const tail = ja ? '復帰後の周回差は、修理中も首位が走るので予測では言わない。' : 'I will not predict the rejoin lap difference; the leader keeps running during the repair.';
         return answer('repair_consult', parts.join(ja ? '。' : '. ') + (ja ? '。' : '. ') + tail);

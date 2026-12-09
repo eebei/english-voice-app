@@ -88,7 +88,7 @@ async function ask(h, text) { const b = said(h).length, c = h.state.chats.length
     const lv = { overall: null, player_class: { car_idx: 3, class_pos: 1, gap_s: -60, lap: 6 } };
     const h = await boot({ damage_s: 300, lap: 5, session_time_remaining_s: 1500, leaders: lv });
     const r1 = await ask(h, 'optional リペアが5分あるけどこれ？  どう思う？');
-    ck('C-3a 修理の相談に、保存値（修理残り・周回差・残り時間）で答える。持ち合わせていない、とは言わない', /修理残り/.test(r1.text) && /1周差/.test(r1.text) && /残り/.test(r1.text) && !/持ち合わせ/.test(r1.text) && r1.chatCalls === 0, r1);
+    ck('C-3a 修理の相談に、保存値（修理残り・周回番号・残り時間）で答える。周回番号の差を周回遅れと言わない（R-318-3）。持ち合わせていない、とは言わない', /修理残り/.test(r1.text) && /首位は6周目、自分は5周目。周回遅れかは今は確定できない/.test(r1.text) && !/\d周差|周回遅れ\d/.test(r1.text) && /残り/.test(r1.text) && !/持ち合わせ/.test(r1.text) && r1.chatCalls === 0, r1);
     ck('C-3a2 復帰後の周回差を予測で言わない', /予測では言わない/.test(r1.text) && !/復帰後.{0,6}\d+周/.test(r1.text), r1);
     const r2 = await ask(h, 'すでに ワンラップダウン だろう。今 これで。  何週 ダウンになってピットアウトするか教えて。');
     ck('C-3b 「何週ダウンでピットアウトするか」をピット宣言と取り違えない（現在のプランを確認できない、と言わない）', !/プランを確認できない|適用していない/.test(r2.text) && /修理残り|周差|予測では言わない/.test(r2.text) && r2.chatCalls === 0, r2);
@@ -106,6 +106,20 @@ async function ask(h, text) { const b = said(h).length, c = h.state.chats.length
     const h = await boot({ damage_s: 33.9, lap: 5, leaders: { overall: null, player_class: { car_idx: 3, class_pos: 1, gap_s: -60, lap: 6 } } });
     const r = await ask(h, 'だから今 オプショナル リペア やってんだよ。');
     ck('C-3d 修理中だという報告は相談として扱わない', !/予測では言わない/.test(r.text), r);
+    h.dom.window.close();
+  }
+  // R-318-3：周回番号の差（首位が先に周回線を越えただけで1）を「1周差／周回遅れ」と言わない。完了周＋周回内位置で1周以上の差が確かな時だけ周回遅れと言う
+  for (const [label, own, lead, want] of [['首位が先に線を越えただけ（周回遅れではない）', { lc: 4, d: 0.9 }, { lc: 5, d: 0.2 }, /首位と同一周回。周回遅れではない/], ['1周以上の差が確か（周回遅れ1周）', { lc: 4, d: 0.3 }, { lc: 5, d: 0.5 }, /周回遅れ1周/], ['2周以上', { lc: 3, d: 0.1 }, { lc: 5, d: 0.6 }, /周回遅れ2周/]]) {
+    const F = require('./desktop/field-snapshot.js');
+    const h = await boot({ damage_s: 300, lap: own.lc + 1, session_time_remaining_s: 1500, leaders: { overall: null, player_class: { car_idx: 3, class_pos: 1, gap_s: -30, lap: lead.lc + 1 } } });
+    const mk = (i, no, o) => Object.assign({ i, no: String(no), c: 1, r: 'car', p: i + 1, cp: i + 1, l: 5, lc: 4, d: 0.4, f2: 0, est: 0, ll: 108.2, pit: 0, s: 3, st: 'ok' }, o);
+    const cars = [mk(0, 7, { p: 12, cp: 3, lc: own.lc, d: own.d, l: own.lc + 1 }), mk(3, 23, { p: 1, cp: 1, lc: lead.lc, d: lead.d, l: lead.lc + 1 })];
+    const s = { type: 'field_snapshot', schema_version: 1, seq: 1, race_instance_id: RACE, session_num: 2, bridge_process_epoch: 'e1', source_frame_sequence: 1, session_time_s: 501, observed_at: Date.now() / 1000,
+      player_car_idx: 0, roster_session_num: 2, roster_update: 1, generation: 1, gen: 'consistent', ok: true, sample_interval_s: 1.0, counts: { target: 2, observed: 2, departed: 0, missing: 0, other: 0 }, events: [], cars };
+    const why = F.check(s); if (why) throw new Error('synthetic snapshot invalid: ' + why);
+    await h.bridge(s);
+    const r = await ask(h, 'optional リペアが5分あるけどこれ？  どう思う？');
+    ck('R-318-3 ' + label, want.test(r.text) && !/\d周差/.test(r.text), r);
     h.dom.window.close();
   }
   console.log(`B318 field repro: ${pass} passed, ${fail} failed`);
