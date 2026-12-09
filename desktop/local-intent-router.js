@@ -1024,7 +1024,7 @@
     };
     const recentLeaderMiss = input.recentLocal && input.recentLocal.intent === 'leader_lap' && input.recentLocal.unavailable === true
       && Number.isFinite(Number(input.recentLocal.ageMs)) && Number(input.recentLocal.ageMs) <= 120000;
-    if (recentLeaderMiss && /取得し|取って|データ.{0,8}(?:届い|来て|ある)|そのデータ|教えろ|教えて|どうなって|なんで|なぜ|まだ/.test(text)) {
+    if (recentLeaderMiss && /取得し(?:とけ|て)|取って|データ.{0,8}(?:届い|来て|入って|ある)|そのデータ|(?:周回|ラップ)(?:数)?(?:を|は)?.{0,4}(?:教え|取れ|わから|分から)|(?:トップ|首位).{0,6}(?:教え|取れ)/.test(text)) {
       return leaderLapReply(/総合|GTP|gdp|overall/i.test(text));
     }
     // Build 287 field replay: Google correctly transcribed both

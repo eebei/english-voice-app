@@ -3325,8 +3325,9 @@ async function sendMsg(inputSource, entry){
   const localIntent = _finishReview ? {handled:true,intent:'finish_fuel_review',source:'local_authority',reply:_finishReview,confidence:'confirmed'}
     : (_afterFinish&&_routedIntent&&_routedIntent.intent!=='acknowledgement'&&_routedIntent.action?.type!=='delete_race_memory') ? null
     : _routedIntent;
+  // 318：追質問の記憶は直前の1回のローカル回答だけ。別の話題（ローカルで答えない・LLMへ回る）が挟まったら捨てる。
+  lastLocalMemo=(localIntent&&localIntent.handled)?{intent:localIntent.intent,unavailable:localIntent.confidence==='unavailable',at:Date.now()}:null;
   if(localIntent && localIntent.handled){
-    lastLocalMemo={intent:localIntent.intent,unavailable:localIntent.confidence==='unavailable',at:Date.now()};
     let reply=localIntent.reply;
     if(localIntent.source!=='local_authority'&&!(localIntent.source==='race_history'&&localIntent.bindingKind==='conversation_scope')){
       diagnosticLog('LOCAL_INTENT_REJECTED','unexpected_source='+String(localIntent.source||'missing'));

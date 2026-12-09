@@ -67,6 +67,22 @@ async function ask(h, text) { const b = said(h).length, c = h.state.chats.length
     ck('C-2d 全車snapshotの同クラス首位（別クラスの首位は採らない）の周回で補う', /クラス首位は6周目/.test(r.text) && r.chatCalls === 0, r);
     h.dom.window.close();
   }
+  // R-318-2：「取れていない」直後でも、別の質問を首位周回の答えにしない（運転判断に関わる質問）
+  {
+    for (const q of ['まだ走れる？', 'なぜ今ピットなんだ？', 'まだ何周ある？', 'GTPどうなってる？', 'どうなってる？', '教えて', 'なんで？']) {
+      const h = await boot({ leaders: { overall: null, player_class: { car_idx: 3, class_pos: 1, gap_s: -60, lap: null } } });
+      await ask(h, 'トップは今何周目？');
+      const r = await ask(h, q);
+      ck('R-318-2 「' + q + '」は首位周回の答えに化けない', !/首位.{0,4}(?:は\d+周目|周回数は今は取れていない)/.test(r.text), r);
+      h.dom.window.close();
+    }
+    // 別の話題が挟まったら、後の「取得しとけよ」は首位周回へ戻さない
+    const h = await boot({ leaders: { overall: null, player_class: { car_idx: 3, class_pos: 1, gap_s: -60, lap: null } } });
+    await ask(h, 'トップは今何周目？'); await ask(h, '今何位？');
+    const r = await ask(h, '取得しとけよ。');
+    ck('R-318-2b 別の話題（順位）が挟まった後は、追質問を首位周回に戻さない', !/首位.{0,4}周回数は今は取れていない/.test(r.text), r);
+    h.dom.window.close();
+  }
   console.log(`B318 field repro: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();
