@@ -40,6 +40,8 @@
       relation: e.execution_relation,
       penalty_state: ['true', 'false', 'unknown'].indexOf(pen.state) >= 0 ? pen.state : 'unknown',
       fuel_added_l: num(e.service?.fuel_added_l ?? e.fuel_added_l),
+      // 318 C-5：修理は「記録があるか」だけを持つ。repair_s は実際に待った秒数とは限らない（実走12/7：修理317秒・停車268秒）ので、秒数は読まない。
+      repair_recorded: (num(e.service?.repair_s ?? e.repair_s) || 0) > 0,
       plan_ref: ref && text(ref.decision_id) ? { decision_id: ref.decision_id.slice(0, 200),
         selected_plan: str(ref.selected_plan, 8), target_lap: int(ref.target_lap) ? ref.target_lap : null } : null,
     };
@@ -273,7 +275,11 @@
     const out = [];
     for (const p of outcome.pits) {
       const lap = p.entry_lap !== null ? (ja ? `${p.entry_lap}周目` : `L${p.entry_lap}`) : (ja ? '周回不明' : 'lap unknown');
-      let s = `Pit ${p.driver_pit_sequence} · ${lap} · ${W[p.relation]}`;
+      // 318 C-5：黒旗＋修理の停止は「ペナルティ（確認）」と断定せず、二つの事実として並べる。修理の秒数は出さない。
+      const relWord = p.relation === 'penalty' && p.repair_recorded
+        ? (ja ? '黒旗を観測・修理の記録あり（目的は未確定）' : 'black flag observed; repair recorded (purpose not settled)')
+        : W[p.relation] + (p.repair_recorded ? (ja ? '・修理の記録あり' : '; repair recorded') : '');
+      let s = `Pit ${p.driver_pit_sequence} · ${lap} · ${relWord}`;
       if (p.relation === 'early' && p.plan_ref && p.plan_ref.target_lap !== null) {
         s += ja ? `（予定Plan ${p.plan_ref.selected_plan || '?'}は${p.plan_ref.target_lap}周目）`
                 : ` (Plan ${p.plan_ref.selected_plan || '?'} was lap ${p.plan_ref.target_lap})`;
@@ -325,6 +331,11 @@
     if (!outcome || !outcome.available || !outcome.pits.length) return null;
     const ja = isJa(lang);
     const pen = outcome.pits.find(p => p.relation === 'penalty');
+    // 318 C-5：黒旗の観測と修理の記録が同じ停止にある時は、停止の目的（ペナルティ）を断定しない。二つを別の事実として言い、何があったかを聞く。
+    if (pen && pen.repair_recorded) {
+      return ja ? `${pen.entry_lap ?? '?'}周目の停止では、黒旗の観測と修理の記録の両方がある。記録だけでは停止の目的は決めない。何があった？`
+                : `The lap ${pen.entry_lap ?? '?'} stop has both a black flag observation and a repair record. The records alone do not settle why you stopped. What happened?`;
+    }
     if (pen) {
       return ja ? `${pen.entry_lap ?? '?'}周目の停止はペナルティだった。何がきっかけでペナルティを受けた？`
                 : `The lap ${pen.entry_lap ?? '?'} stop was a penalty. What led to it?`;

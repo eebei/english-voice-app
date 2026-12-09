@@ -185,6 +185,29 @@ async function ask(h, text) { const b = said(h).length, c = h.state.chats.length
     ck('R-318-5c 「' + q + '」はグリッド順位の答えにならない', !/グリッド順位は|グリッドはクラス/.test(r.text), r);
     h.dom.window.close();
   }
+  // C-5：実走12/7 デブリーフ（元ログ63499行）。2周目の停止は黒旗（SessionFlags 0x10000）と修理317秒が同じ停止に記録されていたのに、
+  //   「2周目の停止はペナルティだった。何がきっかけでペナルティを受けた？」と目的を断定した。Bridgeの分類（penalty）は変えない。
+  {
+    const D = require('./desktop/debrief-outcome.js');
+    const ev = (relation, penState, repair) => ({ schema_version: 1, race_instance_id: 'sub:90654024', session_num: 2,
+      pit_event_id: 'sub:90654024:session-2:pit-1', driver_pit_sequence: 1, entry: { lap: 2 }, exit: { lap: 3 },
+      execution_relation: relation, penalty_evidence: { state: penState, authority: 'iRacing SessionFlags' },
+      service: { fuel_added_l: 7.93, lane_total_s: 283.5, stall_s: 267.98, repair_s: repair }, plan_reference: null });
+    const run = e => { const o = D.fromSummary({ race_instance_id: 'sub:90654024', session_num: 2, pit_events: [e] });
+      return { q: D.firstQuestion(o, 'ja'), panel: D.lines(o, [], [], 'ja').join('\n'), en: D.firstQuestion(o, 'en'), o }; };
+    const both = run(ev('penalty', 'true', 317.0));
+    ck('C-5a 黒旗＋修理：目的を断定せず、黒旗の観測と修理の記録を別の事実として言う（実走原文）',
+      /2周目の停止では、黒旗の観測と修理の記録の両方がある/.test(both.q) && !/ペナルティだった|ペナルティを受けた/.test(both.q)
+      && /黒旗を観測・修理の記録あり（目的は未確定）/.test(both.panel) && !/ペナルティ（black flag確認）/.test(both.panel)
+      && !/317|268|283/.test(both.q + both.panel) && !/was a penalty/.test(both.en)
+      && both.o.pits[0].relation === 'penalty', both);
+    const flagOnly = run(ev('penalty', 'true', 0.0));
+    ck('C-5b 黒旗のみ：従来どおり（Bridgeの黒旗確認をペナルティとして聞く）',
+      /2周目の停止はペナルティだった/.test(flagOnly.q) && /ペナルティ（black flag確認）/.test(flagOnly.panel) && !/修理/.test(flagOnly.q + flagOnly.panel), flagOnly);
+    const repairOnly = run(ev('unresolved', 'false', 58.5));
+    ck('C-5c 修理のみ：黒旗・ペナルティと言わず、修理は記録の有無だけ（秒数を読まない）',
+      !/黒旗|ペナルティ/.test(String(repairOnly.q) + repairOnly.panel) && /修理の記録あり/.test(repairOnly.panel) && !/58/.test(repairOnly.panel), repairOnly);
+  }
   console.log(`B318 field repro: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();
