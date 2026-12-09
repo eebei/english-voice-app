@@ -1283,17 +1283,21 @@
     // ★修正2：上位クラス接近の照会。クラス名だけで推測せず、実測 competitors から
     //   「どの車が・何秒」を答える。無ければ理由を言う（汎用拒否へ落とさない）。
     if (/(?:GTP|上位クラス|速いクラス|別クラス).{0,10}(?:来て|きて|どこ|どう|近い|後ろ|接近|ギャップ|差|何秒)|(?:来て|接近).{0,8}(?:GTP|上位クラス)/i.test(text)) {
-      const list = Array.isArray(live.competitors) ? live.competitors : [];
-      const behind = list
-        .map(c => ({ idx: integer(c && c.car_idx), num: c && c.car_number, gap: finite(c && c.gap_s) }))
-        .filter(c => c.idx !== null && c.gap !== null && c.gap > 0)
+      // 318：同クラスの順位表（competitors、F2差）は「速いクラス」ではない。755.6秒後方のような数を答えない。
+      //   Bridgeが毎frame観測している faster_behind（速いクラス・接近中・相対秒差）の新しい値だけを使う。
+      const fresh = Number.isFinite(Number(input.snapshotAgeMs)) && Number(input.snapshotAgeMs) <= 3000;
+      const fb = (fresh && Array.isArray(live.faster_behind) ? live.faster_behind : [])
+        .map(c => ({ idx: integer(c && c.car_idx), cls: c && c.class_name, gap: finite(c && c.gap_s), closing: !!(c && c.closing) }))
+        .filter(c => c.idx !== null && c.gap !== null && c.gap > 0 && c.gap <= 30)
         .sort((a, b) => a.gap - b.gap);
-      const nearest = behind[0];
+      const nearest = fb[0];
       if (nearest) {
-        const who = nearest.num ? '#' + nearest.num : 'CarIdx ' + nearest.idx;
+        const cls = nearest.cls || (isJP(lang) ? '速いクラス' : 'faster class');
+        // 小数の秒差は読まない（317）。圏内（6秒／2秒）か、「後方接近」。
+        const lim = nearest.gap <= 2 ? 2 : nearest.gap <= 6 ? 6 : null;
         return answer('faster_class_status', isJP(lang)
-          ? who + '、' + nearest.gap.toFixed(1) + '秒後方。'
-          : 'Nearest behind is ' + who + ' at ' + nearest.gap.toFixed(1) + ' seconds.');
+          ? (lim ? cls + '、後方' + lim + '秒以内。' : cls + '、後方接近。')
+          : (lim ? cls + ', within ' + lim + ' seconds behind.' : cls + ' closing from behind.'));
       }
       return answer('faster_class_unavailable', isJP(lang)
         ? '上位クラスの接近は今の実測では確定できない。推測では言わない。'

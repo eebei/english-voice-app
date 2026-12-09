@@ -93,7 +93,8 @@ console.log('══ ② 実測の反射は残す ══');
 console.log('══ ③ 「その数値は確認できない」を標準応答にしない ══');
 {
   const live = { session_num: 2, class_pos: 12, gap_ahead: 1.4, gap_behind: 2.9,
-    competitors: [{ car_idx: 5, car_number: '7', class_name: 'GTP', class_pos: 1, gap_s: 2.9 }],
+    // 318：速いクラスの答えは、Bridgeが毎frame観測する faster_behind だけから（同クラスの competitors は使わない）
+    faster_behind: [{ car_idx: 5, class_name: 'GTP', gap_s: 2.9, closing: true }],
     gap_authority: {} };
   // 実走で失敗した3つの発話
   const gdp1 = router.route({ text: 'ルナ 継続して gdpのコード教えて。', lang: 'ja', live, snapshotAgeMs: 0 });
@@ -103,7 +104,7 @@ console.log('══ ③ 「その数値は確認できない」を標準応答�
   const gdp2 = router.route({ text: '了解。gdp 来てる？', lang: 'ja', live, snapshotAgeMs: 0 });
   ck('「gdp 来てる？」も同じ intent へ',
     gdp2.handled === true && gdp2.intent === 'faster_class_status', JSON.stringify(gdp2));
-  ck('相手を車番で名指しする', /#7/.test(gdp2.reply), gdp2.reply);
+  ck('圏内（6秒）で答え、小数の秒差は読まない', /GTP、後方6秒以内/.test(gdp2.reply) && !/\d\.\d/.test(gdp2.reply), gdp2.reply);
   const dispute = router.route({ text: 'まだ3秒以内にも入ってない。', lang: 'ja', live, snapshotAgeMs: 0 });
   ck('接近コールへの訂正を訂正として受ける',
     dispute.handled === true && dispute.intent === 'measurement_disputed', JSON.stringify(dispute));
