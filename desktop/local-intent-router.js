@@ -1621,7 +1621,7 @@
   // 「来週」を壊しても intent が変わらず**変異が検出できなかった**（2026-09-06）。
   // 318：サービス完了後の燃料の答えから、指示の口調の文（追加を推奨／N周目までに入る必要がある 等）だけを除き、量・不足量の事実は残す。
   function calmFuelAfterService(reply){
-    const kept=String(reply).split(/(?<=。)/).filter(x=>!/推奨|入る必要|までに(?:ピット|入)|ピットに入|もう一度入/.test(x));
+    const kept=String(reply).split(/(?<=。)/).filter(x=>/(?:入る|入り直す|入らなく)(?:必要)?(?:は)?(?:ない|なし|なくて)|不要/.test(x)||!/推奨|入る必要|までに(?:ピット|入)|ピットに入|もう一度入/.test(x));
     return kept.length?kept.join(''):String(reply);
   }
   function route(input){

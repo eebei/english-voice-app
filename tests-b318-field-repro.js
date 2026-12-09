@@ -147,6 +147,7 @@ async function ask(h, text) { const b = said(h).length, c = h.state.chats.length
     const real = '現在燃料29.1L。ゴールまで約0.3L足りない。余裕1周分(約3.7L)込みで追加3.9Lを推奨。燃料上は21周目までに入る必要がある。クリーン3周からの推定。';
     const out = R.calmFuelAfterService(real);
     ck('R-318-4 完了後の答えから、推奨・「入る必要がある」だけを除き、事実を残す', out === '現在燃料29.1L。ゴールまで約0.3L足りない。クリーン3周からの推定。', out);
+    ck('R-318-4c 「入る必要はない」の安心の文は残す', R.calmFuelAfterService('現在燃料35.0L。最後まで足りる。もう一度入る必要はない。') === '現在燃料35.0L。最後まで足りる。もう一度入る必要はない。');
     ck('R-318-4b 指示の口調が無い答えはそのまま', R.calmFuelAfterService('現在燃料21.4L。最後まで足りる。') === '現在燃料21.4L。最後まで足りる。');
   }
   console.log(`B318 field repro: ${pass} passed, ${fail} failed`);
