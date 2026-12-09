@@ -12,7 +12,7 @@ async function boot(extra = {}) {
   await h.sleep(300);
   h.enterRace({ race: RACE, track: 'Autodromo Nazionale Monza', car: 'Mercedes-AMG GT3 2020', carClass: 'GT3' });
   h.w.eval('globalThis.__said=[];const _am=addMsg;addMsg=function(r,t){if(r===\'ai\')__said.push(String(t));return _am.apply(this,arguments)}');
-  await h.live(Object.assign({ type: 'telemetry_live', lap: 17, laps_total: 21, fuel: 21.4, session_type: 'Race', on_track: true, on_pit_road: false, position: 39, class_position: 30, gap_ahead: 39.39, gap_behind: null }, extra), { race: RACE, lap: extra.lap || 17 });
+  await h.live(Object.assign({ type: 'telemetry_live', lap: 17, laps_total: 21, fuel: 21.4, session_type: 'Race', on_track: true, on_pit_road: false, position: 39, class_position: 30, gap_ahead: 39.39, gap_behind: null }, extra), { race: RACE, lap: extra.lap || 17, fuel: extra.fuel === undefined ? null : extra.fuel });
   return h;
 }
 const said = h => JSON.parse(h.w.eval('JSON.stringify(__said)'));
@@ -120,6 +120,22 @@ async function ask(h, text) { const b = said(h).length, c = h.state.chats.length
     await h.bridge(s);
     const r = await ask(h, 'optional リペアが5分あるけどこれ？  どう思う？');
     ck('R-318-3 ' + label, want.test(r.text) && !/\d周差/.test(r.text), r);
+    h.dom.window.close();
+  }
+  // C-4：実走 50015–50019行。ボックスでの給油中・直後に「16リッター級みたい」→「追加3.9Lを推奨。燃料上は21周目までに入る必要がある」と、進行中のピットに次のピットを重ねた
+  {
+    const h = await boot({ fuel: 29.1, on_pit_road: true, on_track: false, pit_service_status: 1, laps_total: 21 });
+    const r = await ask(h, '16リッター 級 みたい。');
+    ck('C-4a ピット作業中の燃料の発言に、追加給油・次のピットの提案を重ねない', /ピット作業中/.test(r.text) && !/追加|推奨|周目までに|入る必要/.test(r.text) && /29\.1L/.test(r.text) && r.chatCalls === 0, r);
+    const r2 = await ask(h, '燃料は足りる？');
+    ck('C-4b ピット作業中の「足りる？」も、途中の量で過不足を断定しない', /ピット作業中/.test(r2.text) && !/足りない|推奨|\d\.\dL足り/.test(r2.text), r2);
+    h.dom.window.close();
+  }
+  {
+    // 走行中は従来どおり（ピット作業中の案内にしない）
+    const h = await boot({ fuel: 21.4, on_pit_road: false, pit_service_status: 0 });
+    const r = await ask(h, '燃料は足りる？');
+    ck('C-4c 走行中の燃料の質問は、ピット作業中の案内にしない', !/ピット作業中/.test(r.text), r);
     h.dom.window.close();
   }
   console.log(`B318 field repro: ${pass} passed, ${fail} failed`);

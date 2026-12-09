@@ -824,6 +824,16 @@
     const canEstimatePit=pitTimingQuestion&&strategyState?.available&&!strategyState.pit_plan
       &&typeof input.sessionMemory?.fuelPlanningEstimate==='function'
       &&(finite(live.fuel_strategy?.avg_fuel_per_lap)>0||historyFuelEvidence(input,live,sessionAuthority,currentUserId));
+    // 318：ピット作業中（ピットレーン上・サービス中）の燃料の質問に、新しい追加給油・ピットの提案を重ねない（実走12/7 22:34:30、ボックスで「16リッター級みたい」→
+    //   「ゴールまで約0.3L足りない。追加3.9Lを推奨。燃料上は21周目までに入る必要がある」と、進行中のピットの最中に次のピットを提案した）。
+    //   途中の量や作業前の見込みで過不足を断定しない。いまの量だけを言い、確定値は作業が終わってから言う。
+    if (/(?:燃料|給油|足りる|リットル|リッター|何周.{0,4}(?:持つ|もつ|走れる)|何(?:リットル|リッター|L)|fuel|lit(?:er|re)|make it)/i.test(text)
+        && (live.on_pit_road === true || (Number.isFinite(Number(live.pit_service_status)) && Number(live.pit_service_status) > 0))) {
+      const nowFuel = finite(live.fuel);
+      return answer('fuel_status_in_pit', isJP(lang)
+        ? `ピット作業中。${nowFuel !== null ? `いまの燃料は${nowFuel.toFixed(1)}L。` : ''}過不足は、作業が終わってから確定値で言う。`
+        : `In the pit service. ${nowFuel !== null ? `Fuel now ${nowFuel.toFixed(1)} L. ` : ''}I will give the margin after the service is done, with confirmed numbers.`);
+    }
     if (canEstimatePit||/(?:燃料|給油|足りる|リットル|リッター|何周.{0,4}(?:持つ|もつ|走れる)|何(?:リットル|リッター|L)|fuel|lit(?:er|re)|make it)/i.test(text)) {
       if(strategyState?.readonly_projection){
         const a=strategyModule.answerFuel(strategyState,{lang});
