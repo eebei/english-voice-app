@@ -6557,9 +6557,9 @@ function oishiRadio(d, forSpeech=false){
       //     等間隔で来てる場合、"GTPが等間隔に7台くるぞ"」
       //   固まる=一度譲れば終わる / 分かれる=間に息継ぎ / 等間隔=長く付き合う。対処が変わる。
       const cls = d.class_name || '速いクラス';
-      // 317（Owner指定）：GTP／P217の後方接近は小数の秒差を読まず、「後方6秒以内」「後方3秒以内」の二段階に固定する。
-      //   段階はBridgeが渡す approach_limit_s（無ければ stage：1=6秒、2=3秒）。圏内を言えない時は「後方接近」。
-      const _lim = Number.isFinite(Number(d.approach_limit_s)) ? Number(d.approach_limit_s) : (d.stage === 2 ? 3 : d.stage === 1 ? 6 : null);
+      // 317（Owner指定）：GTP／P217の後方接近は小数の秒差を読まず、二段階の「後方N秒以内」に固定する。318（Owner確定 12/9）：第2段は3秒→2秒。
+      //   段階はBridgeが渡す approach_limit_s（無ければ stage：1=6秒、2=2秒）。圏内を言えない時は「後方接近」。
+      const _lim = Number.isFinite(Number(d.approach_limit_s)) ? Number(d.approach_limit_s) : (d.stage === 2 ? 2 : d.stage === 1 ? 6 : null);
       if(_lim == null) return `${cls}、後方接近。`;
       const sec = `後方${_lim}秒以内`;
       const cl  = Array.isArray(d.clusters) ? d.clusters : [];

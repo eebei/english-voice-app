@@ -200,7 +200,7 @@ const json = (h, code) => JSON.parse(h.ev('JSON.stringify(' + code + ')'));
     h.ev("speak('停止車両。',{prio:0,kind:'x'})"); await h.sleep(100);
     await h.bridge(ev(1, 9, 5.8, 4)); await h.bridge(ev(2, 9, 2.9, 1)); await h.bridge(ev(2, 10, 2.8, 1)); await h.sleep(200);
     const q = json(h, 'speakQueue.map(x=>x.text)');
-    ck('R5 同じ車の3秒は待機中の6秒と入れ替わり、別の車の3秒も残る', q.length === 2 && q.every(t => /後方3秒以内/.test(t) && !/\d\.\d/.test(t)), q);   // 317：小数の秒差は読まない。待機中の6秒（5.8）は残らず、同じ車は1回、別の車の3秒も残る
+    ck('R5 同じ車の2秒は待機中の6秒と入れ替わり、別の車の2秒も残る', q.length === 2 && q.every(t => /後方2秒以内/.test(t) && !/\d\.\d/.test(t)), q);   // 317：小数の秒差は読まない。318：第2段は2秒（Owner確定）。待機中の6秒（5.8）は残らず、同じ車は1回、別の車の2秒も残る
     ck('R5b 待ちすぎた秒数は再生前に捨てる', h.ev('speakQueue[0].precheck()') === true && h.ev('(()=>{const n=Date.now;Date.now=()=>n()+3500;const r=speakQueue[1].precheck();Date.now=n;return r})()') === false);
   }
   // R-316-6 訂正と指定の言い方
