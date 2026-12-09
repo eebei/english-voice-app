@@ -2366,7 +2366,7 @@ def director_gate(event):
         event['prio'] = prio
         now = time.time()
         if kind == 'multiclass' and event.get('stage') == 1:
-            # 316：6秒コールは車ごとの段階で重複を防ぐ。P4の発話予算と直前の3秒コール(P1)によるダックで落とさない。
+            # 316：6秒コールは車ごとの段階で重複を防ぐ。P4の発話予算と直前の2秒コール(P1)によるダックで落とさない。
             log("DIRECTOR pass: %s (P%d) approach_prepare" % (kind, prio))
             return True
         ok, why = _director_allows(kind, prio, now)
@@ -2390,7 +2390,7 @@ def director_gate(event):
 #   等間隔の列車＝長時間付き合う覚悟が要る。対処が全く変わるので形を伝える。
 MC_OBSERVE_SEC = 15.0     # 隊列を見るための観測窓
 MC_PREPARE_SEC = 6.0      # 上位クラス接近：準備コール
-MC_IMMINENT_SEC = 3.0     # 上位クラス接近：直前コール
+MC_IMMINENT_SEC = 2.0     # 上位クラス接近：直前コール（318：Owner確定で3秒→2秒）
 MC_PACK_SEC    = 3.0      # この秒数以内に続いていれば「固まっている」
 MC_REARM_SEC   = 8.0      # 準備発話は6秒。再武装はここまで離れた時だけ（境界振動での連呼防止）
 MC_TRAIN_TOLERANCE = 0.5  # 等間隔判定：車間のばらつきが平均のこの割合以内なら「列車」
@@ -2519,7 +2519,7 @@ def evaluate_multiclass_approach(previous, current_gap, now_time,
 def _multiclass_due(cls, candidates, delivered_stages):
     """未報告の接近段階を持つ車を1台返す -> (row, stage) / None。
 
-    直前段階(3秒以内)を準備段階(6秒以内)より先に、同段階は到達が早い順。
+    直前段階(2秒以内)を準備段階(6秒以内)より先に、同段階は到達が早い順。
     秒差が距離からの推定しか無い車は、数値なしの準備段階だけ（直前段階の閾値には使わない）。
     """
     due = []
@@ -2666,7 +2666,7 @@ def broadcast(event):
         return BROADCAST_DROPPED
     # ── 発話「間合い」ゲート ──
     try:
-        # 上位クラス接近は6秒・3秒とも走行操作による保留の対象外。
+        # 上位クラス接近は6秒・2秒とも走行操作による保留の対象外。
         if (event.get('type') == 'radio' and event.get('trigger') in GATEABLE_TRIGGERS
                 and not event.get('_admitted')
                 and _gate_active and not _gate_window_ok):
@@ -8792,7 +8792,7 @@ def poll_iracing():
                             _mc_source = 'sdk_est_time'
                             if _mcgap is None:
                                 _mcgap, _mc_source = -_pd * player_last_lap, 'distance_estimate'
-                            # ★観測窓は広く、発話は準備6秒/直前3秒。
+                            # ★観測窓は広く、発話は準備6秒/直前2秒。
                             # 出所が変わった標本同士は比べない（出所の切替を接近と読まない）。
                             multiclass_gap_history.pop(
                                 (_mi, 'distance_estimate' if _mc_source == 'sdk_est_time' else 'sdk_est_time'), None)
