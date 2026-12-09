@@ -122,21 +122,32 @@ async function ask(h, text) { const b = said(h).length, c = h.state.chats.length
     ck('R-318-3 ' + label, want.test(r.text) && !/\d周差/.test(r.text), r);
     h.dom.window.close();
   }
-  // C-4：実走 50015–50019行。ボックスでの給油中・直後に「16リッター級みたい」→「追加3.9Lを推奨。燃料上は21周目までに入る必要がある」と、進行中のピットに次のピットを重ねた
-  {
-    const h = await boot({ fuel: 29.1, on_pit_road: true, on_track: false, pit_service_status: 1, laps_total: 21 });
+  // C-4：実走 50015–50019行。ボックス（PlayerCarPitSvStatus=2＝サービス完了後、速度0）で「16リッター級みたい」→「追加3.9Lを推奨。燃料上は21周目までに入る必要がある」と、
+  //   出発前に指示の口調で次のピットを提案した。R-318-4：抑えるのは状態1（実行中）だけ。完了後は事実（量・不足量）を答え、指示の口調を付けない。
+  for (const [label, status, want, not] of [
+    ['状態1（実行中）：いまの量だけ、過不足は作業が終わってから', 1, /ピット作業中。いまの燃料は29\.1L。過不足は、作業が終わってから/, /足りない|推奨|周目までに/],
+    ['状態100（サービスが正常でない）：「作業中」と言わない', 100, /サービスが正常に進んでいない/, /ピット作業中|足りない|推奨/],
+    ['状態2（完了）：抑えず、通常の確定値の答え（作業中とは言わない）', 2, /現在燃料29\.1L/, /ピット作業中|作業が終わってから/],
+    ['状態0（ボックス待機・作業前）：抑えない', 0, /現在燃料29\.1L/, /ピット作業中|作業が終わってから/],
+  ]) {
+    const h = await boot({ fuel: 29.1, on_pit_road: true, on_track: false, pit_service_status: status, laps_total: 21 });
     const r = await ask(h, '16リッター 級 みたい。');
-    ck('C-4a ピット作業中の燃料の発言に、追加給油・次のピットの提案を重ねない', /ピット作業中/.test(r.text) && !/追加|推奨|周目までに|入る必要/.test(r.text) && /29\.1L/.test(r.text) && r.chatCalls === 0, r);
-    const r2 = await ask(h, '燃料は足りる？');
-    ck('C-4b ピット作業中の「足りる？」も、途中の量で過不足を断定しない', /ピット作業中/.test(r2.text) && !/足りない|推奨|\d\.\dL足り/.test(r2.text), r2);
+    ck('C-4 ' + label, want.test(r.text) && !not.test(r.text) && r.chatCalls === 0, r);
     h.dom.window.close();
   }
   {
-    // 走行中は従来どおり（ピット作業中の案内にしない）
     const h = await boot({ fuel: 21.4, on_pit_road: false, pit_service_status: 0 });
     const r = await ask(h, '燃料は足りる？');
-    ck('C-4c 走行中の燃料の質問は、ピット作業中の案内にしない', !/ピット作業中/.test(r.text), r);
+    ck('C-4 走行中の燃料の質問は、ピット作業中の案内にしない', !/ピット作業中/.test(r.text), r);
     h.dom.window.close();
+  }
+  {
+    // 完了後の答えは、量・不足量の事実を残し、指示の口調（推奨／入る必要がある）だけを除く（実走50019行の原文で）
+    const R = require('./desktop/local-intent-router.js');
+    const real = '現在燃料29.1L。ゴールまで約0.3L足りない。余裕1周分(約3.7L)込みで追加3.9Lを推奨。燃料上は21周目までに入る必要がある。クリーン3周からの推定。';
+    const out = R.calmFuelAfterService(real);
+    ck('R-318-4 完了後の答えから、推奨・「入る必要がある」だけを除き、事実を残す', out === '現在燃料29.1L。ゴールまで約0.3L足りない。クリーン3周からの推定。', out);
+    ck('R-318-4b 指示の口調が無い答えはそのまま', R.calmFuelAfterService('現在燃料21.4L。最後まで足りる。') === '現在燃料21.4L。最後まで足りる。');
   }
   console.log(`B318 field repro: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

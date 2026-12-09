@@ -824,15 +824,18 @@
     const canEstimatePit=pitTimingQuestion&&strategyState?.available&&!strategyState.pit_plan
       &&typeof input.sessionMemory?.fuelPlanningEstimate==='function'
       &&(finite(live.fuel_strategy?.avg_fuel_per_lap)>0||historyFuelEvidence(input,live,sessionAuthority,currentUserId));
-    // 318：ピット作業中（ピットレーン上・サービス中）の燃料の質問に、新しい追加給油・ピットの提案を重ねない（実走12/7 22:34:30、ボックスで「16リッター級みたい」→
-    //   「ゴールまで約0.3L足りない。追加3.9Lを推奨。燃料上は21周目までに入る必要がある」と、進行中のピットの最中に次のピットを提案した）。
-    //   途中の量や作業前の見込みで過不足を断定しない。いまの量だけを言い、確定値は作業が終わってから言う。
+    // 318：ピット作業の最中に、新しい追加給油・次のピットの提案を重ねない（実走12/7 22:34:30）。iRacing の PlayerCarPitSvStatus：
+    //   1＝サービス実行中 → いまの量だけ言い、過不足は作業が終わってから。2＝完了 → 最終値なので従来の確定値で答える（推奨の口調だけ route() で事実に直す）。
+    //   100番台＝サービスが正常でない（位置ずれ等）。0＝作業前（ピットレーン上でも抑えない）。
     if (/(?:燃料|給油|足りる|リットル|リッター|何周.{0,4}(?:持つ|もつ|走れる)|何(?:リットル|リッター|L)|fuel|lit(?:er|re)|make it)/i.test(text)
-        && (live.on_pit_road === true || (Number.isFinite(Number(live.pit_service_status)) && Number(live.pit_service_status) > 0))) {
+        && Number.isFinite(Number(live.pit_service_status)) && (Number(live.pit_service_status) === 1 || Number(live.pit_service_status) >= 100)) {
       const nowFuel = finite(live.fuel);
+      const abnormal = Number(live.pit_service_status) >= 100;
       return answer('fuel_status_in_pit', isJP(lang)
-        ? `ピット作業中。${nowFuel !== null ? `いまの燃料は${nowFuel.toFixed(1)}L。` : ''}過不足は、作業が終わってから確定値で言う。`
-        : `In the pit service. ${nowFuel !== null ? `Fuel now ${nowFuel.toFixed(1)} L. ` : ''}I will give the margin after the service is done, with confirmed numbers.`);
+        ? (abnormal ? `ピットのサービスが正常に進んでいない。${nowFuel !== null ? `いまの燃料は${nowFuel.toFixed(1)}L。` : ''}過不足は、サービスが済んでから確定値で言う。`
+          : `ピット作業中。${nowFuel !== null ? `いまの燃料は${nowFuel.toFixed(1)}L。` : ''}過不足は、作業が終わってから確定値で言う。`)
+        : (abnormal ? `The pit service is not proceeding normally. ${nowFuel !== null ? `Fuel now ${nowFuel.toFixed(1)} L. ` : ''}I will give the margin once the service is done.`
+          : `In the pit service. ${nowFuel !== null ? `Fuel now ${nowFuel.toFixed(1)} L. ` : ''}I will give the margin after the service is done, with confirmed numbers.`));
     }
     if (canEstimatePit||/(?:燃料|給油|足りる|リットル|リッター|何周.{0,4}(?:持つ|もつ|走れる)|何(?:リットル|リッター|L)|fuel|lit(?:er|re)|make it)/i.test(text)) {
       if(strategyState?.readonly_projection){
@@ -1616,6 +1619,11 @@
 
   // normalizeLapWords を公開するのは検査のため。route() 経由だけでは
   // 「来週」を壊しても intent が変わらず**変異が検出できなかった**（2026-09-06）。
+  // 318：サービス完了後の燃料の答えから、指示の口調の文（追加を推奨／N周目までに入る必要がある 等）だけを除き、量・不足量の事実は残す。
+  function calmFuelAfterService(reply){
+    const kept=String(reply).split(/(?<=。)/).filter(x=>!/推奨|入る必要|までに(?:ピット|入)|ピットに入|もう一度入/.test(x));
+    return kept.length?kept.join(''):String(reply);
+  }
   function route(input){
     // 317：車番を指定した他車の直近周・平均・クラス順位は、全車snapshot由来の値だけで答える（自車の値や別車の値に取り違えない）。
     if(input&&input.carLookup&&typeof input.carLookup.answer==='function'){
@@ -1623,6 +1631,10 @@
       if(car&&car.handled&&car.reply)return answer(car.intent||'car_lookup',car.reply,null);
     }
     const out=routeLegacy(input);
+    // 318：サービス完了（PitSvStatus=2）後の燃料の答えは最終値で言うが、「追加を推奨」「N周目までに入る必要がある」という指示の口調は付けない（事実＝量と不足量だけ）。
+    if(out?.handled&&out.intent==='fuel_status'&&input&&input.live&&Number(input.live.pit_service_status)===2&&typeof out.reply==='string'){
+      out.reply=calmFuelAfterService(out.reply);
+    }
     if(out?.handled&&out.intent==='fuel_status'&&/(?:周回数|何周目|ラップ数|lap count|current lap)/i.test(String(input?.text||''))){
       const live=input.live||{},lap=integer(live.lap),left=integer(live.finish_crossings_authority),jp=isJP(input.lang||'ja');
       out.reply+=jp?` 現在${lap===null?'周回数は不明':lap+'周目'}。${left!==null?'残りライン通過は'+left+'回。':''}`
@@ -1635,6 +1647,6 @@
     return out;
   }
 
-  return { route, QUESTION_CANDIDATES, matchQuestionCandidate, formatDuration, formatLapTime, fuelWindowStatus, normalizeLapWords,
+  return { route, calmFuelAfterService, QUESTION_CANDIDATES, matchQuestionCandidate, formatDuration, formatLapTime, fuelWindowStatus, normalizeLapWords,
     driverPlanCommand, classifyDriverIntent, isRetireDeclaration, isPitServiceRequest };
 }));
