@@ -150,6 +150,25 @@ async function ask(h, text) { const b = said(h).length, c = h.state.chats.length
     ck('R-318-4c 「入る必要はない」の安心の文は残す', R.calmFuelAfterService('現在燃料35.0L。最後まで足りる。もう一度入る必要はない。') === '現在燃料35.0L。最後まで足りる。もう一度入る必要はない。');
     ck('R-318-4b 指示の口調が無い答えはそのまま', R.calmFuelAfterService('現在燃料21.4L。最後まで足りる。') === '現在燃料21.4L。最後まで足りる。');
   }
+  // C-6：実走 7243–7404行（21:58、SessionState 1・順位未付与）。「このクラスのグリッド何番か」→ LLMの汎用文、続く「ちなみに9番手です」は「了解」だけで記録されなかった
+  {
+    const h = await boot({ position: 0, class_position: 0 });
+    const r1 = await ask(h, '俺のこのクラスのグリッド 何番か知ってる？');
+    ck('C-6a グリッドが取れない時は理由を言う（LLMへ回さず、数を作らない）', /グリッド順位はまだ取れていない/.test(r1.text) && !/\d番手/.test(r1.text) && r1.chatCalls === 0, r1);
+    const r2 = await ask(h, 'ちなみに 9 番手です。');
+    ck('C-6b 申告は「ドライバー申告」として記録する', /クラス9番手.{0,12}ドライバー申告/.test(r2.text) && r2.chatCalls === 0, r2);
+    const r3 = await ask(h, 'グリッド何番だった？');
+    ck('C-6c 以後の質問には、出所（申告）つきで同じ値を答える', /グリッドはクラス9番手。ドライバー申告の値/.test(r3.text) && r3.chatCalls === 0, r3);
+    h.dom.window.close();
+  }
+  {
+    // 文脈なしの「9番手」は、グリッドとして記録しない（レース中の順位の発話など）
+    const h = await boot({});
+    const r = await ask(h, '今 9番手です。');
+    const r2 = await ask(h, 'グリッド何番？');
+    ck('C-6d グリッドの文脈が無い「9番手です」は記録しない', /まだ取れていない/.test(r2.text) && !/9番手/.test(r2.text), { r, r2 });
+    h.dom.window.close();
+  }
   console.log(`B318 field repro: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();

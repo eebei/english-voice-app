@@ -3265,6 +3265,8 @@ async function sendMsg(inputSource, entry){
         const lead=sn.cars.find(c=>c&&c.r==='car'&&c.st==='ok'&&(overall?c.p===1:(c.cp===1&&c.c===own.c)));
         if(!lead||!Number.isInteger(lead.lc)||typeof lead.d!=='number'||lead.d<0)return null;
         const diff=(lead.lc+lead.d)-(own.lc+own.d);return diff<0?0:Math.floor(diff);}catch(_){return null;}},
+      // 318：グリッド。Driverの申告（「9番手です」）を同じrace/sessionの間だけ記録し、以後の答えに使う（出所は申告と言う）。
+      gridRecord:(typeof gridMemo!=='undefined'&&gridMemo&&gridMemo.scope===gridScopeKey())?gridMemo:null,
       // 318：直前のローカル回答が「取れていない」だった時の追質問（「取得しとけよ」「そのデータを教えろ」）を、LLMの作り話にしない。
       recentLocal:(typeof lastLocalMemo!=='undefined'&&lastLocalMemo)?{intent:lastLocalMemo.intent,unavailable:lastLocalMemo.unavailable,ageMs:Date.now()-lastLocalMemo.at}:null,
       lang:(sel==='Kanbe'||sel==='Oishi'||sel==='HajimeJP'||sel==='LunaJP')?'ja':'en',
@@ -3332,6 +3334,7 @@ async function sendMsg(inputSource, entry){
     : (_afterFinish&&_routedIntent&&_routedIntent.intent!=='acknowledgement'&&_routedIntent.action?.type!=='delete_race_memory') ? null
     : _routedIntent;
   // 318：追質問の記憶は直前の1回のローカル回答だけ。別の話題（ローカルで答えない・LLMへ回る）が挟まったら捨てる。
+  if(localIntent&&localIntent.handled&&localIntent.gridReport&&Number.isInteger(localIntent.gridReport.class_pos)){gridMemo={scope:gridScopeKey(),class_pos:localIntent.gridReport.class_pos,source:'driver_report',at:Date.now()};}
   lastLocalMemo=(localIntent&&localIntent.handled)?{intent:localIntent.intent,unavailable:localIntent.confidence==='unavailable',at:Date.now()}:null;
   if(localIntent && localIntent.handled){
     let reply=localIntent.reply;
@@ -6921,6 +6924,8 @@ function fieldSnapshotStats(){return fieldSnapshotReceiver.stats();}
 //   後ろ2台が先に入る場合も試算し、給油後の共通地点でどちらが前に出そうかを返す。計算結果は STR-001 のパケットへ付き、
 //   走行中のLUNA提案（決定論の文面・LLM 0回）と、Driverの質問/「じゃあ次周なら？」（LLM 1回/ターン）の両方が同じ計算版を使う。
 //   名簿の全車を同時に観測できない間は、復帰先を「空いている」と言わない。相手の給油予定は仮定。提案は実行指示ではない（採用は既存のPlan/ACK）。
+let gridMemo=null;   // 318：Driver申告のグリッド（同じrace_instance_id＋session_numの間だけ）
+function gridScopeKey(){return lastTelemetry?[lastTelemetry.race_instance_id,lastTelemetry.session_num].join('|'):'';}
 let lastLocalMemo=null;   // 318：直前のローカル回答の話題と「取れていない」だったか（追質問用）
 const undercutTracker=PitwallUndercutForecast.createTracker();
 const undercutState={lastEventAt:0,proposalKey:null,proposalLapKey:'',proposals:[],skips:{}};

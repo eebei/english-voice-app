@@ -1074,6 +1074,27 @@
         return answer('repair_consult', parts.join(ja ? '。' : '. ') + (ja ? '。' : '. ') + tail);
       }
     }
+    // 318：グリッド（開始順位）。実走12/7 21:58：「このクラスのグリッド何番か」→ LLMの汎用文「まだ確定データが来てない」、続く「ちなみに9番手です」は「了解」だけで記録されず、次の質問で使えない。
+    //   開始前（SessionState 1）は順位が付いていない（Pos 0）ので、取れていない時は理由を言う。Driverの申告は「申告」として記録し、以後の答えでは出所（申告）を言う。数は作らない。
+    {
+      const gridAsk = /(?:グリッド|スタート(?:位置|順位|ポジション|ポジ)|予選(?:順位|何位)|スタート.{0,4}何番|何番.{0,4}スタート)/.test(text)
+        && /[?？]|何番|何位|いくつ|知って|教えて|わかる|分かる|どこ/.test(text) && !/(?:前回|昨日|先週|前の)/.test(text);
+      const reported = text.match(/(?:グリッド|スタート)[^0-9０-９]{0,8}([0-9０-９]{1,2})\s*番手|(?:ちなみに|実は|俺は|僕は)?\s*([0-9０-９]{1,2})\s*番手(?:です|だ|だよ|スタート|から)/);
+      const gridCtx = input.recentLocal && input.recentLocal.intent === 'grid_status' && Number.isFinite(Number(input.recentLocal.ageMs)) && Number(input.recentLocal.ageMs) <= 180000;
+      const half = v => Number(String(v).replace(/[０-９]/g, d => String.fromCharCode(d.charCodeAt(0) - 0xFEE0)));
+      const own = input.gridRecord && Number.isInteger(input.gridRecord.class_pos) && input.gridRecord.class_pos > 0 ? input.gridRecord : null;
+      if (reported && (gridCtx || /グリッド|スタート/.test(text)) && !gridAsk) {
+        const n = half(reported[1] || reported[2]);
+        if (Number.isInteger(n) && n >= 1 && n <= 99) {
+          return answer('grid_report', isJP(lang) ? `了解。グリッドはクラス${n}番手、ドライバー申告として記録した。` : `Copy. Grid class P${n}, recorded as driver-reported.`, null, { gridReport: { class_pos: n, source: 'driver_report' } });
+        }
+      }
+      if (gridAsk) {
+        return answer('grid_status', own
+          ? (isJP(lang) ? `グリッドはクラス${own.class_pos}番手。${own.source === 'driver_report' ? 'ドライバー申告の値。' : ''}` : `Grid: class P${own.class_pos}${own.source === 'driver_report' ? ' (driver-reported).' : '.'}`)
+          : (isJP(lang) ? 'グリッド順位はまだ取れていない。開始前は順位が付いていないので、スタート後に言う。申告があれば記録する。' : 'The grid position is not available yet; positions are not assigned before the start. Tell me and I will record it.'));
+      }
+    }
     // Build 287 field replay: Google correctly transcribed both
     // "ベストラップ いくつ？" and the punctuation-shifted
     // "ベストラップ わかります。".  Sending either to the LLM let the
