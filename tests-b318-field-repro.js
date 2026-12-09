@@ -192,10 +192,23 @@ async function ask(h, text) { const b = said(h).length, c = h.state.chats.length
     const ev = (relation, penState, repair) => ({ schema_version: 1, race_instance_id: 'sub:90654024', session_num: 2,
       pit_event_id: 'sub:90654024:session-2:pit-1', driver_pit_sequence: 1, entry: { lap: 2 }, exit: { lap: 3 },
       execution_relation: relation, penalty_evidence: { state: penState, authority: 'iRacing SessionFlags' },
-      service: { fuel_added_l: 7.93, lane_total_s: 283.5, stall_s: 267.98, repair_s: repair }, plan_reference: null });
-    const run = e => { const o = D.fromSummary({ race_instance_id: 'sub:90654024', session_num: 2, pit_events: [e] });
+      service: { fuel_added_l: 7.93, lane_total_s: 283.5, stall_s: 267.98, repair_s: repair }, plan_reference: { decision_id: 'd1', selected_plan: 'A', target_lap: 12 } });
+    const plan = { available: true, records: [{ decision_id: 'd1', race_instance_id: 'sub:90654024', session_num: 2, phase: 'invalidated',
+      reason: 'penalty_pit', execution_relation: 'penalty', terminal_pit_event_id: 'sub:90654024:session-2:pit-1', resolved_pit_sequence: 1,
+      selected_plan: 'A', target_lap: 12 }] };
+    const run = (e, withPlan) => { const o = D.fromSummary({ race_instance_id: 'sub:90654024', session_num: 2, pit_events: [e], ...(withPlan ? { plan_outcomes: plan } : {}) });
       return { q: D.firstQuestion(o, 'ja'), panel: D.lines(o, [], [], 'ja').join('\n'), en: D.firstQuestion(o, 'en'), o }; };
     const both = run(ev('penalty', 'true', 317.0));
+    const bothPlan = run(ev('penalty', 'true', 317.0), true);
+    ck('R-318-6a 黒旗＋修理の停止に結合したPlanの失効理由も、ペナルティと断定しない',
+      /Plan A（12周目） → 失効：黒旗・修理の停止（目的は未確定） \(Pit 1\)/.test(bothPlan.panel) && !/ペナルティ/.test(bothPlan.panel)
+      && bothPlan.o.plans[0].reason === 'penalty_pit', bothPlan.panel);
+    const flagPlan = run(ev('penalty', 'true', 0.0), true);
+    ck('R-318-6b 黒旗のみの停止は、Planの失効理由も従来どおり「失効：ペナルティピット」',
+      /Plan A（12周目） → 失効：ペナルティピット \(Pit 1\)/.test(flagPlan.panel), flagPlan.panel);
+    const bothPlanEn = D.lines(bothPlan.o, [], [], 'en').join('\n');
+    ck('R-318-6c 英語も同じ（penaltyと断定しない）', /invalidated by a black-flag and repair stop/.test(bothPlanEn) && !/penalty/i.test(bothPlanEn), bothPlanEn);
+
     ck('C-5a 黒旗＋修理：目的を断定せず、黒旗の観測と修理の記録を別の事実として言う（実走原文）',
       /2周目の停止では、黒旗の観測と修理の記録の両方がある/.test(both.q) && !/ペナルティだった|ペナルティを受けた/.test(both.q)
       && /黒旗を観測・修理の記録あり（目的は未確定）/.test(both.panel) && !/ペナルティ（black flag確認）/.test(both.panel)

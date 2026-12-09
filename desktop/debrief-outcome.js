@@ -292,7 +292,12 @@
       out.push(ja ? 'Plan結果：Bridge記録なし（推測しない）' : 'Plan outcome: no Bridge record (not inferred)');
     }
     for (const r of outcome.plans) {
-      const word = r.terminal ? reasonWord(r.reason, lang) : (ja ? '終了時点で未実行' : 'still open at the summary');
+      // 318 C-5（R-318-6）：結合した停止が黒旗＋修理の記録なら、Planの失効理由もペナルティと断定しない（Lifecycleのreasonは変えない）。
+      const linkedPit = r.pit_event_id ? outcome.pits.find(x => x.pit_event_id === r.pit_event_id) : null;
+      const word = !r.terminal ? (ja ? '終了時点で未実行' : 'still open at the summary')
+        : (r.reason === 'penalty_pit' && linkedPit && linkedPit.repair_recorded
+          ? (ja ? '失効：黒旗・修理の停止（目的は未確定）' : 'invalidated by a black-flag and repair stop (purpose not settled)')
+          : reasonWord(r.reason, lang));
       if (!word) continue;
       const head = `Plan ${r.selected_plan || '?'}` + (r.target_lap !== null ? (ja ? `（${r.target_lap}周目）` : ` (lap ${r.target_lap})`) : '')
         + (r.after_pit_sequence ? (ja ? `［Pit ${r.after_pit_sequence}後に再計算］` : ` [recalculated after pit ${r.after_pit_sequence}]`) : '');
