@@ -20,14 +20,14 @@ class Stages(unittest.TestCase):
         self.assertEqual([b._catchup_stage_of(g) for g in (10.1, 10.0, 7.0, 3.0, 1.5, 0.4)], [0, 1, 2, 3, 3, 3])
 
     def test_faster_class_is_fixed_at_6_and_3(self):
-        self.assertEqual((b.MC_PREPARE_SEC, b.MC_IMMINENT_SEC), (6.0, 3.0))
+        self.assertEqual((b.MC_PREPARE_SEC, b.MC_IMMINENT_SEC), (6.0, 2.0))
         self.assertIsNone(b._multiclass_due('GTP', [row(1, 6.1)], {}))
         self.assertEqual(b._multiclass_due('GTP', [row(1, 6.0)], {})[1], 1)
         self.assertEqual(b._multiclass_due('GTP', [row(1, 3.1)], {})[1], 1)
-        self.assertEqual(b._multiclass_due('GTP', [row(1, 3.0)], {})[1], 2)
+        self.assertEqual(b._multiclass_due('GTP', [row(1, 2.0)], {})[1], 2)
 
-    def test_a_fast_approach_that_jumps_to_3_goes_straight_to_stage_2(self):
-        self.assertEqual(b._multiclass_due('GTP', [row(1, 2.4)], {})[1], 2)
+    def test_a_fast_approach_that_jumps_to_2_goes_straight_to_stage_2(self):
+        self.assertEqual(b._multiclass_due('GTP', [row(1, 1.8)], {})[1], 2)
 
     def test_a_reported_front_car_does_not_hide_the_next_car(self):
         due = b._multiclass_due('GTP', [row(1, 2.0, eta=1.0), row(2, 5.5, eta=9.0)], {('GTP', 1): 2})
@@ -83,9 +83,9 @@ class Delivery(unittest.TestCase):
         self.now = 110.0
         self.assertEqual(b.broadcast(b._bind_gap_radio({'type': 'radio', 'trigger': 'gap_trend'})), b.BROADCAST_DROPPED)
 
-    def test_cars_counted_in_one_call_are_not_announced_again_for_preparation(self):
+    def test_pack_does_not_consume_another_cars_call(self):
         b.broadcast(self.call(pack=(9, 10)))
-        self.assertEqual(b._mc_approach_latch.stages, {('GTP', 9): 1, ('GTP', 10): 1})
+        self.assertEqual(b._mc_approach_latch.stages, {('GTP', 9): 1})
 
     def test_a_numberless_notice_is_delivered_and_a_number_needs_the_relative_value(self):
         self.assertEqual(b.broadcast(self.call(delta=None, source='distance_estimate')), b.BROADCAST_DISPATCHED)

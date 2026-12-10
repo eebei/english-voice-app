@@ -540,6 +540,8 @@ echo "317 車番指定の他車の質問（実renderer入口）"
 if out=$(node tests-b317-car-lookup.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep -E "❌|FATAL"|head -10; fail=1; fi
 echo "318 実走原文から固定した会話の失敗入力（実renderer入口）"
 if out=$(node tests-b318-field-repro.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep -E "❌|FATAL"|head -10; fail=1; fi
+echo "▶ 318 Bridge反射統合（同じ車の再生前確認・別車通知の保持・停止車／左右並走の優先）"
+if out=$(node tests-b318-reflex-integration.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep -E "❌|FATAL"|head -10; fail=1; fi
 if out=$(node irsdk-bridge/tests_b316_server_start_log.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|tail -15; fail=1; fi
 
 echo ""
