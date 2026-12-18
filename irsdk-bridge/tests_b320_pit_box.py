@@ -81,6 +81,13 @@ class PitBoxScope(unittest.TestCase):
         self.assertEqual(calls, [('pit_box_here', None)])   # not used for distances
         self.assertTrue(result.logs_containing('PIT BOX sdk_reference=0.5000'), result.logs_containing('PIT BOX'))
 
+    def test_telemetry_live_carries_own_lap_position(self):
+        # 320 P-2：画面側が「退出から1周」を距離で測るための値。
+        result, _ = run(pit_visit(2, RACE_BOX, t0=100))
+        live = [b for b in result.broadcasts if b.get('type') == 'telemetry_live']
+        self.assertTrue(live and all('lap_dist_pct' in b for b in live), live[:1])
+        self.assertAlmostEqual(live[-1]['lap_dist_pct'], (RACE_BOX + 0.05) % 1.0, places=4)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -10401,6 +10401,8 @@ def poll_iracing():
                                         or latest_endurance_plan)))
             _publish_or_stage({
                 'type': 'telemetry_live',
+                # 320 P-2：自車の周回内の位置。ピット退出から実際に1周走ったかを画面側が測る（周回番号では測れない）。
+                'lap_dist_pct': reader.read_float('LapDistPct'),
                 'class_pos': class_pos,
                 'pos': pos,
                 'fuel': round(fuel, 1) if fuel is not None else None,

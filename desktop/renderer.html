@@ -7202,7 +7202,7 @@ function updatePitWatch(live){
   }
   if(pitWatchState.ownWasInPit&&!ownInPit){
     pitWatchState.ownExitLap=Number(live.lap);
-    if(pitWatchState.follow) pitWatchState.follow.exit_lap=Number(live.lap);
+    if(pitWatchState.follow) Object.assign(pitWatchState.follow,{exit_lap:Number(live.lap),travelled:0,last_pct:null});
     pitWatchState.pitSeen=new Set([...pitWatchState.pitSeen].filter(i=>pitWatchState.follow&&i===pitWatchState.follow.car_idx));
   }
   pitWatchState.ownWasInPit=ownInPit;
@@ -7272,7 +7272,7 @@ function pitDirectRival(row,live){
   return Number.isInteger(own)&&Number.isInteger(pos)&&Math.abs(own-pos)===1&&Number.isFinite(row.progress_delta)&&Math.abs(row.progress_delta)<0.5;
 }
 function pitFollowRecord(t){return {car_idx:t.car_idx,car_number:t.car_number||null,direct:t.source!=='nearest_within_10s',
-  frozen:false,exit_lap:null,seen_out:false,pitted:false,rejoined_at:null,done:false,interim_said:false};}
+  frozen:false,exit_lap:null,travelled:0,last_pct:null,seen_out:false,pitted:false,rejoined_at:null,done:false,interim_said:false};}
 // 順位の上の前後。周回差があれば秒差では言わず周で言う。根拠が無い・矛盾する・並走と区別できない時は null。
 function pitReturnRelation(row){
   if(!row||row.on_pit!==false||!Number.isFinite(row.rel_gap_s)||!Number.isFinite(row.progress_delta)) return null;
@@ -7292,6 +7292,12 @@ function reportPitFollow(live){
   const f=pitWatchState.follow;
   if(!f||!live||selMode!=='race'||!iracingLive||!/race/i.test(String(live.session_type||''))||pitWatchState.scope!==pitCompareScopeKey(live)) return;
   const row=pitReturnRow(f,pitWatchRows(live));
+  // 自車の退出から走った距離（周）。周回番号は使わない（出口がS/Fラインの手前だと数秒で番号が変わる）。
+  const pct=live.lap_dist_pct;
+  if(f.exit_lap!==null&&typeof pct==='number'&&pct>=0&&pct<=1){
+    if(f.last_pct!==null){const step=(pct-f.last_pct+1)%1;if(step<0.5){f.travelled+=step;f.last_pct=pct;}}
+    else f.last_pct=pct;
+  }
   if(!row||f.done) return;
   if(row.on_pit===true&&row.track_surface!==-1){
     f.rejoined_at=null;
@@ -7301,8 +7307,8 @@ function reportPitFollow(live){
   const own=live.on_pit_road===true;
   if(!f.pitted){
     if(row.on_pit===false) f.seen_out=true;
-    // 未入庫の途中経過：自車退出の1周後の周の間に、根拠が揃った時だけ1回。
-    if(f.direct&&!f.interim_said&&f.exit_lap!==null&&!own&&Number(live.lap)===f.exit_lap+1&&!pitWatchState.pitSeen.has(f.car_idx)&&row.track_surface===3){
+    // 未入庫の途中経過：自車退出から1周走った後の次の1周の間に、根拠が揃った時だけ1回。
+    if(f.direct&&!f.interim_said&&f.exit_lap!==null&&!own&&f.travelled>=1&&f.travelled<2&&!pitWatchState.pitSeen.has(f.car_idx)&&row.track_surface===3){
       const rel=pitReturnRelation(row);
       if(rel&&!rel.laps&&Math.abs(rel.gap)<=PIT_INTERIM_MAX_GAP_S){f.interim_said=true;sayPitFollow(live,f,'interim',row,rel);}
     }

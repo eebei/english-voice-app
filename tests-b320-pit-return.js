@@ -18,11 +18,20 @@ async function boot() {
   h.w.eval("globalThis.__said=[];const _am=addMsg;addMsg=function(r,t){if(r==='ai')__said.push(String(t));return _am.apply(this,arguments)}");
   h.ev("globalThis.__pre={};const _s=speak;speak=function(x,o){if(o&&/^pit_(entry|rejoin|interim)$/.test(o.kind)){__pre[o.kind]=o.precheck;__pre.prio=o.prio}return _s.apply(this,arguments)}");
   let frame = 100;
+  h.pct = 0.5;
+  // 自車が laps 周ぶん走る（1/4周ずつ）。周回番号はS/Fラインを越えた時に進む。
+  h.drive = async (laps, cars) => {
+    for (let i = 0; i < Math.round(laps * 4); i++) {
+      if (h.pct + 0.25 >= 1) h.lapNo += 1;
+      h.pct = Math.round(((h.pct + 0.25) % 1) * 1000) / 1000;
+      await h.frame(h.lapNo, false, cars);
+    }
+  };
   h.wait = () => h.ev('(()=>{if(!globalThis.__now){globalThis.__now=Date.now;globalThis.__off=0;Date.now=()=>globalThis.__now.call(Date)+globalThis.__off}globalThis.__off+=3100})()');
   h.frame = async (lap, ownPit, cars, extra, epoch) => {
-    frame += 1;
+    frame += 1; h.lapNo = lap;
     await h.live(Object.assign({ type: 'telemetry_live', lap, laps_total: 0, session_type: 'Race', on_track: true, on_pit_road: ownPit,
-      fuel: 20, position: 10, class_position: 10, competitors: cars, source_frame_sequence: frame, session_num: 2, race_instance_id: RACE }, extra || {}),
+      fuel: 20, position: 10, class_position: 10, competitors: cars, lap_dist_pct: h.pct, source_frame_sequence: frame, session_num: 2, race_instance_id: RACE }, extra || {}),
       { race: RACE, lap, fuel: 20, onPitRoad: ownPit, session: (extra && extra.session_num) || 2, epoch: epoch || 'epoch-a' });
     await h.sleep(20);
   };
@@ -40,11 +49,11 @@ async function run(name, fn) { const h = await boot(); try { await fn(h); } fina
 (async () => {
   await run('main', async h => {
     await ownStop(h);
-    await h.frame(13, false, [car(3, 24), car(14, 1.0)]);
-    ck('P2-1 退出直後・相手がコース上の間は何も言わない', calls(h).length === 0, calls(h));
-    await h.frame(14, false, [car(3, 4.2), car(14, 1.0)]);
-    ck('P2-19 自車退出の1周後も未入庫なら、途中経過を1回', calls(h).length === 1 && calls(h)[0] === '3番はまだピットに入っていない。現在は後方約4秒。', calls(h));
-    await h.frame(14, false, [car(3, 4.0)]); await h.frame(15, false, [car(3, 4)]); await h.frame(19, false, [car(3, 25)]);
+    await h.drive(0.75, [car(3, 4.2), car(14, 1.0)]);
+    ck('P2-1 退出直後・1周走る前は何も言わない（周回番号が進んでいても）', calls(h).length === 0 && h.lapNo === 14, { l: h.lapNo, c: calls(h) });
+    await h.drive(0.25, [car(3, 4.2), car(14, 1.0)]);
+    ck('P2-19 自車退出から1周走っても未入庫なら、途中経過を1回', calls(h).length === 1 && calls(h)[0] === '3番はまだピットに入っていない。現在は後方約4秒。', calls(h));
+    await h.drive(1.5, [car(3, 4)]); await h.frame(19, false, [car(3, 25)]);
     ck('P2-20 途中経過は1回だけ', calls(h).length === 1, calls(h));
     await h.frame(20, false, [inPit()]);
     ck('P2-2 自車退出の7周後でも、実進入で1回（失効しない・予測不要）', calls(h).length === 2 && calls(h)[1] === '3番がピットに入った。', calls(h));
@@ -60,6 +69,23 @@ async function run(name, fn) { const h = await boot(); try { await fn(h); } fina
     ck('P2-21 通知は安全コール（P0/P1）より低い優先度・並走と言わない', h.ev('__pre.prio===SPEAK_PRIO.P2_PROCEDURE') && !calls(h).some(x => /並走/.test(x)));
     await h.frame(22, false, [car(3, 3)]); await h.frame(23, false, [inPit()]); await h.frame(24, false, [car(3, 5)]);
     ck('P2-6 進入・復帰は各1回（1周後の追報も無い）', calls(h).length === 3, calls(h));
+  });
+  for (const [name, exitPct] of [['before-line', 0.97], ['after-line', 0.03]]) {
+    await run(name, async h => {
+      await h.frame(12, false, [car(3, -2.1)]); await h.frame(12, true, [car(3, -2)]);
+      h.pct = exitPct; await h.frame(12, false, [car(3, 6)]);
+      h.pct = (exitPct + 0.05) % 1; await h.frame(13, false, [car(3, 6)]);
+      const early = calls(h).length;
+      await h.drive(0.75, [car(3, 6)]);
+      const mid = calls(h).length;
+      await h.drive(0.25, [car(3, 6)]);
+      ck(`P2-31 出口がS/Fの${exitPct > 0.5 ? '手前' : '先'}：周回番号でなく1周走ってから`, early === 0 && mid === 0 && calls(h).length === 1 && /まだピットに入っていない/.test(calls(h)[0]), { early, mid, c: calls(h) });
+    });
+  }
+  await run('nopct', async h => {
+    await ownStop(h); h.pct = null;
+    for (const lap of [14, 15, 16]) await h.frame(lap, false, [car(3, 6)]);
+    ck('P2-32 走行位置が無ければ途中経過は言わない', calls(h).length === 0, calls(h));
   });
   await run('ahead', async h => {
     await ownStop(h); await h.frame(15, false, [inPit()]); await h.frame(16, false, [car(3, -1.9)]);
@@ -89,8 +115,8 @@ async function run(name, fn) { const h = await boot(); try { await fn(h); } fina
     ck('P2-8 周回差は周で言う', calls(h)[1] === '3番、コース復帰。後方約1周。', calls(h));
   });
   await run('ambiguous', async h => {
-    await ownStop(h); await h.frame(14, false, [car(3, 4, { progress_delta: 0.7 })]); await h.frame(14, false, [car(3, null, { gap_s: 4 })]);
-    await h.frame(15, false, [car(3, 4)]);
+    await ownStop(h);
+    await h.drive(0.75, [car(3, 4)]); await h.drive(1, [car(3, null, { gap_s: 4 })]); await h.drive(1.5, [car(3, 4)]);
     ck('P2-26 途中経過は根拠が無い周には言わず、後の周にも回さない', calls(h).length === 0, calls(h));
     await h.frame(15, false, [inPit()]); await h.frame(16, false, [car(3, 4, { progress_delta: 0.7 })]); h.wait(); await h.frame(16, false, [car(3, 4, { progress_delta: 0.7 })]);
     ck('P2-9 前後が決められない時は復帰だけ', calls(h).length === 2 && calls(h)[1] === '3番、コース復帰。', calls(h));
