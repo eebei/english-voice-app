@@ -94,6 +94,23 @@ async function visit(h, after, opts = {}) {
     ck('P2-10 再生が遅れて前後・秒差が変わったら読まない（再生前確認）', now === true && h.ev('__pre()') === false, { now });
     h.dom.window.close();
   }
+  {
+    const h = await boot();
+    await visit(h, 4);
+    await h.frame(14, false, [car(3, 4, { on_pit: null })]);
+    await h.frame(14, false, [car(3, 4, { car_number: null })]);
+    ck('P2-11 合流が未確認（ピット状態が不明）・車番が取れない間は言わない', reports(h).length === 0, reports(h));
+    await h.frame(14, false, [car(3, 4)]);
+    ck('P2-11b 確認できた時点で一度だけ', reports(h).length === 1, reports(h));
+    h.dom.window.close();
+  }
+  {
+    const h = await boot();
+    h.ev("globalThis.__pre=null;const _s=speak;speak=function(x,o){if(o&&o.kind==='pit_return')__pre=o.precheck;return _s.apply(this,arguments)}");
+    await visit(h, 4); await h.frame(14, false, [car(3, 3.8)]);
+    ck('P2-12 受信が止まって古くなったGAPは再生前に捨てる', h.ev('__pre()') === true && h.ev('(()=>{const n=Date.now;Date.now=()=>n()+3500;const r=__pre();Date.now=n;return r})()') === false);
+    h.dom.window.close();
+  }
   console.log(`B320 pit return: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

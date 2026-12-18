@@ -7252,7 +7252,8 @@ function reportPitReturn(live){
   if(lap-r.exit_lap>PIT_WATCH_RESULT_LAPS){pitWatchState.report=null;diagnosticLog('PIT_WATCH',JSON.stringify({event:'return_expired',no:r.car_number}));return;}
   if(selMode!=='race'||!iracingLive||!/race/i.test(String(live.session_type||''))||lap<r.exit_lap+1) return;
   const row=pitWatchRows(live).find(c=>c.car_idx===r.car_idx);
-  if(!row||row.on_pit===true||!Number.isFinite(row.rel_gap_s)||(r.car_number&&row.car_number&&String(row.car_number)!==String(r.car_number))) return;
+  // 合流の確認：ピットレーン上でないと観測できた時だけ（不明は確認できていない）。車番が控えと一致しない・取れない時は同じ車と扱わない。
+  if(!row||row.on_pit!==false||!Number.isFinite(row.rel_gap_s)||(r.car_number&&String(row.car_number||'')!==String(r.car_number))) return;
   pitWatchState.report=null;
   const gap=row.rel_gap_s,abs=Math.abs(gap).toFixed(1),no=r.car_number||row.car_number||'?',side=Math.abs(gap)<0.5?'level':(gap>0?'behind':'ahead');
   const was=Number.isFinite(r.before)&&Math.abs(r.before)>=0.5?(r.before>0?'behind':'ahead'):null,flipped=was&&side!=='level'&&was!==side;
@@ -7267,8 +7268,8 @@ function reportPitReturn(live){
   addMsg('ai',text);pushMsg({role:'assistant',content:text});
   speak(text,{prio:SPEAK_PRIO.P2_PROCEDURE,kind:'pit_return',dedupeKey:'pit_return|'+scope+'|'+idx+'|'+r.exit_lap,
     // 再生が遅れて前後や秒差が変わっていたら言わない。
-    precheck:()=>{const cur=lastTelemetry&&pitCompareScopeKey(lastTelemetry)===scope?pitWatchRows(lastTelemetry).find(c=>c.car_idx===idx):null;
-      return !!cur&&cur.on_pit!==true&&Number.isFinite(cur.rel_gap_s)&&Math.abs(cur.rel_gap_s-gap)<=1;}});
+    precheck:()=>{const cur=lastTelemetry&&Date.now()-Number(lastTelemetryAt||0)<=3000&&pitCompareScopeKey(lastTelemetry)===scope?pitWatchRows(lastTelemetry).find(c=>c.car_idx===idx):null;
+      return !!cur&&cur.on_pit===false&&(!r.car_number||String(cur.car_number||'')===String(r.car_number))&&Number.isFinite(cur.rel_gap_s)&&Math.abs(cur.rel_gap_s-gap)<=1;}});
 }
 // 相手が停止した後の前後：自車がピットへ入る直前の比較の予測と実際を一度だけ残し、同じ条件の次の比較へ渡す。
 const pitOutcomeState={pending:null};
