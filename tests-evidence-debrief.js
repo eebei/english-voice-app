@@ -51,7 +51,7 @@ check('同条件の過去申告は次回の一点確認になり、質問票を�
   && renderer.includes("phase:'debrief_followup_selected'")
   && renderer.includes('return [memoryFollowup.question];'));
 check('今回の事故・pit・ペースを定型質問より先に一問だけ使う',
-  renderer.includes('今回はインシデント${Math.trunc(incidents)}')
+  renderer.includes('インシデントは${incidents}点')
   && renderer.includes('pitEvents[0].entry_lap')
   && renderer.includes('後半は前半より平均${loss}秒落ちている'));
 check('デブリーフ質問は一度に一問だけ',
@@ -116,8 +116,8 @@ if(questionsFn){
   vm.runInNewContext(questionsFn[0],questionContext);
   const contextual=questionContext.buildEvidenceQuestions({event_type:'Race',incidents:4,
     pit_events:[{entry_lap:8}]});
-  check('実コードで事故と実pit周を一問へ接続する',
-    contextual.length===1 && /インシデント4/.test(contextual[0]) && /8周目/.test(contextual[0]));
+  check('実コードで点数から接触やピットとの因果関係を断定しない',
+    contextual.length===1 && /インシデントは4点/.test(contextual[0]) && /内訳はまだ確認できていない/.test(contextual[0]) && !/接触|8周目/.test(contextual[0]));
   // Bridgeがpenaltyと分類済みの停止（発生race/session付き）は、本人に「予定どおり？」と分類させない。
   const pen={schema_version:1,pit_event_id:'p1',race_instance_id:'sub:1',session_num:0,driver_pit_sequence:1,
     entry_lap:8,execution_relation:'penalty',penalty_evidence:{state:'true'}};
@@ -217,6 +217,16 @@ if(memoryStart>=0&&memoryEnd>memoryStart){
   const first=memoryContext.autoSaveEvidenceMemory();
   let rows=JSON.parse(store.get('pw_session_evidence')||'[]');
   check('実コードで回答完了時に仮記憶が1件作られる',first&&rows.length===1&&rows[0].confidence==='driver_reported');
+  const P = require('./desktop/pddp.js');
+  const correction = P.raceLessonCorrection('課題はペースに変更');
+  Object.assign(memoryContext.evidenceDebrief.data, { race_instance_id: 'sub:319-old' });
+  memoryContext.evidenceDebrief.raceLesson = correction;
+  const corrected = memoryContext.autoSaveEvidenceMemory();
+  const reuse = P.raceLessonBriefing(memoryContext.loadEvidenceRecords(), {
+    ownerRef: memoryContext.localMemoryOwnerRef(), raceId: 'sub:319-new', track: 'Monza', car: 'GT3', lang: 'ja'
+  });
+  check('319 実保存から再取得した訂正を次戦のブリーフィングで利用する',
+    corrected && /ドライバーが選んだ課題.*安定したラップ/.test(reuse));
   memoryContext.evidenceDebrief.answers[0]='front entry revised';
   memoryContext.autoSaveEvidenceMemory();
   rows=JSON.parse(store.get('pw_session_evidence')||'[]');

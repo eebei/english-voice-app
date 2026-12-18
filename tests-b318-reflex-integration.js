@@ -20,7 +20,72 @@ const mc = (stage, idx, delta, prio, frame) => ({ type: 'radio', trigger: 'multi
 const fb = rows => rows.map(([car_idx, gap_s, closing]) => ({ car_idx, class_name: 'GTP', gap_s, prepare_audio: gap_s <= 7, closing }));
 const setLive = (h, rows) => h.ev(`lastTelemetry={type:'telemetry_live',faster_behind:${JSON.stringify(fb(rows))}};lastTelemetryAt=Date.now();`);
 
+{
+  const tracker = require('./desktop/race-pass').create();
+  const rival = (gap, opts = {}) => ({ car_idx: 4, car_number: '4', name: 'Seb', class_pos: 2,
+    on_pit: false, track_surface: 3, rel_gap_s: gap, progress_delta: gap / 100, ...opts });
+  const data = { race_instance_id: 'test', session_num: 3, bridge_process_epoch: 'e', lap: 2,
+    session_type: 'Race', lifecycle_state: 'RACING', on_track: true, on_pit_road: false,
+    player_track_surface: 3, class_pos: 2, incidents: 0 };
+  const tick = (at, competitors, overrides = {}) => tracker.update({ ...data, competitors, ...overrides }, at);
+  tick(1000, [rival(-0.2)]);
+  tick(1500, [rival(0.2)]);
+  tick(2000, [rival(0.3)]);
+  for (let at = 3000; at < 7000; at += 1000) tick(at, [rival(0.35)]);
+  const passCue = tick(7000, [rival(0.4)])[0];
+  ck('319 0.3秒以上を5秒維持した実パスだけを通知', passCue?.kind === 'pass' && tracker.current(passCue));
+  const targetCue = tick(7500, [rival(0.5), rival(-2.6, { car_idx: 10, class_pos: 1 })], { lap: 3 })[0];
+  ck('319 次のラインで実測がある同クラス前走車を1回通知', targetCue?.kind === 'target' && targetCue.seconds === 3 && tracker.current(targetCue));
+  ck('319 ライン後に車間が変わった場合は古い読み上げを破棄',
+    tick(8000, [rival(-3.1, { car_idx: 10, class_pos: 1 })], { lap: 3 }).length === 0 && !tracker.current(targetCue));
+  tick(8500, [rival(-0.1)]);
+  tick(9000, [rival(0.4, { on_pit: true })]);
+  for (let at = 9500; at <= 14500; at += 1000) {
+    ck('319 ピット進入と欠測で起きた順位差をパスと見なさない', tick(at, [rival(0.4)]).length === 0);
+  }
+  tick(15000, [rival(-0.2)]);
+  tick(15500, [rival(0.4)]);
+  const retake = tick(16000, [rival(-0.2)], { incidents: 2 });
+  ck('319 短時間の抜き返しと点数の増加には様子見だけ', retake.length === 1 && retake[0].kind === 'retake');
+
+  function retakeAt(elapsed) {
+    const trial = require('./desktop/race-pass').create();
+    const update = (at, gap, incidents = 0) =>
+      trial.update({ ...data, competitors: [rival(gap)], incidents }, at);
+    update(1000, -0.2);
+    update(2000, 0.2);
+    for (let at = 3000; at < 2000 + elapsed; at += 1000) update(at, 0.2);
+    return update(2000 + elapsed, -0.2, 2);
+  }
+  ck('319 5秒ちょうどの抜き返しは通知', retakeAt(5000).some(event => event.kind === 'retake'));
+  ck('319 5秒を1ms超える抜き返しは通知しない', retakeAt(5001).length === 0);
+  ck('319 64秒後の抜き返しと点数の増加は通知しない', retakeAt(64000).length === 0);
+}
+
 (async () => {
+  {
+    const h = await boot();
+    h.ev(`(() => {
+      const realNow = Date.now;
+      const live = { race_instance_id: 'pass-repro', session_num: 3, bridge_process_epoch: 'e', lap: 2,
+        session_type: 'Race', lifecycle_state: 'RACING', on_track: true, on_pit_road: false,
+        player_track_surface: 3, class_pos: 2, incidents: 0 };
+      let at = realNow() - 6000;
+      try {
+        Date.now = () => at;
+        for (let n = 0; n <= 6; n++) {
+          const gap = n === 0 ? -0.2 : 0.4;
+          racePassOnTelemetry({ ...live, competitors: [{ car_idx: 4, car_number: '4', name: 'Seb', class_pos: 2,
+            on_pit: false, track_surface: 3, rel_gap_s: gap, progress_delta: gap / 100 }] });
+          at += 1000;
+        }
+      } finally { Date.now = realNow; }
+    })()`);
+    const q = json(h, '([currentSpeakItem, ...speakQueue].filter(Boolean).map(x=>({kind:x.kind,text:x.text,prio:x.prio})))');
+    ck('319 実rendererの発話キューに確認済みパスを低優先度で配送',
+      q.some(item => item.kind === 'race_pass' && item.prio === 3 && /ナイスパス/.test(item.text)), q);
+    h.dom.window.close();
+  }
   // 1. 同じ車の再生前確認：丸めない秒差（1.8734）でも同じ車が同じ距離なら言う。同じ車の秒差が1秒超変わった／同じ車が一覧から消えた／別車だけが接近、では言わない
   {
     const h = await boot();

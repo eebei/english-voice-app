@@ -620,6 +620,7 @@ def _finish_ptt_capture(capture_id, frames, dev_idx, sample_width, wav_dir=None)
 #   4. P0〜P2 は予算・ダッキングの対象外＝絶対に落とさない
 #   5. ドライバーの「静かにして」は P3〜P5 の予算を絞るだけ。P0/P1 には効かせない
 PRIORITY = {
+    'qualifying_provisional_result': 2,
     # P0 安全・即時（0.1秒が命。絶対に落とさない）
     'stopped_ahead': 0, 'side_by_side': 0, 'crash_check': 0, 'damage_report': 0,
     # 315：インシデント点の通知は接触と限らない。読み上げ中でも左右の反射(P0)が割り込めるようP1（予算・ダッキングは対象外のまま）。
@@ -3831,6 +3832,7 @@ def parse_session_info(yaml_str):
                 for q in qualify_results)
             result['qualifying_result'] = {
                 'status': 'valid',
+                'mixed_classes': len(result.get('class_entry_counts', {})) > 1,
                 'overall_position': player_qual.get('position_zero', -1) + 1
                     if overall_zero_based and player_qual.get('position_zero', -1) >= 0 else None,
                 'class_position': player_qual.get('class_position_zero', -1) + 1
@@ -4261,6 +4263,8 @@ def poll_iracing():
     summary_sent = False        # チェッカー後に1回だけ送る
     checkered_pending = False   # チェッカー(全体状態)は見えたが、自分はまだ完走してない待機フラグ
     qualifying_checker_crossed = False  # 予選チェッカー後、自車がS/Fを通過した
+    qualifying_outlap = None
+    qualifying_prev_on_pit = None
     qualifying_result_announced_for = None  # SessionNum単位で暫定順位を1回だけ通知
     latest_qualifying_result = None
     latest_session_results = {}
@@ -4867,6 +4871,9 @@ def poll_iracing():
             cur_snum, last_session_num, race_lifecycle_fsm)
         if _changed:
             qualifying_checker_crossed = False
+            latest_qualifying_result = None
+            qualifying_outlap = None
+            qualifying_prev_on_pit = None
             multiclass_gap_history.clear()
             # Practice/Qualify summaryはgarageで確定しない。SessionNum変更だけを権威ある終了
             # シグナルとして、reset前の旧セッション記録を一度送る。別ドライバーへのhandoff中でも
@@ -6109,20 +6116,38 @@ def poll_iracing():
         if (is_qualifying_session and cur_ss in (5, 6) and lap_time_changed
                 and last_lap_time is not None):
             qualifying_checker_crossed = True
-        if (is_qualifying_session and qualifying_checker_crossed
+        # Observe a full solo run before counting two timed laps. Lap at pit
+        # exit is the outlap; its next crossing starts timed lap one.
+        if is_qualifying_session and 'open' not in cur_sess_type.lower():
+            if onPit is True:
+                qualifying_outlap = None
+            elif (qualifying_prev_on_pit is True and onPit is False
+                  and onTrack is True and type(_wo008_raw_lap) is int):
+                qualifying_outlap = _wo008_raw_lap
+            if onPit is not None:
+                qualifying_prev_on_pit = onPit
+        _two_qualifying_laps = (
+            qualifying_outlap is not None and onTrack is True and onPit is False
+            and type(_wo008_raw_lap) is int and _wo008_raw_lap >= qualifying_outlap + 3)
+        if (is_qualifying_session and (qualifying_checker_crossed or _two_qualifying_laps)
                 and qualifying_result_announced_for != cur_snum
                 and isinstance(latest_qualifying_result, dict)
                 and latest_qualifying_result.get('status') == 'valid'):
             _q_class = latest_qualifying_result.get('class_position')
             _q_overall = latest_qualifying_result.get('overall_position')
-            if _q_class is not None or _q_overall is not None:
-                if _q_class is not None and _q_overall is not None and _q_class != _q_overall:
+            _q_class = _q_class if type(_q_class) is int and _q_class > 0 else None
+            _q_overall = _q_overall if type(_q_overall) is int and _q_overall > 0 else None
+            _q_mixed = latest_qualifying_result.get('mixed_classes') is True
+            _q_rank_available = ((_q_class is not None and _q_overall is not None) if _q_mixed
+                                 else (_q_class is not None or _q_overall is not None))
+            if _q_rank_available:
+                if _q_class is not None and _q_overall is not None and (_q_mixed or _q_class != _q_overall):
                     _q_msg = 'Provisional qualifying result, class P%d, overall P%d.' % (_q_class, _q_overall)
                 else:
                     _q_pos = _q_class if _q_class is not None else _q_overall
                     _q_msg = 'Provisional qualifying result, P%d.' % _q_pos
                 _publish_or_stage({'type': 'radio', 'trigger': 'qualifying_provisional_result',
-                           'class_pos': _q_class, 'overall_pos': _q_overall,
+                           'class_pos': _q_class, 'overall_pos': _q_overall, 'mixed_classes': _q_mixed,
                            'message': _q_msg})
                 qualifying_result_announced_for = cur_snum
                 log('QUALIFY RESULT announced: ' + _q_msg)
@@ -7282,7 +7307,7 @@ def poll_iracing():
                 and class_pos != prev['class_pos']):
             gained = prev['class_pos'] - class_pos
             if gained > 0:
-                _pu_msg = random.choice(['P' + str(class_pos) + '.', 'P' + str(class_pos) + ', good pass.',
+                _pu_msg = random.choice(['P' + str(class_pos) + '.', 'Up to P' + str(class_pos) + '.',
                     'Position gained. P' + str(class_pos) + '.'])
                 _publish_or_stage({'type': 'radio', 'trigger': 'position_up', 'pos': class_pos, 'message': _pu_msg})
             else:
@@ -8914,6 +8939,16 @@ def poll_iracing():
                             _f2_arr[overall_leader_idx] - _player_f2, 1)
                     standings_gaps = {}
                     standings_by_pos = {}
+                    def _track_progress(idx):
+                        if (not car_laps_all or not car_dist_all
+                                or idx >= len(car_laps_all) or idx >= len(car_dist_all)):
+                            return None
+                        raw_lap, pct = car_laps_all[idx], car_dist_all[idx]
+                        if (type(raw_lap) is not int or raw_lap < 0
+                                or not fixed_target_authority_mod.finite(pct) or not 0 <= pct < 1):
+                            return None
+                        return raw_lap + pct
+                    _own_progress = _track_progress(player_car_idx)
                     for _si, _spos in enumerate(_cls_pos_arr):
                         # ★2026-07-21 Codex指示R2：同クラス判定はfail-closedな_same_class_mainを使う。
                         if not _spos or _spos <= 0 or _si not in _same_class_main:
@@ -8938,9 +8973,13 @@ def poll_iracing():
                             'signed_gap_s': _physical_signed,
                             'source_kind': 'physical_traffic_gap'}
                         if _si != player_car_idx:
+                            _rival_progress = _track_progress(_si)
                             competitor_status.append({
                                 'car_idx': _si,
                                 'name': car_name_map.get(_si),
+                                'track_surface': (car_surface_all[_si] if car_surface_all and _si < len(car_surface_all) else None),
+                                'progress_delta': (_own_progress - _rival_progress
+                                                   if _own_progress is not None and _rival_progress is not None else None),
                                 'car_number': car_number_map.get(_si),
                                 'class_pos': _spos,
                                 # STR-001：この車がピットレーン上か。車ID（car_idx）・同一frame（source_frame_sequence）・観測時刻に
@@ -10447,6 +10486,7 @@ def poll_iracing():
                 'lifecycle_state': lifecycle_state,
                 'pit_phase_state': _pit_phase_state,
                 'player_track_surface': player_track_surface,
+                'incidents': incidents if type(incidents) is int else None,
                 'pit_service_status': pit_service_status,
                 'fuel_strategy': (dict(_fuel_strategy_live,pit_timing_authority=dict(_telemetry_timing_authority,calculation_source={'source_frame_sequence':_source_frame_sequence,'session_time_s':_race_facts_snapshot['source_frame']['session_time_s']},fuel_calculation_source=_recommendation_sources.get('fuel_strategy'))) if isinstance(_fuel_strategy_live,dict) else None),
                 'endurance_fuel_plan': (

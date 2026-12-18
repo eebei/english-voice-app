@@ -714,6 +714,7 @@ h2.sec-title{font-size:clamp(28px,4vw,42px);font-weight:800;line-height:1.1;marg
 <script src="fuel-window.js"></script>
 <script src="race-rules.js"></script>
 <script src="qualify-phase.js"></script>
+<script src="race-pass.js"></script>
 <script src="fuel-finish.js"></script>
 <script src="failure-reply.js"></script>
 <script src="tool-evidence.js"></script>
@@ -2477,20 +2478,41 @@ function convoLog(type, text){
 //   各fence（既存の fail-closed 判定）自体は変えず、その診断ログを契機にする。
 // ★設計§24.16（Build 313）：予選フェーズ（準備・アウトラップ／アタック／終了後・インラップ）。判定はdesktop/qualify-phase.js。
 let qualifyPhaseNow='none';
-let qualifyLastSessionNum;
+let qualifyScope;
 const qualifyTracker=(typeof window!=='undefined'&&window.PitwallQualifyPhase)?window.PitwallQualifyPhase.create():null;
 function qualifyPhaseOnTelemetry(live){
   try{
     if(!qualifyTracker) return;
     const prev=qualifyPhaseNow;
-    if(qualifyLastSessionNum!==lastSessionNum){ if(qualifyLastSessionNum!==undefined) qualifyTracker.reset(); qualifyLastSessionNum=lastSessionNum; }   // セッション切替で前のセッションの走行状態を持ち越さない
+    const scope=JSON.stringify([live?.race_instance_id,lastSessionNum,live?.bridge_process_epoch]);
+    if(qualifyScope!==scope){ qualifyTracker.reset(); qualifyScope=scope; }
     qualifyPhaseNow=qualifyTracker.update(live,lastSessionType);
     if(prev!==qualifyPhaseNow) diagnosticLog('QUALIFY_PHASE',prev+'->'+qualifyPhaseNow+' reason='+((qualifyTracker.transition()||{}).reason||'?'));
     const tr=qualifyTracker.transition();
     if(!tr||selMode!=='race'||!voiceOn||(typeof spontaneousMuted==='function'&&spontaneousMuted())) return;
-    const line=window.PitwallQualifyPhase.lineFor(tr,{trackTempC:live&&live.weather&&live.weather.track_temp_c},(sel==='LunaJP'||sel==='Kanbe'||sel==='Oishi'||sel==='HajimeJP')?'jp':'en');
+    const lang=(sel==='LunaJP'||sel==='Kanbe'||sel==='Oishi'||sel==='HajimeJP')?'jp':'en';
+    const line=window.PitwallQualifyPhase.lineFor(tr,{trackTempC:live?.weather?.track_temp_c},lang);
     if(line) speak(line,{prio:SPEAK_PRIO.P4_INFO,kind:'radio',dedupeKey:'qualify_phase_'+tr.from+'_'+tr.to});
   }catch(e){}
+}
+const racePassTracker=window.PitwallRacePass?.create();
+function racePassOnTelemetry(live){
+  const events = racePassTracker?.update(live, Date.now()) || [];
+  if(selMode!=='race'||!voiceOn||spontaneousMuted()) return;
+  const jp=isJapaneseEngineer();
+  for(const event of events){
+    const expires=Date.now()+3000;
+    const car=event.car;
+    const line=event.kind==='pass'
+      ? (jp?'ナイスパス。そのポジション、無理せず維持しよう。':'Nice pass. Hold the position and keep it tidy.')
+      : event.kind==='retake'
+        ? (jp?'いったん後ろで様子を見よう。':'Tuck in for now and see how this develops.')
+        : (jp?`次のターゲットは #${car.car_number} ${car.name}。前方${event.seconds}秒以内。`
+          : `Next target: #${car.car_number} ${car.name}, within ${event.seconds} seconds ahead.`);
+    speak(line,{prio:SPEAK_PRIO.P3_STRATEGY,kind:'race_'+event.kind,
+      dedupeKey:`race_${event.kind}_${event.scope}_${live.lap}_${car.car_idx}`,
+      precheck:()=>selMode==='race'&&Date.now()<=expires&&racePassTracker.current(event)});
+  }
 }
 // 回復予約は「どのDriverターンの・どのrace/session/epochの」ものかに結び付ける（監査 R-C313-4）。
 //   予約時のturn識別（seq）と範囲（race_instance_id／session_num／bridge_process_epoch）を保持し、timer実行前に現状と再検証する。
@@ -3268,7 +3290,7 @@ async function sendMsg(inputSource, entry){
       // 318：グリッド。Driverの申告（「9番手です」）を同じrace/sessionの間だけ記録し、以後の答えに使う（出所は申告と言う）。
       gridRecord:(typeof gridMemo!=='undefined'&&gridMemo&&gridMemo.scope===gridScopeKey())?gridMemo:null,
       // 318：直前のローカル回答が「取れていない」だった時の追質問（「取得しとけよ」「そのデータを教えろ」）を、LLMの作り話にしない。
-      recentLocal:(typeof lastLocalMemo!=='undefined'&&lastLocalMemo)?{intent:lastLocalMemo.intent,unavailable:lastLocalMemo.unavailable,ageMs:Date.now()-lastLocalMemo.at}:null,
+      recentLocal:(typeof lastLocalMemo!=='undefined'&&lastLocalMemo)?{intent:lastLocalMemo.intent,unavailable:lastLocalMemo.unavailable,ageMs:Date.now()-lastLocalMemo.at, sameRace:lastLocalMemo.scope!==null&&lastLocalMemo.scope===pitCompareScopeKey(lastTelemetry)}:null,
       lang:(sel==='Kanbe'||sel==='Oishi'||sel==='HajimeJP'||sel==='LunaJP')?'ja':'en',
       // ★P0-3修正（本セッションで新規発見）：Bridge の telemetry_live ペイロードには
       //   track/car_class/car_model が含まれない（session_info 経由でのみ届く）。
@@ -3335,7 +3357,7 @@ async function sendMsg(inputSource, entry){
     : _routedIntent;
   // 318：追質問の記憶は直前の1回のローカル回答だけ。別の話題（ローカルで答えない・LLMへ回る）が挟まったら捨てる。
   if(localIntent&&localIntent.handled&&localIntent.gridReport&&Number.isInteger(localIntent.gridReport.class_pos)){gridMemo={scope:gridScopeKey(),class_pos:localIntent.gridReport.class_pos,source:'driver_report',at:Date.now()};}
-  lastLocalMemo=(localIntent&&localIntent.handled)?{intent:localIntent.intent,unavailable:localIntent.confidence==='unavailable',at:Date.now()}:null;
+  lastLocalMemo=(localIntent&&localIntent.handled)?{intent:localIntent.intent,unavailable:localIntent.confidence==='unavailable',at:Date.now(),scope:lastTelemetry?.race_instance_id?pitCompareScopeKey(lastTelemetry):null}:null;
   if(localIntent && localIntent.handled){
     let reply=localIntent.reply;
     if(localIntent.source!=='local_authority'&&!(localIntent.source==='race_history'&&localIntent.bindingKind==='conversation_scope')){
@@ -4250,7 +4272,7 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
     + buildWeekendAuthorityNote(_isJP_pre) + buildCurrentSessionFactNote(_isJP_pre) + buildSessionEvidenceNote()
     + buildContractNote(_isJP_pre) + buildActiveRaceFactsNote(_isJP_pre)
     + buildMemoryStatusNote(_isJP_pre, memoryStatus) + currentMemoryBrainPrompt();
-  const raceHistory = buildRaceHistoryContext();
+  const raceHistory = selMode==='strategy'||selMode==='debrief' ? buildRaceHistoryContext() : '';
   try{
     const isJP = _isJP_pre;
     // ⚠️デブリーフのmax_tokensが低い(旧250/300)と分析コメントが文の途中で切れ、次に「続き」と
@@ -6248,6 +6270,7 @@ function connectBridge(){
         }
         noteRaceInstance(lastTelemetry);
         observePitState(lastTelemetry);   // ★権威pit-state。radio の有無に依存しない
+        racePassOnTelemetry(data);
         qualifyPhaseOnTelemetry(data);   // ★設計§24.16：予選の準備／アタック／終了後。判定は生のtelemetry_live（lap/on_pit_road/on_track）で行う（canonicalの有無に依存しない）
         if(/race/i.test(String(lastSessionType||lastTelemetry.session_type||''))
             && strategyStartingFuelL===null && Number(lastTelemetry.fuel)>0){
@@ -6405,7 +6428,7 @@ function oishiRadio(d, forSpeech=false){
     case 'pace_unstable':  return `2周連続ペースダウン。集中しよう。`;
     case 'qualifying_provisional_result': {
       const cp=Number(d.class_pos), op=Number(d.overall_pos);
-      if(cp>0&&op>0&&cp!==op) return `予選暫定、クラス${cp}番手、総合${op}番手。`;
+      if(cp>0&&op>0&&(d.mixed_classes===true||cp!==op)) return `予選暫定、クラス${cp}番手、総合${op}番手。`;
       const qp=cp>0?cp:op;
       return qp>0?`予選暫定、${qp}番手。`:null;
     }
@@ -6427,7 +6450,7 @@ function oishiRadio(d, forSpeech=false){
       if(d4) return [`大きいインシデント。落ち着いて。`,`大きいインシデント。冷静に。`][Math.floor(Math.random()*2)];
       return [`インシデント。立て直そう。`,`インシデント。リセットしよう。`][Math.floor(Math.random()*2)];
     }
-    case 'position_up':    return [`P${pos}。`,`P${pos}。ナイスパス。`,`順位アップ。P${pos}。`][Math.floor(Math.random()*3)];
+    case 'position_up':    return [`P${pos}。`,`P${pos}に浮上。`,`順位アップ。P${pos}。`][Math.floor(Math.random()*3)];
     case 'position_down':  return `P${pos}。1つ後退。`;
     case 'fuel_warning':
       return d.pit_required
@@ -6648,7 +6671,7 @@ function matthiasRadio(d){
       if(d4) return ['Kontakt. Ruhig bleiben. Kein weiteres Risiko.','Das war heftig. Konzentrier dich. Was wir haben, verteidigen.','Reset jetzt. Ab hier sauber fahren.'][Math.floor(Math.random()*3)];
       return ['Vorsicht. Neu ausrichten.','Dreher? Ruhig bleiben, alles gut.','Kein Stress. Sauber weiterfahren.'][Math.floor(Math.random()*3)];
     }
-    case 'position_up':    return [`P${pos}.`,`P${pos}. Guter Move.`,`Position gewonnen. P${pos}.`][Math.floor(Math.random()*3)];
+    case 'position_up':    return [`P${pos}.`,`Auf P${pos}.`,`Position gewonnen. P${pos}.`][Math.floor(Math.random()*3)];
     case 'position_down':  return [`P${pos}. Eine Position verloren.`,`P${pos}. Überholt worden — noch zu holen.`,`Zurück auf P${pos}. Alles ruhig, die Pace ist da.`][Math.floor(Math.random()*3)];
     case 'fuel_warning':   return `Resttreibstoff ${d.fuel}. Sparen jetzt.`;
     case 'fuel_strategy_warning':
@@ -8344,11 +8367,15 @@ async function scheduleAutoBriefing(){
       // ★2026-09-06 Codex 事後Gate §1：実走は10戦平均を喋っていた。母数は直近5戦。
       //   既定値だけ直しても、ここで {limit:10} を明示していれば効かない。
       ? window.PitwallPddp.analyze(loadRaceHistory()) : null;
-    const _pddpLine=(window.PitwallPddp&&_pddp&&typeof window.PitwallPddp.briefingLine==='function')
+    const _reviewLessonLine=window.PitwallPddp?.raceLessonBriefing?.(loadEvidenceRecords(),{
+      ownerRef:localMemoryOwnerRef(),raceId:lastTelemetry?.race_instance_id,
+      track:lastTrack,car:lastCarModel||lastCarClass,lang:_decLang
+    })||'';
+    const _pddpLine=_reviewLessonLine||((window.PitwallPddp&&_pddp&&typeof window.PitwallPddp.briefingLine==='function')
       // ★2026-09-05：ここに実在テスターの名前がリテラルで残っており、
       //   **誰が走っても「八木さん」と呼んでいた**（Build 294〜297 が公開済み）。
       //   呼びかけ名は保存済みの `userName` を正本とし、無ければ一般名へ落とす。
-      ? window.PitwallPddp.briefingLine(_pddp, driverAddressName(_decLang)) : '';
+      ? window.PitwallPddp.briefingLine(_pddp, driverAddressName(_decLang)) : '');
     // ★採用根拠を必ず残す。実走は18,000行のログがあって「平均1.7」の
     //   採用行も集計式も無く、**独立に再計算できなかった＝監査不能**だった。
     const _pddpEv=(_pddp&&_pddp.evidence)||null;
@@ -8365,7 +8392,7 @@ async function scheduleAutoBriefing(){
       addMsg('ai',_pddpLine);
       const messageId=pushMsg({role:'assistant',content:_pddpLine});
       speak(_pddpLine,{prio:SPEAK_PRIO.P3_STRATEGY,kind:'pddp_briefing',
-        dedupeKey:'pddp_briefing|'+String(_pddp.sample_size)+'|'+String(_pddp.primary_focus),messageId});
+        dedupeKey:'pddp_briefing|'+String(_pddp?.sample_size||0)+'|'+String(_pddp?.primary_focus||'race_lesson'),messageId});
     }
     if(_decAdvice.reply){
       addMsg('ai',_decAdvice.reply);
@@ -9032,13 +9059,12 @@ function buildEvidenceQuestions(data){
   const qualify=st.includes('qualif');
   // 今回の実測に明確な分岐がある時は、それを先に一問だけ聞く。
   // 定型質問をランダムに選ぶより、当日の事故・pit・ペースへ頭を使って接続する。
-  const incidents=Number(data.incidents);
+  const incidents=data.incidents;
   const pitEvents=Array.isArray(data.pit_events)?data.pit_events.filter(e=>e&&Number.isInteger(Number(e.entry_lap))):[];
-  if(!practice&&!qualify&&Number.isFinite(incidents)&&incidents>0){
-    const pitPart=pitEvents.length?`、その後${Number(pitEvents[0].entry_lap)}周目にピットへ入っている`:'';
+  if(!practice&&!qualify&&Number.isInteger(incidents)&&incidents>0){
     return [evidenceLanguage()==='ja'
-      ? `今回はインシデント${Math.trunc(incidents)}${pitPart}。結果が動いた最初の分岐は、接触そのもの、避けた後のペース、それとも戦略変更のどれだった？`
-      : `There were ${Math.trunc(incidents)} incidents${pitEvents.length?` and a stop on lap ${Number(pitEvents[0].entry_lap)}`:''}. What first changed the race: the contact, the pace afterwards, or the strategy response?`];
+      ? `インシデントは${incidents}点。内訳はまだ確認できていない。次戦に向けて、見直したい場面を一つ教えて。`
+      : `The result records ${incidents} incident points. I haven't confirmed the breakdown. Which moment should we review for the next race?`];
   }
   if(!practice&&!qualify&&pitEvents.length){
     return [evidenceLanguage()==='ja'
@@ -9076,18 +9102,19 @@ function beginEvidenceDebrief(data){
   const c=evidenceCopy();
   const safeData=sanitizeSessionEvidence(data||buildFallbackSessionSummary());
   const questions=buildEvidenceQuestions(safeData);
-  // PDDPの最初の質問は、実測事実を一つ示して答えやすくする。
-  // 既存の証拠デブリーフは残し、PDDPが利用可能な時だけ先頭に追加する。
+  const raceLesson=outcomeFirstQuestion(safeData)?null:window.PitwallPddp?.selectRaceLesson?.(safeData)||null;
+  if(raceLesson){
+    questions.splice(0,questions.length,window.PitwallPddp.raceLessonQuestion(raceLesson,evidenceLanguage()==='ja'));
+  }
+  // 分類済みのピット実績を優先し、それ以外は次戦につながる課題を一問だけ選ぶ。
   try{
     const p=window.PitwallPddp;
     if(p&&typeof p.primaryIssue==='function'&&typeof p.debriefQuestion==='function'){
       const rows=loadRaceHistory();
       const issue=p.primaryIssue(rows,{limit:10});
       const q=p.debriefQuestion(safeData,issue);
-      // WO-019: a Bridge-classified pit/penalty question stays first (WO018); PDDP follows it.
-      if(q&&q.speak&&q.line){
-        if(questions[0]&&questions[0]===outcomeFirstQuestion(safeData)) questions.splice(1,0,q.line);
-        else questions.unshift(q.line);
+      if(!raceLesson&&q&&q.speak&&q.line&&['completion','conversion'].includes(q.kind)&&!outcomeFirstQuestion(safeData)){
+        questions.splice(0,questions.length,q.line);
       }
       diagnosticLog('PDDP_DEBRIEF',JSON.stringify({available:!!(q&&q.speak),
         issue:issue&&issue.category||null,question:q&&q.kind||null}));
@@ -9096,7 +9123,7 @@ function beginEvidenceDebrief(data){
   const previous=isRestart?evidenceDebrief:null;
   evidenceDebrief={active:true,index:0,data:safeData,questions,answers:[],acceptAfter:0,
     recordId:existingRecordId,autoSaved:false,
-    feedbackIndex:questions.indexOf(c.productFeedback),
+    feedbackIndex:questions.indexOf(c.productFeedback),raceLesson,
     // WO018：誰の振り返りか（保存時に本人が変わっていたら保存しない）とcanonical outcome。
     ownerRef:previous?previous.ownerRef:localMemoryOwnerRef(),
     outcome:previous?previous.outcome:null,outcomeCorrections:previous?previous.outcomeCorrections:[],decisionNotes:[]};
@@ -9194,7 +9221,9 @@ function recordEvidenceAnswer(text){
   const outcomeCorrection=applyOutcomeCorrection(text);
   if(outcomeCorrection) return outcomeCorrection;
   if(applyEvidenceCorrection(text)) return 'correction';
-  if(!isEvidenceAnswerCandidate(text)) return 'not_answer';
+  const lessonCorrection=evidenceDebrief.raceLesson&&window.PitwallPddp?.raceLessonCorrection?.(text);
+  if(lessonCorrection) evidenceDebrief.raceLesson=lessonCorrection;
+  if(!lessonCorrection&&!isEvidenceAnswerCandidate(text)) return 'not_answer';
   evidenceDebrief.answers[evidenceDebrief.index]=text;
   autoSaveEvidenceMemory();
   if(evidenceDebrief.index===evidenceDebrief.feedbackIndex) usageCount('feedback_answered');
@@ -9211,7 +9240,9 @@ function recordEvidenceAnswer(text){
   //   一番痛いね。」に対し、ここが定型の `ready`（「…保存したよ。」）だけを返していた。
   //   **保存成功と会話成立は別**である。最後の回答内容を短く復唱してから保存を伝える。
   let msg=autoSaved?c.ready:c.failed;
-  if(autoSaved){
+  if(autoSaved&&lessonCorrection){
+    msg=evidenceLanguage()==='ja'?'次戦の課題をドライバー申告として修正し、保存した。':'I saved your correction to the next-race focus.';
+  }else if(autoSaved){
     const _S=currentStrategyStateAPI();
     const _st=(typeof ensureStrategyState==='function')?ensureStrategyState():null;
     if(_S && _st && typeof _S.restateDriverStrategy==='function'){
@@ -9369,6 +9400,7 @@ function buildEvidenceRecord(confidence='driver_reported'){
       avg_fuel_per_lap:evidenceDebrief.data.avg_fuel_per_lap??null,incidents:evidenceDebrief.data.incidents??null},
     qa:evidenceDebrief.questions.map((question,i)=>({question,answer:String(evidenceDebrief.answers[i]||'').trim()})).filter(x=>x.answer),
     // WO018：Bridge確定のPlan結果・pit分類と、canonicalを上書きしないDriver訂正。
+    race_lesson:evidenceDebrief.raceLesson?{kind:evidenceDebrief.raceLesson.kind,source:evidenceDebrief.raceLesson.source}:null,
     race_outcome:_om?_om.storable(evidenceDebrief.outcome):null,
     outcome_corrections:_om?_om.sanitizeCorrections(evidenceDebrief.outcomeCorrections,evidenceDebrief.outcome):[],
     confidence

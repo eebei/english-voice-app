@@ -86,3 +86,39 @@ assert missing['qualifying_result']['status'] == 'no_valid_time'
 assert missing['qualifying_result']['overall_position'] is None
 assert missing['qualifying_result']['class_position'] is None
 print('✅ weekend authority')
+
+
+# Execute the actual poll loop's rank block against a completed solo run.
+from textwrap import dedent
+
+source = (Path(__file__).parent / 'bridge.py').read_text()
+rank_code = compile(dedent("".join(source.split('        # 予選の他車情報', 1)[1]
+                          .split('        # ── セクター計測', 1)[0]
+                          .splitlines(keepends=True)[1:])), "qualifying rank poll block", "exec")
+events = []
+state = dict(is_qualifying_session=True, cur_ss=4, lap_time_changed=False,
+             last_lap_time=108.0, qualifying_checker_crossed=False, cur_sess_type='Lone Qualify',
+             qualifying_outlap=None, qualifying_prev_on_pit=None, qualifying_result_announced_for=None,
+             cur_snum=1, latest_qualifying_result=valid['qualifying_result'],
+             _publish_or_stage=events.append, log=lambda _: None)
+
+def qualifying_tick(lap, on_pit=False):
+    state.update(_wo008_raw_lap=lap, onTrack=True, onPit=on_pit)
+    exec(rank_code, state)
+
+qualifying_tick(4, on_pit=True)
+for lap in (4, 5, 6):
+    qualifying_tick(lap)
+assert not events
+for result in (missing['qualifying_result'],
+               dict(status='valid', mixed_classes=True, class_position=4),
+               dict(status='valid', mixed_classes=False, class_position=0)):
+    state['latest_qualifying_result'] = result
+    qualifying_tick(7)
+    assert not events
+state['latest_qualifying_result'] = dict(status='valid', mixed_classes=True,
+                                         class_position=4, overall_position=4)
+qualifying_tick(7)
+qualifying_tick(7)
+assert len(events) == 1 and events[0]['message'] == 'Provisional qualifying result, class P4, overall P4.'
+print('✅ qualifying rank lap two, invalid, multiclass and dedupe')

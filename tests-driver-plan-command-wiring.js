@@ -125,7 +125,7 @@ const ctx2={criticalJournal,performance:{now:()=>0},canonicalLifecycleCache:CF.i
   handleRelativePaceQuestion:()=>false,ensureConversationBox:()=>null,ensureStrategyState:()=>null,
   selMode:'race',iracingLive:true,lastTelemetry:{...live},lastTelemetryAt:Date.now(),
   lastTrack:null,lastCarClass:null,lastCarModel:null,lastSessionNum:0,sel:'Kanbe',
-  currentCanonicalStrategyLive:x=>x,currentPitStrategyCompare:()=>({packet:null,valid:false,reasons:['test_stub']}),notePitCompareOpinion:()=>null,pitCompareConsultingNow:()=>false,latestUserTextForPitCompare:()=>'',currentStrategyPlaybook:()=>null,pendingDriverPlanFollowup:null,driverPlanCommandOutbox:new Map(),
+  currentCanonicalStrategyLive:x=>x,currentPitStrategyCompare:()=>({packet:null,valid:false,reasons:['test_stub']}),notePitCompareOpinion:()=>null,pitCompareConsultingNow:()=>false,latestUserTextForPitCompare:()=>'',currentStrategyPlaybook:()=>null,lastLocalMemo:null,pendingDriverPlanFollowup:null,driverPlanCommandOutbox:new Map(),
   irBridge:{readyState:1,send:s=>sentBySendMsg.push(JSON.parse(s))},diagnosticLog:()=>{},
   nextUtteranceId:()=> 'actual-sendmsg-u1',crypto:{randomUUID:()=> 'actual-sendmsg-cmd'},
   SPEAK_PRIO:{P2_PROCEDURE:2},speak:()=>{},bridgeStrategyDecisions:new Map(),
@@ -134,7 +134,7 @@ ctx2.globalThis=ctx2;ctx2.window=ctx2;ctx2.PitwallLocalIntentRouter=router;
 ctx2.currentMemoryUserId=()=>null;ctx2.lastTrackId=null;ctx2.lastSessionAuthority=null;ctx2.lastSessionType='RACE';
 ctx2.PitwallRaceMemoryScope=require('./desktop/race-memory-scope');ctx2.localStorage={getItem:()=>null};
 vm.createContext(ctx2);
-vm.runInContext(['syncFuelReferenceEvidence','currentMemoryIdentity','localMemoryOwnerRef','memoryTrackCandidates'].map(n=>extract(renderer,n)).join('\n')+'\n'+names.slice(0,4).map(n=>extract(renderer,n)).join('\n')+'\nasync '+sendMsgSrc,ctx2);
+vm.runInContext(['syncFuelReferenceEvidence','currentMemoryIdentity','localMemoryOwnerRef','memoryTrackCandidates','pitCompareScopeKey'].map(n=>extract(renderer,n)).join('\n')+'\n'+names.slice(0,4).map(n=>extract(renderer,n)).join('\n')+'\nasync '+sendMsgSrc,ctx2);
 ctx2.sendMsg('typed');
 check('actual sendMsg final turn emits the production WS command envelope',sentBySendMsg.length===1
   &&sentBySendMsg[0].cmd==='driver_plan_command'&&sentBySendMsg[0].command_id==='actual-sendmsg-cmd'

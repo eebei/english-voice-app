@@ -1384,8 +1384,10 @@ def c_save_readback(R):
     return _ok(len(recs) == 1 and rec.get('confidence') == 'confirmed_by_driver'
                and bool(a.get('race_instance_id')) and rec.get('race_instance_id') == a.get('race_instance_id')
                and any(p.get('decision_id') == a.get('decision_id') and p.get('reason') == 'driver_early_pit_declared' for p in plans)
-               and len(rec.get('qa') or []) >= 2,
-               {'records': len(recs), 'confidence': rec.get('confidence'),
+               and len(rec.get('qa') or []) == 1
+               and rec['qa'][0].get('question') == '16周目の停止はペナルティだった。何がきっかけでペナルティを受けた？'
+               and rec['qa'][0].get('answer') == 'ピット出口のラインを踏んだかもしれない',
+               {'records': len(recs), 'confidence': rec.get('confidence'), 'qa': rec.get('qa'),
                 'plans': [(p.get('decision_id', '')[-30:], p.get('reason')) for p in plans]})
 
 
@@ -2083,8 +2085,8 @@ CUTS = [
      'red': ['M09_retrospective_reaches_llm_with_current_facts', 'M15_next_race_reference'],
      'green': ['M08_fresh_current_answers']},
     {'id': 'K08_canonical_debrief_question_first', 'file': 'desktop/renderer.html',
-     'edits': [("        if(questions[0]&&questions[0]===outcomeFirstQuestion(safeData)) questions.splice(1,0,q.line);",
-                "        if(false) questions.splice(1,0,q.line);")],
+     'edits': [("  if(canonicalQuestion) return [canonicalQuestion];",
+                "  if(false) return [canonicalQuestion];")],
      'red': ['M12_debrief_canonical_question_first', 'M13_correction_parallel_not_overwrite'],
      'green': ['M06_pit15_early_bound_pit16_penalty']},
     {'id': 'K09_proposal_priority_defined', 'file': 'desktop/renderer.html',

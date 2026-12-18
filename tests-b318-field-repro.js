@@ -19,6 +19,16 @@ const said = h => JSON.parse(h.w.eval('JSON.stringify(__said)'));
 async function ask(h, text) { const b = said(h).length, c = h.state.chats.length; await h.say(text); await h.sleep(80); return { text: said(h).slice(b).join(' / '), chatCalls: h.state.chats.length - c }; }
 
 (async () => {
+  {
+    const h = await boot({ race_instance_id: RACE, session_num: 2 });
+    const askRejoin = '俺より前で走ってる連中がピットインして、その後 ブレンドした時、俺 何番手 ぐらいまで復帰できそう？';
+    const reportStops = '12番目と13番目の車が今 ピットインしてるけど。';
+    const first = await ask(h, askRejoin);
+    const next = await ask(h, reportStops);
+    ck('319 前走車が止まった場合、根拠の足りない復帰順位は即答で保留', first.chatCalls === 0 && /相手のピットロスと合流時の車間/.test(first.text), first);
+    ck('319 ピットインの追質問は本人申告と扱い、順位を捏造しない', next.chatCalls === 0 && /ドライバー報告.*復帰順位はまだ出せない/.test(next.text), next);
+    h.dom.window.close();
+  }
   // C-1：実走 54603–54606行。同クラスの遠い車のF2差（755.6秒）を「GTPの後方」として答えた
   {
     const h = await boot({ competitors: [{ car_idx: 12, car_number: '19', class_pos: 40, gap_s: 755.6 }, { car_idx: 3, car_number: '5', class_pos: 29, gap_s: -39.4 }], faster_behind: [] });
@@ -155,6 +165,8 @@ async function ask(h, text) { const b = said(h).length, c = h.state.chats.length
     const h = await boot({ position: 0, class_position: 0, lap: 0 });
     const r1 = await ask(h, '俺のこのクラスのグリッド 何番か知ってる？');
     ck('C-6a グリッドが取れない時は理由を言う（LLMへ回さず、数を作らない）', /グリッド順位はまだ取れていない/.test(r1.text) && !/スタート後に言う/.test(r1.text) && !/\d番手/.test(r1.text) && r1.chatCalls === 0, r1);
+    const grid319 = await ask(h, 'るな は 俺の 予選順位わかる？ グリッド 順だね。グリッド');
+    ck('319 実走グリッド照会は未取得を即答', grid319.chatCalls === 0 && /グリッド順位はまだ取れていない/.test(grid319.text), grid319);
     const r2 = await ask(h, 'ちなみに 9 番手です。');
     ck('C-6b 申告は「ドライバー申告」として記録する', /クラス9番手.{0,12}ドライバー申告/.test(r2.text) && r2.chatCalls === 0, r2);
     const r3 = await ask(h, 'グリッド何番だった？');

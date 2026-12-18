@@ -225,7 +225,7 @@ function debriefQuestion(race, issue) {
       // light contact is 0x), so do not ask "the most dangerous contact" as if one happened,
       // and do not assert "no contact" either: keep the observed count and ask openly.
       : incidents === 0 ? '一番ヒヤッとした場面、またはペースを落とした場面はどこだった？'
-      : '一番危なかった接触は、こちらから行った側？受けた側？';
+      : '内訳は確認できていない。次戦に向けて、ポイントが付いた場面を一つ見直すならどこ？';
     return { speak: true, kind: category || 'consistency', line: fact + question };
   }
   if (start !== null && finish !== null) {
@@ -235,6 +235,79 @@ function debriefQuestion(race, issue) {
   // 事実が一つも無い時に「どうだった？」へ逃げない。
   return { speak: false, kind: null,
     line: '今回は確定した実測が取れていない。記録が揃った時にまた見よう。' };
+}
+
+// One measurable issue for the driver to check. Incident points do not identify contact.
+function selectRaceLesson(race) {
+  if (!race || race.is_race !== true) return null;
+  const start = race.start_class_position;
+  const finish = race.finish_pos;
+  if (race.finish_pos_source === 'ResultsPositions' && race.finish_pos_confirmed === true
+      && Number.isInteger(start) && start > 0 && Number.isInteger(finish) && finish > start) {
+    return { kind: 'position', source: 'official', start, finish };
+  }
+  const clean = (Array.isArray(race.laps) ? race.laps : []).filter(lap =>
+    lap?.strict_clean === true && Number.isFinite(lap.time) && lap.time > 0
+    && Number.isInteger(lap.class_pos) && lap.class_pos > 0);
+  if (clean.length >= 3 && clean.every(lap => lap.class_pos === clean[0].class_pos)) {
+    const times = clean.map(lap => lap.time);
+    const spread = Math.max(...times) - Math.min(...times);
+    if (spread >= 1) return { kind: 'pace', source: 'measured', spread };
+  }
+  if (Number.isInteger(race.incidents) && race.incidents > 0) {
+    return { kind: 'incident', source: 'measured', points: race.incidents };
+  }
+  return null;
+}
+
+const lessonCopy = {
+  position: {
+    ja: 'スタート直後とピット前後で順位を失った局面を一つ確認しよう。',
+    en: 'Pick one phase where we lost positions: the start or the pit cycle.'
+  },
+  pace: {
+    ja: '次戦は安定したラップを基準に、タイムを落とした区間を一つ確認しよう。',
+    en: 'Use a consistent lap as a reference and review one sector where we lost time.'
+  },
+  incident: {
+    ja: '次戦はインシデントの再発を防ぐため、注意する区間を一つ決めよう。',
+    en: 'Pick one section to approach differently to avoid repeating an incident.'
+  }
+};
+
+function raceLessonQuestion(lesson, isJP) {
+  if (lesson.kind === 'position') return isJP
+    ? `公式結果はクラスP${lesson.start}からP${lesson.finish}。順位を失った一番大きな場面はどこ？`
+    : `The official result shows class P${lesson.start} to P${lesson.finish}. Where did we lose the most positions?`;
+  if (lesson.kind === 'pace') return isJP
+    ? `順位が同じクリーンラップ間で最大${lesson.spread.toFixed(1)}秒の差があった。次に見直す区間はどこ？`
+    : `Same-position clean laps differed by ${lesson.spread.toFixed(1)} seconds. Which sector should we review?`;
+  return isJP
+    ? `インシデントは${lesson.points}点。種類は未確認。次戦に向けて見直す場面はどこ？`
+    : `We recorded ${lesson.points} incident points. The breakdown is unconfirmed. Which moment should we review?`;
+}
+
+function raceLessonCorrection(text) {
+  const matched = String(text || '').trim().match(/^(?:課題(?:は|を)\s*(ペース|インシデント|順位)\s*(?:に修正|に変更)|(?:change|correct) the focus to (pace|incidents?|position))\s*[。.!！]?$/i);
+  if (!matched) return null;
+  const kinds = { ペース: 'pace', インシデント: 'incident', 順位: 'position', pace: 'pace', incident: 'incident', incidents: 'incident', position: 'position' };
+  return { kind: kinds[(matched[1] || matched[2]).toLowerCase()], source: 'driver_reported' };
+}
+
+function raceLessonBriefing(records, identity, now = Date.now()) {
+  if (!identity?.ownerRef || !identity.raceId || !identity.track || !identity.car) return '';
+  const record = records.slice().reverse().find(row => row?.owner_ref === identity.ownerRef
+    && row.race_instance_id && row.race_instance_id !== identity.raceId
+    && row.scope?.track === identity.track && row.scope?.car === identity.car
+    && /^[0-9]{4}-/.test(row.created_at || '') && now >= Date.parse(row.created_at)
+    && now - Date.parse(row.created_at) <= 90 * 86400000
+    && Object.hasOwn(lessonCopy, row.race_lesson?.kind));
+  if (!record) return '';
+  const ja = identity.lang === 'ja';
+  const prefix = record.race_lesson.source === 'driver_reported'
+    ? (ja ? '前回ドライバーが選んだ課題。' : 'Your focus from the last race. ')
+    : (ja ? '前回の記録から。' : 'From the last race record. ');
+  return prefix + lessonCopy[record.race_lesson.kind][ja ? 'ja' : 'en'];
 }
 
 /** 目標の状態。上昇も3k到達も保証しない＝状態を述べるだけ。 */
@@ -309,5 +382,6 @@ function analyzeExcludingDisputed(rows, outcomes, options = {}) {
 return { analyze, briefingLine, briefingEvidence,
   ALLOWED_CONTEXTS, GOAL_IRATING, GOAL_STREAK,
   isPddpContext, measuredRowCount, primaryIssue, debriefQuestion, goalStatus,
-  outcomeId, buildOutcome, applyDriverCorrection, analyzeExcludingDisputed };
+  outcomeId, buildOutcome, applyDriverCorrection, analyzeExcludingDisputed,
+  selectRaceLesson, raceLessonQuestion, raceLessonCorrection, raceLessonBriefing };
 }));

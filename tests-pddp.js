@@ -144,7 +144,7 @@ console.log('══ ④ デブリーフの質問 ══');
 {
   const q = P.debriefQuestion(row({ incidents: 6 }), { category: 'racecraft' });
   ck('事実を先に述べる', /Incidents 6/.test(q.line), q.line);
-  ck('答えやすい二択・三択で聞く', /？/.test(q.line) && /側/.test(q.line), q.line);
+  ck('次戦の対策につながる場面を一つ聞く', /場面を一つ見直すならどこ？/.test(q.line), q.line);
   ck('抽象的な「どうだった？」を使わない', !/どうだった/.test(q.line), q.line);
   const conv = P.debriefQuestion(row({ incidents: 2, startPos: 5, finishPos: 12 }), { category: 'conversion' });
   ck('conversion では失った局面を聞く', /序盤、中盤、終盤/.test(conv.line), conv.line);
@@ -158,8 +158,24 @@ console.log('══ ④ デブリーフの質問 ══');
   ck('Incidents 0 から接触の有無を断定しない', !/接触は無し|接触なし|接触が無/.test(zero.line), zero.line);
   ck('Incidents 0 で「一番危なかった接触」を前提にしない', !/一番危なかった接触/.test(zero.line), zero.line);
   ck('Incidents 0 でも開いた質問で聞く', /？$/.test(zero.line) && !/どうだった？$/.test(zero.line.replace(/場面はどこだった？$/, '')), zero.line);
+  const now = Date.parse('2026-12-18T00:00:00Z');
+  const race = { is_race: true, finish_pos_source: 'ResultsPositions', finish_pos_confirmed: true, start_class_position: 4, finish_pos: 7 };
+  const cleanLaps = [100, 100.3, 102].map(time => ({ time, strict_clean: true, class_pos: 4 }));
+  ck('319 公式結果の順位低下を選ぶ', P.selectRaceLesson(race)?.kind === 'position');
+  ck('319 確認していない最終順位を使わない', P.selectRaceLesson({ ...race, finish_pos_confirmed: false }) === null);
+  ck('319 同順位のクリーンラップのペース差を選ぶ',
+    P.selectRaceLesson({ ...race, finish_pos: 4, laps: cleanLaps })?.kind === 'pace');
+  ck('319 順位が異なる区間の差をペース課題にしない',
+    P.selectRaceLesson({ ...race, finish_pos: 4, laps: [...cleanLaps.slice(0, 2), { ...cleanLaps[2], class_pos: 3 }] }) === null);
+  const correction = P.raceLessonCorrection('課題はペースに変更');
+  const history = [{ owner_ref: 'user:1', race_instance_id: 'old', scope: { track: 'Monza', car: 'GT3' }, created_at: '2026-12-17T00:00:00Z', race_lesson: correction }];
+  const identity = { ownerRef: 'user:1', raceId: 'new', track: 'Monza', car: 'GT3', lang: 'ja' };
+  ck('319 訂正を次戦で本人申告と明示し再利用する', /ドライバーが選んだ課題.*安定したラップ/.test(P.raceLessonBriefing(history, identity, now)));
+  for (const different of [{ ownerRef: 'user:2' }, { raceId: 'old' }, { track: 'Spa' }, { car: 'GTP' }]) {
+    ck('319 別本人・同レース・別コース・別車で課題を再利用しない', P.raceLessonBriefing(history, { ...identity, ...different }, now) === '');
+  }
   const pos = P.debriefQuestion(row({ incidents: 4, startPos: null, finishPos: null }), { category: 'consistency' });
-  ck('正のincidentは接触の側を聞く（従来どおり）', /一番危なかった接触/.test(pos.line), pos.line);
+  ck('正のincidentでも接触の有無を仮定せず場面を一つ聞く', /内訳は確認できていない/.test(pos.line) && !/接触/.test(pos.line), pos.line);
   const missing = P.debriefQuestion(row({ incidents: null, startPos: 5, finishPos: 4 }), { category: 'consistency' });
   ck('incident不明は Incidents を言わない', !/Incidents/.test(missing.line), missing.line);
 }

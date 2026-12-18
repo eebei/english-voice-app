@@ -787,6 +787,19 @@
     }
     // Driver strategy calls consume the same A/B/C snapshot as proactive
     // radio.  The LLM must not independently recalculate or rename the plan.
+    const asksRivalStopRejoin = /(?:前|先行).{0,30}ピットイン.{0,40}(?:ブレンド|合流|復帰).{0,24}(?:何番手|何位)|(?:前|先行).{0,30}ピットイン.{0,40}(?:何番手|何位).{0,16}復帰/.test(text);
+    const reportsRivalStop = input.recentLocal?.intent === 'rival_stop_rejoin'
+      && input.recentLocal.sameRace === true && input.recentLocal.ageMs <= 120000
+      && /\d+\s*番(?:目|手|位).{0,28}ピットイン(?:して|した|中)/.test(text);
+    if (lang === 'ja' && !input.pitStrategyCompare?.valid && (asksRivalStopRejoin || reportsRivalStop)
+        && !/前回|前戦|昨日|以前|前のレース/.test(text)) {
+      return {
+        handled: true, source: 'local_authority', intent: 'rival_stop_rejoin', confidence: 'unavailable',
+        reply: reportsRivalStop
+          ? 'そのピットインはドライバー報告として受けた。相手のピットロスと合流時の車間が揃っていないので、復帰順位はまだ出せない。'
+          : '前走車が止まった場合の復帰順位だね。相手のピットロスと合流時の車間が揃っていないので、今は何番手かまで出せない。'
+      };
+    }
     // A previous-race pit review consumes stored outcomes in the conversation
     // path; the current plan evaluator cannot answer what happened last race.
     if(/前回|前のレース|前戦|previous race|last race/i.test(text)
@@ -827,7 +840,11 @@
     // 318：ピット作業の最中に、新しい追加給油・次のピットの提案を重ねない（実走12/7 22:34:30）。iRacing の PlayerCarPitSvStatus：
     //   1＝サービス実行中 → いまの量だけ言い、過不足は作業が終わってから。2＝完了 → 最終値なので従来の確定値で答える（推奨の口調だけ route() で事実に直す）。
     //   100番台＝サービスが正常でない（位置ずれ等）。0＝作業前（ピットレーン上でも抑えない）。
-    if (/(?:燃料|給油|足りる|リットル|リッター|何周.{0,4}(?:持つ|もつ|走れる)|何(?:リットル|リッター|L)|fuel|lit(?:er|re)|make it)/i.test(text)
+    const finishFuelQuestion=/(?:ガソリン|燃料|ガロン)/.test(text)
+      && /チェッカー|最後まで|完走|そこまで/.test(text)
+      && /持つ|もつ|いける|足りる|届く/.test(text);
+    const fuelQuestion=finishFuelQuestion || /(?:燃料|給油|燃費|足りる|リットル|リッター|何周.{0,4}(?:持つ|もつ|走れる)|何(?:リットル|リッター|L)|fuel|lit(?:er|re)|make it)/i.test(text);
+    if (fuelQuestion
         && Number.isFinite(Number(live.pit_service_status)) && (Number(live.pit_service_status) === 1 || Number(live.pit_service_status) >= 100)) {
       const nowFuel = finite(live.fuel);
       const abnormal = Number(live.pit_service_status) >= 100;
@@ -837,7 +854,7 @@
         : (abnormal ? `The pit service is not proceeding normally. ${nowFuel !== null ? `Fuel now ${nowFuel.toFixed(1)} L. ` : ''}I will give the margin once the service is done.`
           : `In the pit service. ${nowFuel !== null ? `Fuel now ${nowFuel.toFixed(1)} L. ` : ''}I will give the margin after the service is done, with confirmed numbers.`));
     }
-    if (canEstimatePit||/(?:燃料|給油|足りる|リットル|リッター|何周.{0,4}(?:持つ|もつ|走れる)|何(?:リットル|リッター|L)|fuel|lit(?:er|re)|make it)/i.test(text)) {
+    if (canEstimatePit||fuelQuestion) {
       if(strategyState?.readonly_projection){
         const a=strategyModule.answerFuel(strategyState,{lang});
         const onlyRemaining=/(?:残量|残り何(?:リットル|リッター|L)|何(?:リットル|リッター|L).{0,8}入って)/i.test(text)
@@ -1079,7 +1096,7 @@
     {
       // 質問は「自分の開始順位を聞く」形だけ：グリッド／スタート位置の語＋何番・何位・いくつ。用語の質問（グリッド走行って何・予選順位のこと…）や過去の記録は入れない。
       const gridAsk = /(?:グリッド|スタート(?:位置|順位|ポジション|ポジ)|予選(?:順位|何位)|スタート.{0,4}何番|何番.{0,4}スタート)/.test(text)
-        && /何番|何位|いくつ|何番手/.test(text) && !/(?:前回|昨日|先週|前の)|とは|って何(?:[？?。]|$|です|だ|のこと)|という意味|意味|説明|走行|の仕方|のやり方|について|のこと/.test(text);
+        && /何番|何位|いくつ|何番手|(?:予選順位|グリッド(?:順位|順)?)[はがを ]*(?:わかる|分かる|知ってる)/.test(text) && !/(?:前回|昨日|先週|前の)|とは|って何(?:[？?。]|$|です|だ|のこと)|という意味|意味|説明|走行|の仕方|のやり方|について|のこと/.test(text);
       const reported = text.match(/(?:グリッド|スタート)[^0-9０-９]{0,8}([0-9０-９]{1,2})\s*番手|(?:ちなみに|実は|俺は|僕は)?\s*([0-9０-９]{1,2})\s*番手(?:です|だ|だよ|スタート|から)/);
       const gridCtx = input.recentLocal && input.recentLocal.intent === 'grid_status' && Number.isFinite(Number(input.recentLocal.ageMs)) && Number(input.recentLocal.ageMs) <= 180000;
       const half = v => Number(String(v).replace(/[０-９]/g, d => String.fromCharCode(d.charCodeAt(0) - 0xFEE0)));

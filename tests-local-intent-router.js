@@ -32,6 +32,17 @@ const live = {
 };
 let r = route('燃料は？', live);
 check('fuel is answered locally from exact live facts', r.handled && r.intent==='fuel_status' && r.reply.includes('必要10.6L'));
+for (const question of ['チェッカー までガソリン この残量でいける 最後まで。', '12.5ガロン  残量あるけど、チェッカー まで持つかな？', 'その時間まで それが チェッカーでしょ。そこまで このガソリンの残量で持つって聞いてる？']) {
+  const reply = route(question, live);
+  check('319 finish fuel question uses live authority: ' + question, reply.intent === 'fuel_status' && reply.reply.includes('必要10.6L'));
+}
+{
+  const followUp = '12番目と13番目の車が今 ピットインしてるけど。';
+  for (const [sameRace, ageMs] of [[false, 1000], [true, 120001], [true, 1000]]) {
+    const reply = router.route({ text: followUp, lang: 'ja', live, recentLocal: { intent: 'rival_stop_rejoin', sameRace, ageMs } });
+    check('319 rejoin follow-up only reuses current race and fresh context', (reply.intent === 'rival_stop_rejoin') === (sameRace && ageMs <= 120000));
+  }
+}
 r = route('このレースのフォーマットは？', live);
 check('race format is answered locally', r.handled && r.intent==='race_format' && r.reply==='2時間のタイムレース。');
 r = route('残り何周？', live);

@@ -739,7 +739,6 @@ function buildSystem(p) {
 
   let modeNote = '';
   if (isRacing) {
-    modeNote = profileNote;
     if (mode === 'race') {
       modeNote += isJ
         ? '\n\n【重要・混同注意】「レースモード」はこのアプリの無線モード名であって、今のセッションが本当に「レース」だとは限らない（練習・予選のこともある）。実際にPractice/Qualify/Raceのどれかは【現在のライブテレメトリ】の「実セッション種別」を見て答えろ。' + (isLuna ? '種別が届いていない時は決めつけず、種別に依存しない範囲で答える（後で確認して返すとは約束しない。後で折り返す手段が無い）。' : '分からなければ「今のセッション種別は届いてない」と言え（「確認する」とは言うな＝後で折り返す手段が無い）。') + ''
@@ -1400,7 +1399,7 @@ function buildSystem(p) {
     .replace('・良い例：「55.2。ベスト。」', '・良い例：「1:55.200。ベスト。」')
     .replace('等の機械的な相槌を', '等の相槌・返事を')
     .replace('No mechanical acknowledgement fillers', 'No acknowledgement fillers');
-  const prefix = authorityBlock + base + (skipLevel ? '' : levelInstruction(level)) + engRules + nameNote + modeNote + voiceNote + memoryTruthRule;
+  const prefix = authorityBlock + base + (skipLevel ? '' : levelInstruction(level)) + engRules + modeNote + voiceNote + memoryTruthRule;
   // ── ★2026-07-19 ドライバー観察メモの蒸留（記憶2階＝クセ・Yuji「これこそプロンプトがあっていい」）──
   //   セッション終わりに呼ばれる特殊コール。ドライバーへの発話ではなく"未来の自分へのメモ"を書かせる。
   //   数字(タイム/順位)は別テーブルが持つので、ここでは人物理解だけを積み上げる。
@@ -1672,7 +1671,7 @@ function buildSystem(p) {
     if (L.length) canonicalStateNote = '\n\n[CANONICAL RACE STATE]\n' + L.join('\n');
   }
 
-  const suffix = teleNote + sectorNote + liveNote + stateNote + historyNote + paceCheckNote + judgeCallNote + seriesNote + driverInsightNote + speechFixNote + proposalJudgeNote + canonicalStateNote + NO_DATA_RULE;
+  const suffix = nameNote + (isRacing ? profileNote : '') + teleNote + sectorNote + liveNote + stateNote + historyNote + paceCheckNote + judgeCallNote + seriesNote + driverInsightNote + speechFixNote + proposalJudgeNote + canonicalStateNote + NO_DATA_RULE;
   return { prefix: prefix, suffix: suffix };
 }
 
