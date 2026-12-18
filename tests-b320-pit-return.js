@@ -7,7 +7,7 @@ const H = require('./tests-fullrenderer-harness.js');
 let pass = 0, fail = 0;
 const ck = (name, ok, detail) => { if (ok) { pass++; console.log('✅ ' + name); } else { fail++; console.error('❌ ' + name + ' -> ' + JSON.stringify(detail === undefined ? null : detail).slice(0, 700)); } };
 const RACE = 'sub:90826494';
-const car = (i, rel, more) => Object.assign({ car_idx: i, car_number: String(i), name: 'Driver ' + i, class_pos: i, gap_s: rel, rel_gap_s: rel,
+const car = (i, rel, more) => Object.assign({ car_idx: i, car_number: String(i), name: 'Driver ' + i, class_pos: i === 3 ? 9 : i, gap_s: rel, rel_gap_s: rel,
   progress_delta: rel === null ? null : rel / 100, on_pit: false, track_surface: 3 }, more || {});
 const inPit = (rel = -9, more) => car(3, rel, Object.assign({ on_pit: true, track_surface: 2 }, more || {}));
 
@@ -16,18 +16,19 @@ async function boot() {
   await h.sleep(300);
   h.enterRace({ race: RACE, track: 'Autodromo Nazionale Monza', car: 'Mercedes-AMG GT3 2020', carClass: 'GT3' });
   h.w.eval("globalThis.__said=[];const _am=addMsg;addMsg=function(r,t){if(r==='ai')__said.push(String(t));return _am.apply(this,arguments)}");
-  h.ev("globalThis.__pre={};const _s=speak;speak=function(x,o){if(o&&/^pit_(entry|rejoin)$/.test(o.kind))__pre[o.kind]=o.precheck;return _s.apply(this,arguments)}");
+  h.ev("globalThis.__pre={};const _s=speak;speak=function(x,o){if(o&&/^pit_(entry|rejoin|interim)$/.test(o.kind)){__pre[o.kind]=o.precheck;__pre.prio=o.prio}return _s.apply(this,arguments)}");
   let frame = 100;
-  h.frame = async (lap, ownPit, cars, extra) => {
+  h.wait = () => h.ev('(()=>{if(!globalThis.__now){globalThis.__now=Date.now;globalThis.__off=0;Date.now=()=>globalThis.__now.call(Date)+globalThis.__off}globalThis.__off+=3100})()');
+  h.frame = async (lap, ownPit, cars, extra, epoch) => {
     frame += 1;
     await h.live(Object.assign({ type: 'telemetry_live', lap, laps_total: 0, session_type: 'Race', on_track: true, on_pit_road: ownPit,
       fuel: 20, position: 10, class_position: 10, competitors: cars, source_frame_sequence: frame, session_num: 2, race_instance_id: RACE }, extra || {}),
-      { race: RACE, lap, fuel: 20, onPitRoad: ownPit, session: (extra && extra.session_num) || 2 });
+      { race: RACE, lap, fuel: 20, onPitRoad: ownPit, session: (extra && extra.session_num) || 2, epoch: epoch || 'epoch-a' });
     await h.sleep(20);
   };
   return h;
 }
-const calls = h => JSON.parse(h.w.eval('JSON.stringify(__said)')).filter(t => /3番|[Cc]ar 3|Auto 3|14番/.test(t));
+const calls = h => JSON.parse(h.w.eval('JSON.stringify(__said)')).filter(t => /3番|[Cc]ar 3|Auto 3|14番|5番/.test(t));
 // 進入前に #3 が 2.1秒前 → 自車ピット → 自車退出（lap 13）。#14 は遠い別の車。
 async function ownStop(h) {
   await h.frame(12, false, [car(3, -2.1), car(14, 40)]);
@@ -39,36 +40,60 @@ async function run(name, fn) { const h = await boot(); try { await fn(h); } fina
 (async () => {
   await run('main', async h => {
     await ownStop(h);
-    await h.frame(14, false, [car(3, 24), car(14, 1.0)]); await h.frame(19, false, [car(3, 25)]);
-    ck('P2-1 相手がコース上にいる間は何も言わない（退出直後も含む）', calls(h).length === 0, calls(h));
+    await h.frame(13, false, [car(3, 24), car(14, 1.0)]);
+    ck('P2-1 退出直後・相手がコース上の間は何も言わない', calls(h).length === 0, calls(h));
+    await h.frame(14, false, [car(3, 4.2), car(14, 1.0)]);
+    ck('P2-19 自車退出の1周後も未入庫なら、途中経過を1回', calls(h).length === 1 && calls(h)[0] === '3番はまだピットに入っていない。現在は後方約4秒。', calls(h));
+    await h.frame(14, false, [car(3, 4.0)]); await h.frame(15, false, [car(3, 4)]); await h.frame(19, false, [car(3, 25)]);
+    ck('P2-20 途中経過は1回だけ', calls(h).length === 1, calls(h));
     await h.frame(20, false, [inPit()]);
-    ck('P2-2 自車退出の7周後でも、実進入で1回（失効しない・予測不要）', calls(h).length === 1 && calls(h)[0] === '3番がピットに入った。', calls(h));
+    ck('P2-2 自車退出の7周後でも、実進入で1回（失効しない・予測不要）', calls(h).length === 2 && calls(h)[1] === '3番がピットに入った。', calls(h));
     await h.frame(20, false, [inPit(-9, { track_surface: 1 })]); await h.frame(21, false, [inPit()]);
-    ck('P2-3 同じピット中の反復は無音', calls(h).length === 1, calls(h));
-    await h.frame(21, false, [car(3, 0.1, { track_surface: 2 })]);
-    await h.frame(21, false, [car(3, 0.1, { track_surface: -1 })]);
-    await h.frame(21, false, [car(3, 0.1, { track_surface: null })]);
-    await h.frame(21, false, [car(3, 0.1, { on_pit: null })]);
-    ck('P2-4 合流未確認（ピットレーン不明・コース上でない・track_surface欠測/ガレージ）は言わない', calls(h).length === 1, calls(h));
-    await h.frame(21, false, [car(3, 3.8)]);
-    ck('P2-5 合流を確認した時点で1回、新鮮な車間と前後を添える', calls(h).length === 2 && calls(h)[1] === '3番がコースに戻った。後ろ、差は3.8秒。ピット前は前だった。', calls(h));
-    await h.frame(22, false, [car(3, 3.9)]); await h.frame(23, false, [inPit()]); await h.frame(24, false, [car(3, 5)]);
-    ck('P2-6 合計2回まで（以後は増えない）', calls(h).length === 2, calls(h));
+    await h.bridge({ type: 'connected', schema_version: 1, bridge_process_epoch: 'epoch-a' });
+    await h.frame(21, false, [inPit(-7)]);
+    ck('P2-3 同じピット中の反復・再接続で増えない（再接続後の受信が処理された上で）', h.ev('lastTelemetry.competitors[0].rel_gap_s') === -7 && calls(h).length === 2, calls(h));
+    for (const more of [{ track_surface: 2 }, { track_surface: -1 }, { track_surface: null }, { on_pit: null }]) await h.frame(21, false, [car(3, 0.9, more)]);
+    h.wait(); await h.frame(21, false, [car(3, 0.9, { track_surface: 2 })]);
+    ck('P2-4 合流未確認（ピットレーン不明・コース上でない・track_surface欠測/ガレージ）は言わない', calls(h).length === 2, calls(h));
+    await h.frame(21, false, [car(3, 2.8)]);
+    ck('P2-5 合流を確認して新鮮な値があれば、その場で後方約3秒', calls(h).length === 3 && calls(h)[2] === '3番、コース復帰。後方約3秒。', calls(h));
+    ck('P2-21 通知は安全コール（P0/P1）より低い優先度・並走と言わない', h.ev('__pre.prio===SPEAK_PRIO.P2_PROCEDURE') && !calls(h).some(x => /並走/.test(x)));
+    await h.frame(22, false, [car(3, 3)]); await h.frame(23, false, [inPit()]); await h.frame(24, false, [car(3, 5)]);
+    ck('P2-6 進入・復帰は各1回（1周後の追報も無い）', calls(h).length === 3, calls(h));
+  });
+  await run('ahead', async h => {
+    await ownStop(h); await h.frame(15, false, [inPit()]); await h.frame(16, false, [car(3, -1.9)]);
+    ck('P2-22 前方', calls(h)[1] === '3番、コース復帰。前方約2秒。', calls(h));
+  });
+  await run('wait', async h => {
+    await ownStop(h); await h.frame(15, false, [inPit()]);
+    await h.frame(16, false, [car(3, null, { gap_s: 30 })]);
+    ck('P2-23 値がまだ無い間（3秒以内）は待つ', calls(h).length === 1, calls(h));
+    await h.frame(16, false, [car(3, 6)]);
+    ck('P2-24 3秒以内に取れたら、位置付きで1回だけ', calls(h).length === 2 && calls(h)[1] === '3番、コース復帰。後方約6秒。', calls(h));
   });
   await run('nogap', async h => {
-    await ownStop(h);
-    await h.frame(14, false, [inPit()]); await h.frame(15, false, [car(3, null, { gap_s: 30 })]);
-    ck('P2-7 車間が欠測でも復帰は1回（数字も前後も言わない）', calls(h).length === 2 && calls(h)[1] === '3番がコースに戻った。', calls(h));
+    await ownStop(h); await h.frame(15, false, [inPit()]);
+    await h.frame(16, false, [car(3, null, { gap_s: 30 })]); h.wait();
+    await h.frame(16, false, [car(3, null, { gap_s: 30 })]);
+    await h.frame(16, false, [car(3, 6)]); await h.frame(17, false, [car(3, 6)]);
+    ck('P2-7 3秒過ぎても値が無ければ復帰だけを1回。後から秒差を追わない', calls(h).length === 2 && calls(h)[1] === '3番、コース復帰。', calls(h));
+  });
+  await run('side', async h => {
+    await ownStop(h); await h.frame(15, false, [inPit()]);
+    await h.frame(16, false, [car(3, 0.1)]); h.wait(); await h.frame(16, false, [car(3, -0.2)]);
+    ck('P2-25 並走と区別できない近さは、前後・並走を言わず復帰だけ', calls(h).length === 2 && calls(h)[1] === '3番、コース復帰。', calls(h));
   });
   await run('lapped', async h => {
-    await ownStop(h);
-    await h.frame(14, false, [inPit()]); await h.frame(15, false, [car(3, 4, { progress_delta: 1.04 })]);
-    ck('P2-8 周回差は周で言う', calls(h).length === 2 && /約1周後ろ/.test(calls(h)[1]) && !/秒/.test(calls(h)[1]), calls(h));
+    await ownStop(h); await h.frame(15, false, [inPit()]); await h.frame(16, false, [car(3, 4, { progress_delta: 1.04 })]);
+    ck('P2-8 周回差は周で言う', calls(h)[1] === '3番、コース復帰。後方約1周。', calls(h));
   });
   await run('ambiguous', async h => {
-    await ownStop(h);
-    await h.frame(14, false, [inPit()]); await h.frame(15, false, [car(3, 4, { progress_delta: 0.7 })]);
-    ck('P2-9 前後が決められない時は復帰だけ', calls(h).length === 2 && calls(h)[1] === '3番がコースに戻った。', calls(h));
+    await ownStop(h); await h.frame(14, false, [car(3, 4, { progress_delta: 0.7 })]); await h.frame(14, false, [car(3, null, { gap_s: 4 })]);
+    await h.frame(15, false, [car(3, 4)]);
+    ck('P2-26 途中経過は根拠が無い周には言わず、後の周にも回さない', calls(h).length === 0, calls(h));
+    await h.frame(15, false, [inPit()]); await h.frame(16, false, [car(3, 4, { progress_delta: 0.7 })]); h.wait(); await h.frame(16, false, [car(3, 4, { progress_delta: 0.7 })]);
+    ck('P2-9 前後が決められない時は復帰だけ', calls(h).length === 2 && calls(h)[1] === '3番、コース復帰。', calls(h));
   });
   await run('before', async h => {
     await h.frame(12, false, [car(3, -2.1)]);
@@ -76,15 +101,37 @@ async function run(name, fn) { const h = await boot(); try { await fn(h); } fina
     await h.frame(12, true, [inPit()]);                                  // 自車も後からピット
     ck('P2-10 相手が先に入った場合も実進入で1回', calls(h).length === 1 && /ピットに入った/.test(calls(h)[0]), calls(h));
     await h.frame(12, true, [car(3, 30)]);
-    ck('P2-11 自車がピット内の間の相手の合流は、車間を添えずに1回', calls(h).length === 2 && calls(h)[1] === '3番がコースに戻った。', calls(h));
+    ck('P2-11 自車がピット内の間の相手の合流は、車間を添えずに1回', calls(h).length === 2 && calls(h)[1] === '3番、コース復帰。', calls(h));
     await h.frame(13, false, [car(3, 20), car(14, 1)]); await h.frame(14, false, [car(3, 20), car(14, 1)]);
-    ck('P2-12 自車退出後に重ねない・「まだ入っていない」と言わない', calls(h).length === 2, calls(h));
+    ck('P2-12 相手が先にピットを終えていたら「まだ入っていない」と言わない', calls(h).length === 2, calls(h));
+  });
+  await run('second-stop', async h => {
+    await h.frame(12, false, [car(3, -2.1)]); await h.frame(12, false, [inPit()]); await h.frame(12, false, [car(3, -2)]);
+    await h.frame(12, true, [car(3, -2)]); await h.frame(13, false, [car(3, 20)]); await h.frame(14, false, [car(3, 20)]);
+    ck('P2-27 前の停止を通知した同じ車でも「まだ入っていない」と言わない', calls(h).length === 2, calls(h));
   });
   await run('during', async h => {
-    await h.frame(12, false, [car(3, -2.1)]);
-    await h.frame(12, true, [car(3, -2)]);
-    await h.frame(12, true, [inPit()]);
+    await h.frame(12, false, [car(3, -2.1)]); await h.frame(12, true, [car(3, -2)]); await h.frame(12, true, [inPit()]);
     ck('P2-13 自車ピット中の相手の進入も1回', calls(h).length === 1, calls(h));
+  });
+  await run('direct', async h => {
+    // 自車10位。#3（9位）は8秒前、#14（14位）は1秒後ろ → 順位を争う #3 を追う
+    await h.frame(12, false, [car(14, 1.0), car(3, -8)]);
+    await h.frame(12, false, [inPit(), car(14, 1.0)]);
+    ck('P2-28 一番近い車より、順位を直接争う車を優先', calls(h).length === 1 && /^3番/.test(calls(h)[0]), calls(h));
+  });
+  await run('direct-switch', async h => {
+    await h.frame(12, false, [car(14, 1.0), car(3, -30)]);
+    await h.frame(12, false, [car(14, 1.0), car(3, -5)]);
+    await h.frame(12, false, [car(14, 1.0, { on_pit: true, track_surface: 2 }), inPit()]);
+    ck('P2-29 直接争う車が10秒以内に来たら監視を替える', calls(h).length === 1 && /^3番/.test(calls(h)[0]), calls(h));
+  });
+  await run('driver', async h => {
+    await h.frame(12, false, [car(3, -2), car(5, -20)]);
+    h.ev("noteDriverWatchTarget('5番を監視して')");
+    await h.frame(12, false, [car(3, -2), car(5, -20)]);
+    await h.frame(12, false, [car(3, -2), car(5, -20, { on_pit: true, track_surface: 2 })]);
+    ck('P2-30 Driver指定の車を最優先', calls(h).filter(x => /ピットに入った/.test(x)).join() === '5番がピットに入った。', calls(h));
   });
   await run('identity', async h => {
     await ownStop(h);
@@ -105,15 +152,14 @@ async function run(name, fn) { const h = await boot(); try { await fn(h); } fina
     ck('P2-16 練習では言わない', calls(h).length === 0, calls(h));
   });
   await run('stale', async h => {
-    await ownStop(h);
-    await h.frame(14, false, [inPit()]);
+    await ownStop(h); await h.frame(15, false, [inPit()]);
     const entryNow = h.ev('__pre.pit_entry()');
-    await h.frame(15, false, [car(3, 3.8)]);
+    await h.frame(16, false, [car(3, 3.8)]);
     ck('P2-17 進入コールは、再生前に相手が出ていたら捨てる', entryNow === true && h.ev('__pre.pit_entry()') === false);
-    const old = h.ev('(()=>{const n=Date.now;Date.now=()=>n()+3500;const r=__pre.pit_rejoin();Date.now=n;return r})()');
     const fresh = h.ev('__pre.pit_rejoin()');
-    await h.frame(15, false, [car(3, -0.9)]);
-    ck('P2-18 合流コールは、古い受信・前後が変わった時は捨てる', fresh === true && old === false && h.ev('__pre.pit_rejoin()') === false, { fresh, old });
+    const old = h.ev('(()=>{const n=Date.now;Date.now=()=>n()+3500;const r=__pre.pit_rejoin();Date.now=n;return r})()');
+    await h.frame(16, false, [car(3, -0.9)]);
+    ck('P2-18 復帰コールは、古い受信・前後が変わった時は捨てる', fresh === true && old === false && h.ev('__pre.pit_rejoin()') === false, { fresh, old });
   });
   console.log(`B320 pit return: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
