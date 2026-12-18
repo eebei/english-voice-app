@@ -3466,6 +3466,12 @@ def parse_session_info(yaml_str):
                     result['track_length_m'] = float(_tl) * 1000.0
                 except Exception:
                     pass
+            elif line.startswith('DriverPitTrkPct:'):
+                # 320 P-1：SDKのストール位置（参考値）。実停車位置と照合するためログに出すだけで、案内には使わない。
+                try:
+                    result['driver_pit_trk_pct'] = float(line.split(':', 1)[1].strip())
+                except Exception:
+                    pass
             elif line.startswith('TrackName:'):
                 result['track'] = line.split(':', 1)[1].strip()
             elif line.startswith('TrackDisplayName:'):
@@ -4306,6 +4312,7 @@ def poll_iracing():
     pit_marks_called = set()   # 今回の入庫で読み上げ済みの距離マーカー
     pit_prev_dist_m = None     # 前サンプルのボックスまでの距離（閾値横断の判定用）
     track_length_m = None      # コース長(m)。ピット距離の換算用
+    driver_pit_trk_pct = None  # 320：SDKのストール位置（参考。照合ログ専用）
     lap_delta_hist = []        # 直近ラップのsession_best差分履歴（AIペース判断用の生データ、直近8周）
     debug_counter = 0
     # ★Build 266 Phase E：Session Race State（bridge権威）。セッションを跨がない。
@@ -4617,6 +4624,7 @@ def poll_iracing():
                         sessions_map = info['sessions']   # {SessionNum: SessionType}
                         if info.get('track_length_m'):
                             track_length_m = info['track_length_m']
+                        driver_pit_trk_pct = info.get('driver_pit_trk_pct')
                     session_track = info.get('track', '')
                     session_car_class = info.get('player_car_class', '')
                     session_car_model = info.get('player_car_model', '')
@@ -5069,6 +5077,11 @@ def poll_iracing():
         _pit_seq_prev_race_instance_id = _this_frame_race_instance_id
         _pit_seq_prev_session_num = cur_snum
         if _race_identity_changed_this_frame:
+            # 320 P-1：学習したボックス位置はそのレース・セッション内だけ。別セッション（別ストール）の位置で
+            #   距離を読まない（12/18 Monza：練習の0.0121で決勝の秒読み、実停車は0.0278＝約90m手前を案内）。
+            pit_box_pct = None
+            pit_marks_called.clear()
+            pit_prev_dist_m = None
             _last_driver_action=None
             _recommendation_sources={}
             _options_projection_provenance={}
@@ -8299,6 +8312,8 @@ def poll_iracing():
                 if _ldp is not None and _ldp >= 0:
                     pit_box_pct = _ldp        # ★自分のボックス位置を学習（次回から秒読みできる）
                     log("PIT BOX learned at LapDistPct=%.4f (track=%.0fm)" % (_ldp, track_length_m or 0))
+                    log("PIT BOX sdk_reference=%s session_num=%s (not used for calls)" % (
+                        'unavailable' if driver_pit_trk_pct is None else '%.4f' % driver_pit_trk_pct, cur_snum))
                 pit_marks_called.clear()
                 _publish_or_stage({'type': 'radio', 'trigger': 'pit_box_here', 'message': 'Box here.'})
             # ② ★決定シグナル＝サービス開始(完全停止)。PlayerCarPitSvStatus 0→非0
