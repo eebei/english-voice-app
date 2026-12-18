@@ -88,6 +88,16 @@ class PitBoxScope(unittest.TestCase):
         self.assertTrue(live and all('lap_dist_pct' in b for b in live), live[:1])
         self.assertAlmostEqual(live[-1]['lap_dist_pct'], (RACE_BOX + 0.05) % 1.0, places=4)
 
+    def test_telemetry_live_names_the_flag_condition_of_the_calibration(self):
+        # 320 P-3：黄旗中は黄旗の記録を見ているので、その条件も一緒に送る。
+        for flags, expected in ((0, 'green'), (0x4000, 'caution')):
+            frames = pit_visit(2, RACE_BOX, t0=100)
+            for f in frames:
+                f['SessionFlags'] = flags
+            result, _ = run(frames)
+            live = [b for b in result.broadcasts if b.get('type') == 'telemetry_live']
+            self.assertEqual({b.get('pit_loss_caution_state') for b in live}, {expected})
+
 
 if __name__ == '__main__':
     unittest.main()

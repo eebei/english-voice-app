@@ -20,7 +20,7 @@ async function boot() {
   h.w.eval("globalThis.__said=[];const _am=addMsg;addMsg=function(r,t){if(r==='ai')__said.push(String(t));return _am.apply(this,arguments)}");
   h.set('strategyStartingFuelL', 60);
   let seq = 0;
-  h.feed = async (cal, lapsTotal = 26) => {
+  h.feed = async (cal, lapsTotal = 26, flag = 'green') => {
     seq += 1;
     const cars = [0, 3, 14].map((i, k) => ({ i, no: String(i || 7), c: 1, r: 'car', p: k + 1, cp: k + 1, l: 11, lc: 10, d: 0.4 - k * 0.02, f2: 0, est: 0, ll: 108.2, pit: 0, s: 3, st: 'ok' }));
     const s = { type: 'field_snapshot', schema_version: 1, seq, race_instance_id: RACE, session_num: 2, bridge_process_epoch: 'epoch-a', source_frame_sequence: seq, session_time_s: 1000 + seq,
@@ -29,7 +29,7 @@ async function boot() {
     const why = F.check(s); if (why) throw new Error(why);
     await h.bridge(s);
     await h.live({ type: 'telemetry_live', lap: 11, laps_total: lapsTotal, fuel: 20, class_pos: 1, pos: 1, last: 108, driver_pace_median_s: 108, session_type: 'Race', on_track: true, on_pit_road: false,
-      track: 'T Full', car_model: 'GT3', car_class: 'GT3', pit_loss_scope: { track: 'T Full', car_model: 'GT3' }, pit_loss_calibration: cal,
+      track: 'T Full', car_model: 'GT3', car_class: 'GT3', pit_loss_scope: { track: 'T Full', car_model: 'GT3' }, pit_loss_calibration: cal, pit_loss_caution_state: flag,
       fuel_strategy: { avg_fuel_per_lap: 3 }, competitors: [] }, { race: RACE, driver: 7, session: 2, lap: 11, fuel: 20, frame: 100 + seq });
     await h.sleep(30);
   };
@@ -42,10 +42,10 @@ async function boot() {
   };
   return h;
 }
-async function reply(cal, lapsTotal) {
+async function reply(cal, lapsTotal, flag) {
   const h = await boot();
   try {
-    await h.feed(cal, lapsTotal); await h.feed(cal, lapsTotal);
+    await h.feed(cal, lapsTotal, flag); await h.feed(cal, lapsTotal, flag);
     const text = await h.ask();
     return { text, packet: JSON.parse(h.ev('JSON.stringify(pitCompareState.packet&&{m:pitCompareState.packet.pit_measurement,b:pitCompareState.packet.undercut_forecast&&pitCompareState.packet.undercut_forecast.blocking,c:pitCompareState.packet.undercut_forecast&&pitCompareState.packet.undercut_forecast.comparable})')) };
   } finally { h.dom.window.close(); }
@@ -61,7 +61,7 @@ async function reply(cal, lapsTotal) {
   r = await reply(CAL.tyre_only.same);
   ck('P3-4 有効0件：2回要る（「あと1回」と言わない）', /給油だけの実測がまだ無い/.test(r.text) && /2回要る/.test(r.text) && !/あと1回/.test(r.text), r);
   r = await reply(CAL.none.other_track);
-  ck('P3-5 別のコースの実測は使わない：このコースと車の実測が無いと言う', CAL.none.other_track === null && /実測がまだ無い/.test(r.text) && !/35リットル/.test(r.text), r);
+  ck('P3-5 別のコースの実測は使わない（要約が無いので断定せず確認できないと言う）', CAL.none.other_track === null && /確認できていない/.test(r.text) && !/35リットル/.test(r.text), r);
   r = await reply(CAL.full.same);
   ck('P3-6 係数が成立：不足の説明を出さない', r.packet && r.packet.m.fuel_service.available === true && !/給油だけの(実測|停止)/.test(r.text) && !/ピット案はまだ比べられない/.test(r.text), r);
   r = await reply(CAL.one.same, 0);
@@ -72,6 +72,14 @@ async function reply(cal, lapsTotal) {
   ck('P3-9 ピットレーン走行中の返答は従来のまま', /ピットレーン走行中/.test(inPit) && !/給油だけ/.test(inPit), inPit);
   const en = U.consultationReply({ blocking: ['missing_input:pit.{transit_extra_s,fixed_stall_s,fuel_rate_s_per_l}'] }, false, CAL.one.same.pit_model);
   ck('P3-10 英語でも同じ内容', /One fuel-only stop measured, 35 litres\. One more/.test(en), en);
+  r = await reply(CAL.one.caution, 26, 'caution');
+  ck('P3-11 黄旗中・greenに1件だけ：黄旗の条件の実測が無いと言う（無条件の「まだ無い」「2回要る」と言わない）', CAL.one.caution === null && /黄旗中の条件の給油だけの実測は無い/.test(r.text) && !/このコースと車の|2回要る|あと1回/.test(r.text), r);
+  r = await reply(CAL.yellow_normals.caution, 26, 'caution');
+  ck('P3-12 黄旗の記録はあるが給油が無い：同じく黄旗の条件と言う', !!CAL.yellow_normals.caution && /黄旗中の条件の給油だけの実測は無い/.test(r.text) && !/2回要る/.test(r.text), r);
+  r = await reply(null, 26, 'green');
+  ck('P3-13 要約が届いていない：「無い」と断定しない', /確認できていない/.test(r.text) && !/まだ無い|2回要る/.test(r.text), r);
+  r = await reply(CAL.tyre_only.same, 26, null);
+  ck('P3-14 旗の条件が分からない：「無い」と断定しない', /確認できていない/.test(r.text) && !/まだ無い|2回要る/.test(r.text), r);
   console.log(`B320 pit shortage: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

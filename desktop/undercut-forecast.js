@@ -493,7 +493,16 @@
     const n = Number.isInteger(svc?.sample_count) ? svc.sample_count : (Number.isInteger(m.fuel_only_sample_count) ? m.fuel_only_sample_count : 0);
     const ex = m.excluded_reasons || {};
     const tyre = (Number(ex.tyre_service) || 0) + (Number(ex.tyre_service_unverified) || 0);
+    // 実測は旗の条件（green／caution）ごとの別の記録。条件が分からない・要約が届いていない時は「無い」と断定しない。
+    const yellow = m.caution_state === 'caution';
+    const known = m.received === true && m.caution_state !== null && m.caution_state !== undefined;
     let why;
+    if (yellow && n === 0) {
+      return jp('黄旗中の条件の給油だけの実測は無い。緑旗の実測は黄旗中の比較には使わない。',
+        'There is no fuel-only measurement for yellow flag conditions. Green flag data is not used under yellow.');
+    } else if (!known && n === 0) {
+      return jp('このコースと車の給油だけの実測を今は確認できていない。', 'I cannot confirm any fuel-only measurement for this car and track right now.');
+    }
     if (svc?.available === true) {
       if (!(m.normal_sample_count >= 3)) why = jp('給油の実測は揃ったが、通常走行の区間の実測がまだ足りない。',
         'Fuel service is measured, but we still need normal laps through the pit section.');
@@ -521,7 +530,7 @@
       const k = Math.min(3, Number.isInteger(m.forecast_usable) ? m.forecast_usable : 0);
       why += jp(`合流位置の予測は別の条件で、有効な実測は3件中${k}件。`, ` Rejoin forecast is separate: ${k} of 3 usable stops.`);
     }
-    return why;
+    return yellow ? jp('黄旗中の条件では、', 'Under yellow: ') + why : why;
   }
 
   function consultationReply(u, isJP, measurement) {

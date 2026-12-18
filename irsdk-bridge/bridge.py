@@ -10556,6 +10556,8 @@ def poll_iracing():
                 'pit_exit_forecast': _pit_now_forecast,
                 'pit_next_lap_forecast': _pit_next_forecast,
                 'pit_loss_calibration': _pit_now_calibration,
+                # 320 P-3：上の要約がどの旗の条件の記録か（green／caution）。「実測が無い」を条件抜きで言わないため。
+                'pit_loss_caution_state': _pit_now_caution,
                 # 316：Driverの訂正と比較結果を、同じコース・車の記録へ返すためのキー。
                 'pit_loss_scope': {'track': session_track, 'car_model': session_car_model},
                 'faster_behind': _faster_behind,
