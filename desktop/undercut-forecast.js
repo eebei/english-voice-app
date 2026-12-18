@@ -485,12 +485,54 @@
       limit: canReachNext ? 'plan_or_comparison' : 'fuel_or_finish' };
   }
 
-  function consultationReply(u, isJP) {
+  // 320 P-3：ピット作業の実測が足りなくて比べられない時、実測の内訳・不足の理由・次に要るサンプルを言う。
+  //   「あと1回」は、有効な給油のみの停止の件数と量が両方分かる時だけ。合流予測は別の条件（有効3件）として分ける。
+  function pitShortage(m, jp) {
+    if (!m || typeof m !== 'object') return null;
+    const svc = m.fuel_service || null;
+    const n = Number.isInteger(svc?.sample_count) ? svc.sample_count : (Number.isInteger(m.fuel_only_sample_count) ? m.fuel_only_sample_count : 0);
+    const ex = m.excluded_reasons || {};
+    const tyre = (Number(ex.tyre_service) || 0) + (Number(ex.tyre_service_unverified) || 0);
+    let why;
+    if (svc?.available === true) {
+      if (!(m.normal_sample_count >= 3)) why = jp('給油の実測は揃ったが、通常走行の区間の実測がまだ足りない。',
+        'Fuel service is measured, but we still need normal laps through the pit section.');
+      else if (!(m.lane_transit_n >= 1)) why = jp('給油の実測は揃ったが、ピットレーン通過の実測がまだ足りない。',
+        'Fuel service is measured, but we still need a pit lane transit.');
+      else return null;
+    } else if (svc?.reason === 'fuel_amounts_not_varied') {
+      why = jp(`給油だけの停止は${n}件あるが、量がほぼ同じ。違う量の給油だけの停止が要る。`,
+        `${n} fuel-only stops, but the amounts are nearly the same. We need a fuel-only stop with a different amount.`);
+    } else if (svc?.reason === 'service_mix_not_clean') {
+      why = jp(`給油だけの停止${n}件から時間を割り出せない。量を変えた給油だけの停止を追加で測りたい。`,
+        `The ${n} fuel-only stops do not give a clean fuel rate. We need more fuel-only stops with varied amounts.`);
+    } else if (n === 1) {
+      const litres = Number(m.last_fuel_only?.fuel_added_l);
+      why = Number.isFinite(litres) && litres > 0
+        ? jp(`給油だけの実測は1件、${Math.round(litres)}リットル。違う量の給油だけの停止があと1回要る。`,
+          `One fuel-only stop measured, ${Math.round(litres)} litres. One more fuel-only stop with a different amount is needed.`)
+        : jp('給油だけの停止の実測がまだ足りない。違う量で測りたい。', 'Not enough fuel-only stops yet. We need a different fuel amount.');
+    } else if (n === 0) {
+      why = jp('このコースと車の給油だけの実測がまだ無い。量を変えた給油だけの停止が2回要る。',
+        'No fuel-only stop measured for this car and track. We need two, with different amounts.');
+    } else return null;
+    if (tyre > 0 && svc?.available !== true) why += jp('タイヤ作業があった、または未確認の停止は使えない。', ' Stops with tyre work, or unconfirmed, do not count.');
+    if (m.forecast_ready !== true) {
+      const k = Math.min(3, Number.isInteger(m.forecast_usable) ? m.forecast_usable : 0);
+      why += jp(`合流位置の予測は別の条件で、有効な実測は3件中${k}件。`, ` Rejoin forecast is separate: ${k} of 3 usable stops.`);
+    }
+    return why;
+  }
+
+  function consultationReply(u, isJP, measurement) {
     const jp = (ja, en) => isJP ? ja : en;
     const a = u?.action;
     if (!a) {
       if (u?.blocking?.includes('own_in_pit')) return jp('ピットレーン走行中。合流後の位置と残燃料を確認してから、次の案を見直そう。',
         'We are in the pit lane. Check position and fuel after the blend, then reassess.');
+      const short = u?.blocking?.some(b => b === 'pit_total_loss_unmeasured' || String(b).startsWith('missing_input:pit.'))
+        ? pitShortage(measurement, jp) : null;
+      if (short) return jp('ピット案はまだ比べられない。', 'I cannot compare the stops yet. ') + short + jp('残燃料とピット期限は今確認して。', ' Check fuel and the pit deadline now.');
       return jp('今の情報ではピット案を比べられない。残燃料とピット期限を今確認し、位置情報が更新されたら見直そう。',
         'I cannot compare the stops from the current data. Check fuel and the pit deadline now, then reassess when positions update.');
     }

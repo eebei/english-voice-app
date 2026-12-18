@@ -4639,7 +4639,7 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
         full=[body,isJP?'見えていない車がいる可能性があり、復帰先が空いているとは言えない。':
           'Some cars may be out of view, so I cannot say the blend is clear.'].filter(Boolean).join(' ');
       } else {
-        full=PitwallUndercutForecast.consultationReply(canUse ? u : null,isJP);
+        full=PitwallUndercutForecast.consultationReply(canUse ? u : null,isJP,canUse?_pitAnswerPacket.pit_measurement:null);
       }
       const sourceRef=canUse ? {calc_id:u.calc_id,calc_version:u.version,race:u.race,observed_at:u.observed_at} : null;
       const replyText=normalizeLunaSpeech(full);
@@ -7136,7 +7136,10 @@ function pitCompareInputFromLive(live){
   }
   const pitMeasurement={stage:pm?pm.stage:'none',revision:pm?pm.revision:'none',fuel_only_sample_count:pm?pm.fuel_only_sample_count:0,
     excluded_reasons:pm?pm.excluded_reasons:{},normal_sample_count:pm?pm.normal_sample_count:0,last_fuel_only:pm?pm.last_fuel_only:null,
-    samples:pm?pm.samples:[],prediction_error:pm?pm.prediction_error:null,compare_outcomes:pm?pm.compare_outcomes:[]};
+    samples:pm?pm.samples:[],prediction_error:pm?pm.prediction_error:null,compare_outcomes:pm?pm.compare_outcomes:[],
+    // 320 P-3：比較できない時に不足を伝えるための実測の内訳（比較の計算には使わない）。
+    fuel_service:pm?pm.fuel_service:null,lane_transit_n:pm&&pm.lane_transit_s?pm.lane_transit_s.n:0,
+    forecast_ready:cal?cal.prediction_ready===true:false,forecast_usable:cal&&Number.isInteger(cal.usable_sample_count)?cal.usable_sample_count:0};
   // 同クラスの隣接車（Bridgeの competitors：gap_s は「正＝自車より後ろ」。計算器は 自車到達−相手到達 なので符号を反転）
   const comps=(Array.isArray(live.competitors)?live.competitors:[]).filter(c=>c&&Number.isFinite(Number(c.gap_s))).slice().sort((a,b)=>Math.abs(a.gap_s)-Math.abs(b.gap_s)).slice(0,4);
   const field=comps.map(c=>{
