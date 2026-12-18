@@ -544,6 +544,8 @@ echo "▶ 320 P-1 ボックス位置はセッション内だけ（12/18 Monza原
 if out=$(python3 irsdk-bridge/tests_b320_pit_box.py 2>&1); then echo "   ✅ $(echo "$out"|tail -3|tr '\n' ' ')"; else echo "   ❌ 不合格"; echo "$out"|tail -20; fail=1; fi
 echo "▶ 320 P-2 監視車のピット進入と合流を各1回伝える"
 if out=$(node tests-b320-pit-return.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep -E "❌|FATAL"|head -10; fail=1; fi
+echo "▶ 320 統合（P-2通知とQ-1車番ペース回答を同じ画面で）"
+if out=$(node tests-b320-integration.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep -E "❌|FATAL"|head -10; fail=1; fi
 echo "▶ 318 Bridge反射統合（同じ車の再生前確認・別車通知の保持・停止車／左右並走の優先）"
 if out=$(node tests-b318-reflex-integration.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep -E "❌|FATAL"|head -10; fail=1; fi
 if out=$(node irsdk-bridge/tests_b316_server_start_log.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|tail -15; fail=1; fi
