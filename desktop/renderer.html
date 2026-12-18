@@ -7191,8 +7191,9 @@ function updatePitWatch(live){
     pitWatchState.ownExitLap=Number(live.lap);
     // 320 P-2：ピット前から追っていた相手を、監視の選び直しと切り離して控える（比較予測の有無に依らない）。
     const w=pitWatchState.target;
-    pitWatchState.report=w?{car_idx:w.car_idx,car_number:w.car_number,exit_lap:Number(live.lap),
-      before:w.trusted?w.trusted.rel_gap_s:null,rival_pitted:w.pit_state==='in_pit'||w.pit_state==='pitted'}:null;
+    pitWatchState.report=w?{car_idx:w.car_idx,car_number:w.car_number,exit_lap:Number(live.lap),before:w.trusted?w.trusted.rel_gap_s:null,
+      rival_pitted:w.pit_state==='in_pit'||w.pit_state==='pitted',rival_in:w.pit_state==='in_pit',
+      rival_exit_lap:w.pit_state==='pitted'?Number(live.lap):null,interim_said:false}:null;
   }
   if(ownInPit) pitWatchState.report=null;
   pitWatchState.ownWasInPit=ownInPit;
@@ -7243,33 +7244,56 @@ function noteDriverWatchTarget(text){
   diagnosticLog('PIT_WATCH',JSON.stringify({event:'driver_request',no,found:!!row}));
   return reply;
 }
-// 320 P-2：自車ピット後、同じ相手との前後を一度だけ伝える。退出直後の位置は確定にせず、退出から1周後の
-//   同じレース・セッション・車の新しい相対秒差（SDK推定。正＝相手が後ろ）だけを使う。観測できなければ言わない。
+// 320 P-2：自車ピット後、同じ相手との前後を伝える。退出直後の位置は確定にしない（自車も相手も、退出から1周後の
+//   同じレース・セッション・車の新しい相対秒差だけを使う。SDK推定、正＝相手が後ろ）。相手がまだ入っていない間の
+//   差は「まだ入っていない」と付けて一度、相手も入って合流した後の差を一度。観測できなければ言わない。
+const PIT_RETURN_MAX_LAPS=20;
+// 順位の上の前後。周回差があれば秒差では言わず周で言う。周回の情報が無い・矛盾する時は null（言わない）。
+function pitReturnRelation(row){
+  if(!row||row.on_pit!==false||!Number.isFinite(row.rel_gap_s)||!Number.isFinite(row.progress_delta)) return null;
+  const d=row.progress_delta,g=row.rel_gap_s;
+  if(Math.abs(d)>=0.9) return {laps:Math.max(1,Math.round(Math.abs(d))),side:d>0?'behind':'ahead'};
+  if(Math.abs(d)>=0.5||(Math.abs(g)>=0.5&&(g>0)!==(d>0))) return null;
+  return {laps:0,side:Math.abs(g)<0.5?'level':(g>0?'behind':'ahead'),gap:g};
+}
+function pitReturnRow(r,rows){
+  const row=rows.find(c=>c.car_idx===r.car_idx);
+  return row&&(!r.car_number||String(row.car_number||'')===String(r.car_number))?row:null;
+}
 function reportPitReturn(live){
   const r=pitWatchState.report;
   if(!r||!live||live.on_pit_road===true||pitWatchState.scope!==pitCompareScopeKey(live)) return;
-  const lap=Number(live.lap);
-  if(lap-r.exit_lap>PIT_WATCH_RESULT_LAPS){pitWatchState.report=null;diagnosticLog('PIT_WATCH',JSON.stringify({event:'return_expired',no:r.car_number}));return;}
-  if(selMode!=='race'||!iracingLive||!/race/i.test(String(live.session_type||''))||lap<r.exit_lap+1) return;
-  const row=pitWatchRows(live).find(c=>c.car_idx===r.car_idx);
-  // 合流の確認：ピットレーン上でないと観測できた時だけ（不明は確認できていない）。車番が控えと一致しない・取れない時は同じ車と扱わない。
-  if(!row||row.on_pit!==false||!Number.isFinite(row.rel_gap_s)||(r.car_number&&String(row.car_number||'')!==String(r.car_number))) return;
-  pitWatchState.report=null;
-  const gap=row.rel_gap_s,abs=Math.abs(gap).toFixed(1),no=r.car_number||row.car_number||'?',side=Math.abs(gap)<0.5?'level':(gap>0?'behind':'ahead');
-  const was=Number.isFinite(r.before)&&Math.abs(r.before)>=0.5?(r.before>0?'behind':'ahead'):null,flipped=was&&side!=='level'&&was!==side;
-  const de=sel==='Matthias',ja=!de&&isJapaneseEngineer();
-  const now=ja?(side==='level'?`${no}番とはほぼ並び。`:`${no}番は${side==='behind'?'後ろ':'前'}、差は${abs}秒。`)
-    :de?(side==='level'?`Auto ${no}, praktisch gleichauf.`:`Auto ${no} ist ${abs} Sekunden ${side==='behind'?'hinter dir':'vor dir'}.`)
-    :(side==='level'?`Car ${no} is about level.`:`Car ${no} is ${abs} seconds ${side==='behind'?'behind':'ahead'}.`);
-  const lead=ja?(r.rival_pitted?`ピット後、${no}番も入った後の差。`:'ピット後の確認。'):de?'Nach dem Stopp: ':'After the stop: ';
+  if(!/race/i.test(String(live.session_type||''))) return;
+  const lap=Number(live.lap),row=pitReturnRow(r,pitWatchRows(live));
+  if(row&&row.on_pit===true){r.rival_pitted=true;r.rival_in=true;r.rival_exit_lap=null;}
+  else if(row&&row.on_pit===false&&r.rival_in){r.rival_in=false;r.rival_exit_lap=lap;}
+  const since=r.rival_exit_lap===null?r.exit_lap:Math.max(r.exit_lap,r.rival_exit_lap);
+  if(lap-r.exit_lap>PIT_RETURN_MAX_LAPS||(!r.rival_in&&lap-since>PIT_WATCH_RESULT_LAPS)){
+    pitWatchState.report=null;diagnosticLog('PIT_WATCH',JSON.stringify({event:'return_expired',no:r.car_number,rival_pitted:r.rival_pitted}));return;}
+  if(r.rival_in||selMode!=='race'||!iracingLive||lap<since+1) return;
+  if(!r.rival_pitted&&r.interim_said) return;
+  const rel=pitReturnRelation(row);
+  if(!rel) return;
+  const interim=!r.rival_pitted;
+  if(interim) r.interim_said=true; else pitWatchState.report=null;
+  const no=r.car_number||row.car_number||'?',de=sel==='Matthias',ja=!de&&isJapaneseEngineer(),abs=rel.laps?null:Math.abs(rel.gap).toFixed(1);
+  const was=Number.isFinite(r.before)&&Math.abs(r.before)>=0.5?(r.before>0?'behind':'ahead'):null,flipped=was&&rel.side!=='level'&&was!==rel.side;
+  const now=ja?(rel.laps?`${no}番は約${rel.laps}周${rel.side==='behind'?'後ろ':'前'}。同じ周ではない。`:rel.side==='level'?`${no}番とはほぼ並び。`:`${no}番は${rel.side==='behind'?'後ろ':'前'}、差は${abs}秒。`)
+    :de?(rel.laps?`Auto ${no} liegt etwa ${rel.laps} ${rel.laps>1?'Runden':'Runde'} ${rel.side==='behind'?'hinter dir':'vor dir'}.`:rel.side==='level'?`Auto ${no}, praktisch gleichauf.`:`Auto ${no} ist ${abs} Sekunden ${rel.side==='behind'?'hinter dir':'vor dir'}.`)
+    :(rel.laps?`Car ${no} is about ${rel.laps} ${rel.laps>1?'laps':'lap'} ${rel.side==='behind'?'behind':'ahead'}.`:rel.side==='level'?`Car ${no} is about level.`:`Car ${no} is ${abs} seconds ${rel.side==='behind'?'behind':'ahead'}.`);
+  const lead=interim?(ja?`ピット後の確認。${no}番はまだピットに入っていない。`:de?`Nach dem Stopp: Auto ${no} war noch nicht an der Box. `:`After the stop: car ${no} has not pitted yet. `)
+    :(ja?`ピット後、${no}番も入った後の確認。`:de?`Nach dem Stopp, auch Auto ${no} war an der Box: `:`After the stop, car ${no} has pitted too: `);
   const past=flipped?(ja?`ピット前は${was==='behind'?'後ろ':'前'}だった。`:de?` Vor dem Stopp war es ${was==='behind'?'hinter dir':'vor dir'}.`:` Before the stop it was ${was==='behind'?'behind':'ahead'}.`):'';
-  const text=lead+now+past,scope=pitWatchState.scope,idx=r.car_idx;
-  diagnosticLog('PIT_WATCH',JSON.stringify({event:'return_report',no,rel_gap_s:gap,before:r.before,rival_pitted:r.rival_pitted,lap}));
+  const text=lead+now+past,scope=pitWatchState.scope,pitted=r.rival_pitted;
+  diagnosticLog('PIT_WATCH',JSON.stringify({event:'return_report',no,interim,rel_gap_s:row.rel_gap_s,progress_delta:row.progress_delta,before:r.before,lap}));
   addMsg('ai',text);pushMsg({role:'assistant',content:text});
-  speak(text,{prio:SPEAK_PRIO.P2_PROCEDURE,kind:'pit_return',dedupeKey:'pit_return|'+scope+'|'+idx+'|'+r.exit_lap,
-    // 再生が遅れて前後や秒差が変わっていたら言わない。
-    precheck:()=>{const cur=lastTelemetry&&Date.now()-Number(lastTelemetryAt||0)<=3000&&pitCompareScopeKey(lastTelemetry)===scope?pitWatchRows(lastTelemetry).find(c=>c.car_idx===idx):null;
-      return !!cur&&cur.on_pit===false&&(!r.car_number||String(cur.car_number||'')===String(r.car_number))&&Number.isFinite(cur.rel_gap_s)&&Math.abs(cur.rel_gap_s-gap)<=1;}});
+  speak(text,{prio:SPEAK_PRIO.P2_PROCEDURE,kind:'pit_return',dedupeKey:'pit_return|'+scope+'|'+r.car_idx+'|'+r.exit_lap+'|'+(interim?'interim':'final'),
+    // 再生が遅れて前後・秒差・相手のピット状況が変わっていたら言わない。
+    precheck:()=>{
+      if(!lastTelemetry||Date.now()-Number(lastTelemetryAt||0)>3000||pitCompareScopeKey(lastTelemetry)!==scope||r.rival_pitted!==pitted) return false;
+      const cur=pitReturnRelation(pitReturnRow(r,pitWatchRows(lastTelemetry)));
+      return !!cur&&cur.laps===rel.laps&&cur.side===rel.side&&(!!rel.laps||Math.abs(cur.gap-rel.gap)<=1);
+    }});
 }
 // 相手が停止した後の前後：自車がピットへ入る直前の比較の予測と実際を一度だけ残し、同じ条件の次の比較へ渡す。
 const pitOutcomeState={pending:null};

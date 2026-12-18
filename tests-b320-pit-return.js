@@ -7,7 +7,7 @@ const H = require('./tests-fullrenderer-harness.js');
 let pass = 0, fail = 0;
 const ck = (name, ok, detail) => { if (ok) { pass++; console.log('✅ ' + name); } else { fail++; console.error('❌ ' + name + ' -> ' + JSON.stringify(detail === undefined ? null : detail).slice(0, 700)); } };
 const RACE = 'sub:90826494';
-const car = (i, rel, more) => Object.assign({ car_idx: i, car_number: String(i), name: 'Driver ' + i, class_pos: i, gap_s: rel, rel_gap_s: rel, on_pit: false }, more || {});
+const car = (i, rel, more) => Object.assign({ car_idx: i, car_number: String(i), name: 'Driver ' + i, class_pos: i, gap_s: rel, rel_gap_s: rel, progress_delta: rel === null ? null : rel / 100, on_pit: false }, more || {});
 
 async function boot() {
   const h = H.boot({ root: __dirname });
@@ -25,12 +25,12 @@ async function boot() {
   return h;
 }
 const said = h => JSON.parse(h.w.eval('JSON.stringify(__said)'));
-const reports = h => said(h).filter(t => /番(?:は|とは)|Car \d/.test(t) && /ピット後|After the stop/.test(t));
+const reports = h => said(h).filter(t => /番|[Cc]ar \d|Auto \d/.test(t) && /ピット後|After the stop|Nach dem Stopp/.test(t));
 // 進入前に #3 が 2.1秒前（rel<0）→ ピット → 退出（lap 13）→ 1周後
 async function visit(h, after, opts = {}) {
   await h.frame(12, false, [car(3, -2.1), car(14, 40)]);
   await h.frame(12, true, [car(3, -2.0), car(14, 40)]);
-  if (opts.rivalPits) await h.frame(12, true, [car(3, -9, { on_pit: true, on_pit_frame: null }), car(14, 40)]);
+  if (opts.rivalPits) await h.frame(12, true, [car(3, -9, { on_pit: true }), car(14, 40)]);
   await h.frame(13, false, [car(3, after), car(14, 1.0)]);
 }
 
@@ -53,14 +53,15 @@ async function visit(h, after, opts = {}) {
     await h.frame(14, false, [car(3, null, { gap_s: 30 }), car(14, 1.0)]);
     await h.frame(14, false, [car(3, 25, { on_pit: true })]);      // ピットレーン上
     ck('P2-4 観測できない・相対秒差が無い・相手がピットレーンの間は言わない', reports(h).length === 0, reports(h));
-    await h.frame(15, false, [car(3, -12.34)]);
+    await h.frame(15, false, [car(3, -12.34)]);                    // ピットレーンで見えた相手の退出直後
+    await h.frame(16, false, [car(3, -12.34)]);
     ck('P2-5 観測できた時点の新しい値で伝える', reports(h).length === 1 && /3番は前、差は12\.3秒/.test(reports(h)[0]), reports(h));
     h.dom.window.close();
   }
   {
     const h = await boot();
     await visit(h, 30);
-    await h.frame(19, false, [car(3, 4)]);
+    await h.frame(20, false, [car(3, 4)]);
     ck('P2-6 5周を超えて観測できなければ破棄して言わない', reports(h).length === 0, reports(h));
     h.dom.window.close();
   }
@@ -109,6 +110,44 @@ async function visit(h, after, opts = {}) {
     h.ev("globalThis.__pre=null;const _s=speak;speak=function(x,o){if(o&&o.kind==='pit_return')__pre=o.precheck;return _s.apply(this,arguments)}");
     await visit(h, 4); await h.frame(14, false, [car(3, 3.8)]);
     ck('P2-12 受信が止まって古くなったGAPは再生前に捨てる', h.ev('__pre()') === true && h.ev('(()=>{const n=Date.now;Date.now=()=>n()+3500;const r=__pre();Date.now=n;return r})()') === false);
+    h.dom.window.close();
+  }
+  {
+    const h = await boot();                                          // FAIL-A：自車退出後に相手がピット
+    await visit(h, 24);
+    await h.frame(14, false, [car(3, 24)]);
+    ck('P2-13 相手がまだ入っていない間は、その旨を付けて一度', reports(h).length === 1 && /3番はまだピットに入っていない/.test(reports(h)[0]), reports(h));
+    await h.frame(15, false, [car(3, 24, { on_pit: true })]);
+    await h.frame(16, false, [car(3, -0.2)]);                        // 相手の退出直後
+    ck('P2-14 相手の退出直後は言わない（FAIL-B）', reports(h).length === 1, reports(h));
+    await h.frame(16, false, [car(3, -0.3)]);
+    await h.frame(17, false, [car(3, -2.4)]);
+    ck('P2-15 相手の合流から1周後に、相手も入ったことを付けて一度（FAIL-A）', reports(h).length === 2 && /3番も入った後/.test(reports(h)[1]) && /3番は前、差は2\.4秒/.test(reports(h)[1]), reports(h));
+    await h.frame(18, false, [car(3, -2.4)]); await h.frame(19, false, [car(3, -2.4, { on_pit: true })]); await h.frame(21, false, [car(3, -2)]);
+    ck('P2-16 合流後の通知は重ねない', reports(h).length === 2, reports(h));
+    h.dom.window.close();
+  }
+  {
+    const h = await boot();                                          // 相手が先にピット中のまま自車が退出
+    await visit(h, 4, { rivalPits: true });
+    await h.frame(13, false, [car(3, 4, { on_pit: true })]);
+    await h.frame(14, false, [car(3, 4, { on_pit: true })]);
+    await h.frame(15, false, [car(3, 0.1)]);
+    ck('P2-17 相手がピット中・退出直後は言わない', reports(h).length === 0, reports(h));
+    await h.frame(16, false, [car(3, 3.1)]);
+    ck('P2-18 相手の合流から1周後に一度だけ', reports(h).length === 1 && /3番も入った後/.test(reports(h)[0]) && /差は3\.1秒/.test(reports(h)[0]), reports(h));
+    h.dom.window.close();
+  }
+  {
+    const h = await boot();                                          // FAIL-C：周回差
+    await visit(h, 4);
+    await h.frame(14, false, [car(3, 4, { progress_delta: null })]);
+    await h.frame(14, false, [car(3, 4, { progress_delta: 0.7 })]);
+    await h.frame(14, false, [car(3, 4, { progress_delta: -0.04 })]);
+    ck('P2-19 周回の情報が欠測・半周以上の不明・秒差と矛盾する時は言わない', reports(h).length === 0, reports(h));
+    await h.frame(14, false, [car(3, 4, { progress_delta: 1.04 })]);
+    const r = reports(h);
+    ck('P2-20 周回遅れの車は秒差でなく周で言う', r.length === 1 && /3番は約1周後ろ/.test(r[0]) && !/秒/.test(r[0]), r);
     h.dom.window.close();
   }
   console.log(`B320 pit return: ${pass} passed, ${fail} failed`);
