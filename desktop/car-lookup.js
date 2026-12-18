@@ -1,5 +1,5 @@
 'use strict';
-// 317：車番を指定した他車の「直近周／平均（母数つき）／クラス順位」を、全車snapshotだけから決定論で答える。
+// 317：車番を指定した他車の「直近周（タイム・秒台）／平均（母数つき）／クラス順位」を、全車snapshotだけから決定論で答える。
 //   ・車番→現sessionのcar（snapshot内のゼッケン）に解決する。いない・退出中・未取得は、その旨を言い、数を作らない。
 //   ・直近周は「確定した周(lc)とそのタイム(ll)」に固定する。周回中の再受信や無関係なGAP／燃料更新で値は変わらず、次の周を完了した時だけ更新する。
 //   ・平均は、この端末が実際に見届けた完了周だけで作る。母数（周数）を必ず添え、2周未満では平均を作らない。見ていない周は補わない。
@@ -29,6 +29,7 @@
     let topic = null;
     if (/平均|アベレージ|average/i.test(text)) topic = 'avg';
     else if (/クラス.{0,4}(?:何位|順位|ポジション)|何位|順位|ポジション|何番手|何番(?!目|号)|position/i.test(text)) topic = 'class_pos';
+    else if (/何\s*秒\s*台/.test(text)) topic = 'pace_band';
     else if (/ラップ|周回タイム|タイム|last lap|lap time/i.test(text)) topic = 'last';   // 「さっきの〜」だけでは話題にしない（ピット報告などの発言を奪わない）
     // 質問・依頼の形だけ受ける（「13番はさっきのピットでタイヤ交換したよ」のような報告は会話へ）
     const asks = /[?？]|教えて|ください|くれ|知りたい|いくつ|どう|どの(?:くらい|ぐらい)|わかる|分かる|何|か[。!！\s]*$|\bwhat\b|\bhow\b|\btell\b/i.test(text);
@@ -94,7 +95,7 @@
           : (ja ? `${label}のクラス順位は取得できない。` : `Class position of ${label} is unavailable.`), q.topic);
       }
       const rec = st.cars.get(c.i);
-      if (!rec || !rec.last) {
+      if (!rec || rec.no !== c.no || !rec.last) {
         return done(ja ? `${label}のラップタイムはまだ取得できない。` : `Lap time for ${label} is not available yet.`, q.topic);
       }
       // 自車との比較：両方に確定周のタイムがある時だけ。片方でも無ければ比較は言わない（作らない）
@@ -106,6 +107,14 @@
         if (d === 0) return ja ? `自車（${fmtLap(mine)}）とほぼ同じ。` : `About the same as ours (${fmtLap(mine)}).`;
         return ja ? `自車（${fmtLap(mine)}）より${Math.abs(d).toFixed(1)}秒${d > 0 ? '遅い' : '速い'}。` : `${Math.abs(d).toFixed(1)}s ${d > 0 ? 'slower' : 'faster'} than ours (${fmtLap(mine)}).`;
       };
+      if (q.topic === 'pace_band') {
+        const whole = Math.floor(rec.last.ll);
+        const minutes = Math.floor(whole / 60);
+        const seconds = whole % 60;
+        const band = (minutes ? minutes + '分' : '') + seconds + '秒台';
+        return done(ja ? `${label}の直近は${band}。${rec.last.lc}周完了時点。`
+          : `${label}: last lap ${fmtLap(rec.last.ll)}, as of lap ${rec.last.lc} completed.`, q.topic);
+      }
       if (q.topic === 'last') {
         const tail = cmp(own && own.last ? own.last.ll : null, rec.last.ll);
         return done(ja ? `${label}の直近は${fmtLap(rec.last.ll)}。${rec.last.lc}周完了時点。${tail}` : `${label}: last lap ${fmtLap(rec.last.ll)}, as of lap ${rec.last.lc} completed. ${tail}`.trim(), q.topic);

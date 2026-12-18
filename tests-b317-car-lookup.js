@@ -41,6 +41,25 @@ async function ask(h, text) {
 const feed = async (h, cars, o) => { await h.bridge(snap(cars, o)); };
 
 (async () => {
+  {
+    const h = await boot();
+    const questions = [
+      'なあなあ 後ろの ゼッケン 3番 何秒台？',
+      '後ろの ゼッケン3番は何秒台で走ってんだ って聞いてんだよ。首位じゃねえよ。'
+    ];
+    await feed(h, [car(0, 7), car(3, 3, { ll: 114.321 }), car(4, 44, { ll: 102.5 })]);
+    for (const text of questions) {
+      const r = await ask(h, text);
+      ck('Q-1 原文は車番3の確定周の秒台を即答', /3番の直近は1分54秒台/.test(r.text) && !/首位|1:42/.test(r.text) && r.chatCalls === 0, r);
+    }
+    await feed(h, [car(0, 7), car(3, 88, { ll: 114.321 }), car(4, 3, { ll: null })]);
+    const missing = await ask(h, questions[0]);
+    ck('Q-1 車両枠が変わって未計測なら他車の記録を使わない', /3番のラップタイムはまだ取得できない/.test(missing.text) && missing.chatCalls === 0, missing);
+    const lookup = require('./desktop/car-lookup');
+    ck('Q-1 実際の訂正をタイム照会に変えない', lookup.parse('3番の何秒台って答えは違う。訂正して。') === null);
+    const leader = await ask(h, 'クラス首位までは何秒差？');
+    ck('Q-1 首位との差は従来の経路', /クラス首位/.test(leader.text) && !/3番/.test(leader.text) && leader.chatCalls === 0, leader);
+  }
   // 1 直近周：確定周(lc)のタイムを、車番で答える。LLMへは回さない。
   {
     const h = await boot();
