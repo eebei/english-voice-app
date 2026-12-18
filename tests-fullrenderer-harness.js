@@ -108,13 +108,14 @@ function boot(opts = {}) {
   };
   // 実wire：Bridgeの 'connected' と 'canonical_lifecycle_snapshot' を、実 irBridge.onmessage へそのまま渡す（cacheの世代もrenderer自身が管理）。
   const seqs = {}; let curEpoch = null;
-  api.raceSnap = ({ race, driver = 7, epoch = 'epoch-a', frame = 10, session = 2, decision = null, lap = 20, fuel = null, calc = null }) => {
+  api.raceSnap = ({ race, driver = 7, epoch = 'epoch-a', frame = 10, session = 2, decision = null, lap = 20, fuel = null, calc = null, onPitRoad = null }) => {
     const sock = state.sockets[state.sockets.length - 1];
     const send = msg => sock.onmessage({ data: JSON.stringify(msg) });
     const seq = (seqs[epoch] || 0) + 1; seqs[epoch] = seq;
     const s = decision ? fixture({ epoch, seq, frame, race, session, decision, lap })
       : fixture({ epoch, seq, frame, race, session, decision: null, lap, proof: null, attempt: null, allowed: false });
     s.current_facts.current_lap = lap;
+    if (onPitRoad !== null) s.current_facts.on_pit_road = onPitRoad;
     if (fuel !== null) s.current_facts.fuel_level_l = fuel;
     if (driver !== null) s.continuity.stable_scope = { race_instance_id: race, session_num: session, driver_id: driver };
     if (calc !== null) s.recommendations.fuel_strategy = { value: calc, calculation_source: { source_frame_sequence: s.source_frame.sequence, session_time_s: s.source_frame.session_time_s } };
