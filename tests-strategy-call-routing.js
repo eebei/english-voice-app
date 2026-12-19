@@ -69,7 +69,7 @@ let result = ask('アンダーカット行ける？', withAuthority('B'));
 check('Driver undercut call uses the shared recommendation without LLM',
   result.handled && result.intent === 'strategy_undercut'
   && result.action.selectedPlan === 'B'
-  && /今周ピットを推す/.test(result.reply)
+  && /この周ピットを推す/.test(result.reply)
   && /復帰予測P8/.test(result.reply), JSON.stringify(result));
 
 result = ask('オーバーカットはどう？', withAuthority('C', {

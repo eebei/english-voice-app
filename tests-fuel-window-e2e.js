@@ -59,10 +59,10 @@ const state = h => JSON.parse(h.ev('JSON.stringify({armed:fuelWindowWatch.armed,
     const st1 = state(h);
     ck('1c 条件成立で発話が決定される（decided attempt=1。追加量つき）。確定は再生確定(spoken)で行う', st1.delivery && st1.delivery.attempts === 1 && watchLog(h).some(t => /decided attempt=1 add_l=\d+\.\d required_l=22 margin_l=3/.test(t)), { st1, log: watchLog(h) });
     await finishAudio(h);
-    const st2 = state(h), said2 = spoken(h).filter(t => /給油ウィンドウが開いた/.test(t));
+    const st2 = state(h), said2 = spoken(h).filter(t => /フューエルウインドーオープン、/.test(t));
     ck('1d 実再生が確定して初めて通知済み(announced)になり、監視は閉じる。発話は一度だけ・一文・追加量つき', st2.announced === true && st2.armed === false && said2.length === 1 && /追加約\d+\.\dLで完走できる/.test(said2[0]) && watchLog(h).some(t => /delivered\(spoken\)/.test(t)), { st2, said2, log: watchLog(h) });
     await tel(h, { lap: 7, fuel: 9, crossings: 10, pct: 0.1 }); await finishAudio(h);
-    ck('1e 通知後は繰り返さない（次のLapでも同じ通知を出さない）', spoken(h).filter(t => /給油ウィンドウが開いた/.test(t)).length === 1, spoken(h));
+    ck('1e 通知後は繰り返さない（次のLapでも同じ通知を出さない）', spoken(h).filter(t => /フューエルウインドーオープン、/.test(t)).length === 1, spoken(h));
     ck('1f JSエラーなし', h.state.errors.length === 0, h.state.errors.slice(0, 3));
   }
   // ═══ 2. 既に開いている時の依頼 → その場で回答（監視は登録しない）／登録できない時に「呼ぶ」と言わない ═══
@@ -94,7 +94,7 @@ const state = h => JSON.parse(h.ev('JSON.stringify({armed:fuelWindowWatch.armed,
     ck('3b 有効なうちに再配送される（attempt=2・また待機行列で警告に譲って待つ）', state(h).delivery.attempts === 2 && state(h).delivery.state === 'pending', state(h));
     h.state.audios[0].finish(); await finishAudio(h);   // 警告の再生が終わる→待っていた通知が再生される
     const s2 = state(h);
-    ck('3c 警告が終わった後、有効なうちに配送され、再生確定で通知済みになる。通知は一度だけ', s2.announced === true && s2.armed === false && spoken(h).filter(t => /給油ウィンドウが開いた/.test(t)).length === 1, { s2, say: spoken(h) });
+    ck('3c 警告が終わった後、有効なうちに配送され、再生確定で通知済みになる。通知は一度だけ', s2.announced === true && s2.armed === false && spoken(h).filter(t => /フューエルウインドーオープン、/.test(t)).length === 1, { s2, say: spoken(h) });
   }
   // ═══ 4. 待機中に条件が古くなったら、再生直前の確認(precheck)が最新の燃料条件で false を返す ═══
   {
@@ -120,7 +120,7 @@ const state = h => JSON.parse(h.ev('JSON.stringify({armed:fuelWindowWatch.armed,
     const h2 = await boot();
     await tel(h2, { lap: 5, fuel: 14, crossings: 12 }); await h2.say('開いたら教えて');
     await tel(h2, { lap: 1, fuel: 24, crossings: 12, race: 'sub:OTHER' });
-    ck('5b 別raceに入ったら監視は失効する（前のraceの監視が別のレースで鳴らない）', state(h2).armed === false && !spoken(h2).some(t => /給油ウィンドウが開いた/.test(t)), state(h2));
+    ck('5b 別raceに入ったら監視は失効する（前のraceの監視が別のレースで鳴らない）', state(h2).armed === false && !spoken(h2).some(t => /フューエルウインドーオープン、/.test(t)), state(h2));
   }
   // ═══ 6. 給油（ピット完了）：監視解除・旧提案/待機音声の失効・実残量で再計算・同じ提案を繰り返さない ═══
   {
@@ -188,17 +188,17 @@ const state = h => JSON.parse(h.ev('JSON.stringify({armed:fuelWindowWatch.armed,
     ck('8a 3周目まで（安定3周が揃う前）は見込みを言わない', fcSay().length === 0, spoken(h));
     await T(4, 33, 36); await finishAudio(h);
     const f1 = fcSay();
-    ck('8b 4周目の入口で、燃費の出所つきの一文で「7周目に開く見込み」を一度伝える（目標=1.0×36+3=39L＞容量36L→あと3周）', f1.length === 1 && f1[0] === '燃費の実測3周から給油ウィンドウは7周目に開く見込み。', f1);
+    ck('8b 4周目の入口で、燃費の出所つきの一文で「7周目にフューエルウインドーオープンの見込み」を一度伝える（目標=1.0×36+3=39L＞容量36L→あと3周）', f1.length === 1 && f1[0] === '燃費の実測3周から7周目にフューエルウインドーオープンの見込み。', f1);
     await h.say('ウィンドウが開いたら教えて');
     await T(5, 32, 37);   // 通過回数が+2に跳ねる（時間制のペース低下で完走周回が増えた想定）：あと4周→9周目に変わる見込み（1回目＝まだ伝えない）
     ck('8c 判断が変わりそうな移動でも、1回だけ(一時的なぶれ)では伝えない', fcSay().length === 1, spoken(h));
     await T(6, 31, 36); await finishAudio(h);
     const f2 = fcSay();
-    ck('8d 2回続けて同じ新しい値(9周目)になった周で、Driverの判断が変わる移動として一度伝える：「見込み更新、9周目に後ろ倒し」', f2.length === 2 && f2[1] === '見込み更新、給油ウィンドウは9周目に後ろ倒し。', f2);
+    ck('8d 2回続けて同じ新しい値(9周目)になった周で、Driverの判断が変わる移動として一度伝える：「見込み更新、9周目にフューエルウインドーオープンの見込み（後ろ倒し」', f2.length === 2 && f2[1] === '見込み更新、9周目にフューエルウインドーオープンの見込み（後ろ倒し）。', f2);
     await T(7, 30, 35); await T(8, 29, 34); await finishAudio(h);
     ck('8e 見込みが変わらない周(7・8周目)は無音（同じ結論を繰り返さない）', fcSay().length === 2, fcSay());
     await T(9, 28, 33); await finishAudio(h);
-    const op = spoken(h).filter(t => /給油ウィンドウが開いた/.test(t));
+    const op = spoken(h).filter(t => /フューエルウインドーオープン、/.test(t));
     ck('8f 実際に開いた時(9周目＝見込みどおり)は、その時点の追加給油量つきで一度だけ通知（事前見込みとは別の発話）', op.length === 1 && /追加約\d+\.\dLで完走できる/.test(op[0]) && state(h).announced === true, { op, st: state(h) });
     ck('8g 事前見込みはBOX指示・給油設定にしない：見込みの発話は戦略bindingを持たず、Plan・給油設定は変更されない', h.ev("JSON.stringify(typeof driverPlanCommandOutbox!=='undefined'?driverPlanCommandOutbox.size:0)") === '0' && h.diag(/FUEL_FORECAST/).every(t => !/set_fuel|box_call/.test(t)), null);
     const logs = h.diag(/FUEL_FORECAST/);
@@ -216,7 +216,7 @@ const state = h => JSON.parse(h.ev('JSON.stringify({armed:fuelWindowWatch.armed,
     await T(1, 36, 39, { last: null }); await T(2, 35.0, 38, { last: 90 }); await T(3, 34.7, 37, { last: 170 }); await T(4, 34.4, 36, { last: 172 }); await finishAudio(h);
     const lg = h.diag(/FUEL_FORECAST/).map(t => { try { return JSON.parse(t.replace(/^\[FUEL_FORECAST\]\s*/, '')); } catch { return null; } }).filter(Boolean);
     const l4 = lg.find(x => x.lap === 4);
-    ck('9a 長い減速の周(消費0.3L・周回170s前後)は slow_lap として除外され、採用は1周だけ。0.3L/周を燃費にして「もう開いている」と誤判定しない（state≠open）。安定3周が無いので「暫定」と明示し、Bridgeの燃費(1.0L)で7周目と見込む', l4 && l4.rejected.some(r => /^2:slow_lap/.test(r)) && l4.rejected.some(r => /^3:slow_lap/.test(r)) && l4.accepted.length === 1 && l4.state === 'waiting' && l4.provisional === true && l4.burn_source === 'bridge_average' && spoken(h).some(t => /^暫定、給油ウィンドウは7周目に開く見込み。$/.test(t)) && !spoken(h).some(t => /給油ウィンドウが開いた/.test(t)), { l4, say: spoken(h) });
+    ck('9a 長い減速の周(消費0.3L・周回170s前後)は slow_lap として除外され、採用は1周だけ。0.3L/周を燃費にして「もう開いている」と誤判定しない（state≠open）。安定3周が無いので「暫定」と明示し、Bridgeの燃費(1.0L)で7周目と見込む', l4 && l4.rejected.some(r => /^2:slow_lap/.test(r)) && l4.rejected.some(r => /^3:slow_lap/.test(r)) && l4.accepted.length === 1 && l4.state === 'waiting' && l4.provisional === true && l4.burn_source === 'bridge_average' && spoken(h).some(t => /^暫定、7周目にフューエルウインドーオープンの見込み。$/.test(t)) && !spoken(h).some(t => /フューエルウインドーオープン、/.test(t)), { l4, say: spoken(h) });
   }
   // ═══ 10. 余裕の既定＝1周分（周数×燃費でLへ換算）。Driverの「余裕は半周」で0.5周分へ変更。別raceへ持ち越さない（監督 2026-11-18）═══
   {

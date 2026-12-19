@@ -26,7 +26,7 @@
     if (!explicit) return null;
     let tag = null;
     if (/(GAP|ギャップ|gap)/i.test(value) && /(精度|正確|最新|accuracy|accurate|latest)/i.test(value)) tag = 'gap_accuracy';
-    else if (/(給油|fuel)/i.test(value) && /(ウィンドウ|window|先に|早く|ahead|earlier|proactive)/i.test(value)) tag = 'fuel_window_proactive';
+    else if (/(給油|fuel)/i.test(value) && /(ウィンドウ|ウインドー|ウインドウ|window|先に|早く|ahead|earlier|proactive)/i.test(value)) tag = 'fuel_window_proactive';
     else if (/(周回遅れ|青い文字|lapped|blue)/i.test(value) && /(説明|明確|区別|explain|clear|distinguish)/i.test(value)) tag = 'lapped_car_clarity';
     return tag ? { text: value, tag, source: 'driver_explicit_correction' } : null;
   }

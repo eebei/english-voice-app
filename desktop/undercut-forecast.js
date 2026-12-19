@@ -557,7 +557,7 @@
       const gap = side => Number.isFinite(gaps[side]?.gap_s) ? r1(gaps[side].gap_s) : null;
       const ahead = gap('ahead'), behind = gap('behind');
       const label = u.focus?.requested?.kind === 'normal' || id === a.normal_option_id
-        ? jp('通常案、', 'Normal stop, ') : id === 'now' ? jp('今周の案、', 'Stop this lap, ') : '';
+        ? jp('通常案、', 'Normal stop, ') : id === 'now' ? jp('この周の案、', 'Stop this lap, ') : '';
       parts.push(label + jp(o.pit_lap + '周目。' + (o.add_l > 0 ? '追加給油は' + r1(o.add_l) + 'リットル。' : '追加給油は不要。'), 'lap ' + o.pit_lap + '. ' + (o.add_l > 0 ? 'Add ' + r1(o.add_l) + ' liters.' : 'No fuel needed at this stop.')));
       const bounds = [
         ahead === null ? jp('前方は算出できず', 'the gap ahead is unavailable') : jp('前車まで約' + ahead + '秒', 'about ' + ahead + ' seconds to the car ahead'),
@@ -577,7 +577,7 @@
     if (a.kind === 'recheck_next_lap') parts.push(jp('燃料は次周まで持つ見込み。あと1周走り、燃料と車列が更新されたら見直そう。',
       'Fuel should reach the next lap. Run one more lap, then reassess with updated fuel and traffic.'));
     else if (a.kind === 'review_feasible_stop' && rec && a.plan_deadline !== null && a.plan_deadline <= u.own.lap && rec.pit_lap > a.plan_deadline) {
-      parts.push(jp('現行プランの判断期限は今周。燃料上は' + rec.pit_lap + '周目に' + r1(rec.add_l) + 'リットルで完走できる試算だけど、今すぐ現行プランと残燃料を確認しよう。',
+      parts.push(jp('現行プランの判断期限はこの周。燃料上は' + rec.pit_lap + '周目に' + r1(rec.add_l) + 'リットルで完走できる試算だけど、今すぐ現行プランと残燃料を確認しよう。',
         'The current plan needs a decision this lap. The fuel model supports lap ' + rec.pit_lap + ' with ' + r1(rec.add_l) + ' liters. Check the current plan and fuel now.'));
     } else if (a.kind === 'review_feasible_stop' && rec) parts.push(jp('燃料計算上は' + rec.pit_lap + '周目に' + r1(rec.add_l) + 'リットルで完走できる案がある。' + rec.decide_by_lap + '周までに残燃料とピット入口を確認しよう。',
       'The fuel estimate supports a lap ' + rec.pit_lap + ' stop with ' + r1(rec.add_l) + ' liters. Check fuel and pit entry by lap ' + rec.decide_by_lap + '.'));
@@ -589,7 +589,7 @@
     return parts.join(isJP ? '' : ' ');
   }
 
-  function scenarioText(id) { return id === 'pits_now' ? '今周先に入る' : id === 'pits_next' ? '次周先に入る' : id === 'stays_out' ? '入らず引っ張る' : id === 'in_pit_now' ? '今ピットレーンにいる' : id === 'already_stopped' ? '既に入った' : id; }
+  function scenarioText(id) { return id === 'pits_now' ? 'この周先に入る' : id === 'pits_next' ? '次周先に入る' : id === 'stays_out' ? '入らず引っ張る' : id === 'in_pit_now' ? '今ピットレーンにいる' : id === 'already_stopped' ? '既に入った' : id; }
   function describeInputs(n, L) {
     const rows = [], add = (key, x, unit) => { if (x) rows.push({ key, value: x.value, low: x.low, high: x.high, unit: unit || null, source: x.source, note: x.note || null }); };
     add('own.fuel_l', n.own.fuel_l, 'L'); add('own.fuel_per_lap_l', n.own.fuel_per_lap_l, 'L/lap'); add('own.tank_l', n.own.tank_l, 'L'); add('own.reserve_l', n.own.reserve_l, 'L'); add('own.lap_time_s', L, 's'); add('total_laps', n.total_laps, 'lap');
@@ -677,7 +677,7 @@
     if (key === prevKey) return { key, text: null, reason: 'unchanged' };
     const worst = arr => arr.sort((a, b) => b.behind_by_s - a.behind_by_s)[0] || null;
     const th = rec.option_id === 'now' ? worst(u.decision.rival_first_threats.filter(t => t.option_id !== 'now')) : worst(u.decision.rival_first_threats.filter(t => t.option_id === rec.option_id));   // 理由＝今入る時は「待つ案が相手の先入れで負ける」、待つ案の時は「その案が相手の先入れで負ける」
-    const when = rec.option_id === 'now' ? '今周' : rec.option_id === 'next' ? '次の周' : rec.pit_lap + '周目';
+    const when = rec.option_id === 'now' ? 'この周' : rec.option_id === 'next' ? '次の周' : rec.pit_lap + '周目';
     const parts = [when + 'に入るのがいい。'];
     const secs = th ? (Math.round(th.behind_by_s * 10) / 10) : null;
     const rv = th ? (u.rivals || []).find(r => r.id === th.rival_id) : null, inferredRival = !!(rv && rv.stops_inferred > 0);   // 停止が推定だけの相手は「未給油なら」と条件を付ける（確定しない）

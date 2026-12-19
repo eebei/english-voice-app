@@ -175,7 +175,7 @@
   function fuelWindowStatus(live, lang) {
     if(live?.strategy_projection){
       const ref=live.strategy_options_reference,plan=ref?.value?.plan_b;
-      if(!ref?.source_valid||!plan)return {state:'measuring',reply:isJP(lang)?'燃料ウィンドウの計算根拠を確認できない。':'The fuel-window calculation is unavailable.'};
+      if(!ref?.source_valid||!plan)return {state:'measuring',reply:isJP(lang)?'フューエルウインドーの計算根拠を確認できない。':'The fuel-window calculation is unavailable.'};
       // A countdown and open flag describe the original calculation, not a
       // later frame. Never promote that reference into a current BOX permission.
       const sameFrame=ref.calculation_source?.source_frame_sequence===live.canonical_lifecycle?.source_frame?.sequence;
@@ -194,8 +194,8 @@
         return {state:'reference',reply:jp?`フューエルウインドーは参考の比較計算。${windowLine}${activeLine}現在の成立条件は再確認が必要。`
           :`The fuel window is a reference comparison. ${windowLine}${activeLine}Current conditions require confirmation.`};
       }
-      if(plan.available===true&&plan.fuel_window_open===true)return {state:'open',reply:isJP(lang)?'燃料ウィンドウの比較条件は成立。ピット実行は現在合意中のPlanで確認する。':'The fuel-window comparison conditions hold. Check execution against the current agreed plan.'};
-      return {state:'waiting',reply:isJP(lang)?'燃料ウィンドウの比較条件はまだ成立していない。':'The fuel-window comparison conditions do not currently hold.'};
+      if(plan.available===true&&plan.fuel_window_open===true)return {state:'open',reply:isJP(lang)?'フューエルウインドーの比較条件は成立。ピット実行は現在合意中のPlanで確認する。':'The fuel-window comparison conditions hold. Check execution against the current agreed plan.'};
+      return {state:'waiting',reply:isJP(lang)?'フューエルウインドーの比較条件はまだ成立していない。':'The fuel-window comparison conditions do not currently hold.'};
     }
     const options = live && live.strategy_options && typeof live.strategy_options === 'object'
       ? live.strategy_options : {};
@@ -203,7 +203,7 @@
     const inLaps = integer(options.fuel_window_open_in_laps ?? planB.target_in_laps);
     if (planB.fuel_window_open === true) return {
       state:'open',
-      reply:isJP(lang) ? 'ウィンドウは開いている。今周から入れる。'
+      reply:isJP(lang) ? 'フューエルウインドーオープン。この周から入れる。'
         : 'The fuel window is open. We can stop from this lap.'
     };
     if (inLaps !== null && inLaps > 0) return {
@@ -474,7 +474,7 @@
       const gap = finite(e.gap_ahead_s), pace = finite(e.player_pace_advantage_s);
       const pos = integer(e.physical_rejoin_position);
       reply = isJP(lang)
-        ? `アンダーカット成立、今周ピットを推す。${gap !== null ? `前まで${gap.toFixed(1)}秒、` : ''}${pace !== null ? `こちらが${pace.toFixed(1)}秒速い。` : ''}${pos !== null ? `復帰予測P${pos}。` : ''}`
+        ? `アンダーカット成立、この周ピットを推す。${gap !== null ? `前まで${gap.toFixed(1)}秒、` : ''}${pace !== null ? `こちらが${pace.toFixed(1)}秒速い。` : ''}${pos !== null ? `復帰予測P${pos}。` : ''}`
         : `Undercut conditions are met; I recommend pitting this lap.${gap !== null ? ` Gap ahead ${gap.toFixed(1)} seconds.` : ''}${pace !== null ? ` We are ${pace.toFixed(1)} seconds faster.` : ''}${pos !== null ? ` Predicted rejoin P${pos}.` : ''}`;
     } else if (recId === 'C') {
       const nowPos = integer(e.pit_now_position), nextPos = integer(e.pit_next_lap_position);
@@ -499,9 +499,9 @@
       const range=finite(timing.range_laps), shortfall=finite(timing.shortfall_to_finish_l);
       const until=integer(timing.laps_until_latest_safe_pit), latest=integer(timing.latest_safe_pit_lap);
       const when=timing.decision==='pit_now'
-        ? (isJP(lang)?'今周ピット。':'Pit this lap.')
+        ? (isJP(lang)?'この周ピット。':'Pit this lap.')
         : (until!==null&&latest!==null
-          ? (isJP(lang)?`今は${timing.decision==='hold'?'待てる':'次のウインドウ'}。最終目安は${latest}周目、あと${until}周。`:`${timing.decision==='hold'?'Hold':'Pit later'}. Latest target lap ${latest}, ${until} laps away.`)
+          ? (isJP(lang)?`今は${timing.decision==='hold'?'待てる':'次のフューエルウインドー'}。最終目安は${latest}周目、あと${until}周。`:`${timing.decision==='hold'?'Hold':'Pit later'}. Latest target lap ${latest}, ${until} laps away.`)
           : (isJP(lang)
             ? `ごめん、最終目安の周はまだ確定できない。Plan ${timing.selected_plan || 'A'}を継続、次のクリーン周で詰める。`
             : `Sorry — the latest target lap is not confirmed yet. Continue Plan ${timing.selected_plan || 'A'}; I will tighten it on the next clean lap.`));
@@ -701,8 +701,8 @@
         : (lane!==null?`The measured pit-lane time was ${lane.toFixed(1)} seconds. Net loss versus staying on track is not measured yet.`
           :'Pit time loss needs measured pit-lane time versus the same distance on track. That comparison is not available yet.'),null,{confidence:'unavailable',basis:'pit_loss_comparison_missing'});
     }
-    if(semantic.kind==='window_cancel')return answer('fuel_window_cancel',isJP(lang)?'了解。ウィンドウのコールを取り消した。':'Copy. The window notification is cancelled.',{type:'cancel_fuel_window_watch'});
-    if(semantic.kind==='window_watch')return answer('fuel_window_watch',isJP(lang)?'了解。ウィンドウが開いたら短くコールする。':'Copy. I will call when the window opens.',{type:'arm_fuel_window_watch'});
+    if(semantic.kind==='window_cancel')return answer('fuel_window_cancel',isJP(lang)?'了解。フューエルウインドーのコールを取り消した。':'Copy. The window notification is cancelled.',{type:'cancel_fuel_window_watch'});
+    if(semantic.kind==='window_watch')return answer('fuel_window_watch',isJP(lang)?'了解。フューエルウインドーが開いたら短くコールする。':'Copy. I will call when the window opens.',{type:'arm_fuel_window_watch'});
     if(semantic.kind==='window_status')return answer('fuel_window_status',fuelWindowStatus(live,lang).reply);
     // These turns continue through the existing conversation/LLM path. No
     // later legacy pattern may reinterpret them as a current pit operation.

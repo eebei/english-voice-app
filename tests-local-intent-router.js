@@ -153,7 +153,7 @@ check('fuel-window status names the authoritative remaining laps',
 r = route('フューエルウィンドウ空いてる？', {...live,
   strategy_options:{available:true,plan_b:{fuel_window_open:true,target_in_laps:0}}});
 check('open fuel window is answered from Plan B authority',
-  r.handled && r.reply==='ウィンドウは開いている。今周から入れる。');
+  r.handled && r.reply==='フューエルウインドーオープン。この周から入れる。');
 r = route('全くそうなやつばっかだな。', live);
 check('race frustration gets a current short acknowledgement, never an old briefing',
   r.handled && r.intent==='race_comment_ack' && r.reply==='了解。落ち着いていこう。');

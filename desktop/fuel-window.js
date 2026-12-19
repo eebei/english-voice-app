@@ -57,10 +57,10 @@
     if (kind === 'status' || kind === 'arm') {
       if (res.state === 'open') return jp ? `いま入れば完走できる。追加は約${res.add_l.toFixed(1)}L（必要${res.required_l.toFixed(1)}L＋余裕${res.margin_l.toFixed(1)}L）。` : `A stop now gets us to the end: about ${res.add_l.toFixed(1)} L (need ${res.required_l.toFixed(1)} L plus ${res.margin_l.toFixed(1)} L margin).`;
       if (res.state === 'waiting') return jp ? `まだ。あと約${res.opens_in_laps}周で開く。` : `Not yet. About ${res.opens_in_laps} laps to go.`;
-      if (res.state === 'unreachable') return jp ? '燃料がウィンドウまで持たない。別の手を考える。' : 'Fuel will not last until the window. We need another plan.';
+      if (res.state === 'unreachable') return jp ? '燃料がフューエルウインドーまで持たない。別の手を考える。' : 'Fuel will not last until the window. We need another plan.';
     }
     if (kind === 'notify') {
-      if (res.state === 'open') return jp ? `給油ウィンドウが開いた、追加約${res.add_l.toFixed(1)}Lで完走できる。` : `Fuel window is open, about ${res.add_l.toFixed(1)} L gets us to the end.`;
+      if (res.state === 'open') return jp ? `フューエルウインドーオープン、追加約${res.add_l.toFixed(1)}Lで完走できる。` : `Fuel window is open, about ${res.add_l.toFixed(1)} L gets us to the end.`;
     }
     return '';
   }
@@ -139,9 +139,9 @@
     const jp = lang !== 'en';
     if (!call) return '';
     const src = f && f.burn_source === 'observed_stable' ? (jp ? `燃費の実測${f.samples_used}周から` : `from ${f.samples_used} measured laps, `) : (jp ? '暫定、' : 'Provisionally, ');
-    if (call.type === 'lost') return jp ? '燃料がもたない、給油ウィンドウに間に合わない。' : 'Fuel will not reach the window.';
-    if (call.type === 'initial') return jp ? `${src}給油ウィンドウは${call.open_lap}周目に開く見込み。` : `${src}the fuel window should open on lap ${call.open_lap}.`;
-    if (call.type === 'shift') return jp ? `見込み更新、給油ウィンドウは${call.open_lap}周目に${call.direction === 'earlier' ? '前倒し' : '後ろ倒し'}。` : `Update: the fuel window moves ${call.direction === 'earlier' ? 'earlier' : 'later'} to lap ${call.open_lap}.`;
+    if (call.type === 'lost') return jp ? '燃料がもたない、フューエルウインドーに間に合わない見込み。' : 'Fuel will not reach the window.';
+    if (call.type === 'initial') return jp ? `${src}${call.open_lap}周目にフューエルウインドーオープンの見込み。` : `${src}the fuel window should open on lap ${call.open_lap}.`;
+    if (call.type === 'shift') return jp ? `見込み更新、${call.open_lap}周目にフューエルウインドーオープンの見込み（${call.direction === 'earlier' ? '前倒し' : '後ろ倒し'}）。` : `Update: the fuel window moves ${call.direction === 'earlier' ? 'earlier' : 'later'} to lap ${call.open_lap}.`;
     return '';
   }
   const api = { DEFAULT_MARGIN_L, MARGIN_RANGE_L, SAMPLE_RULES, normMargin, evaluate, sentence, selectBurnSamples, forecast, decideForecastCall, forecastSentence };

@@ -2810,7 +2810,7 @@ function saveLunaSelfMemoryStore(rows){
 function lunaSelfMemoryProposalLine(record,isJP){
   const tag=record?.tags?.[0];
   if(tag==='gap_accuracy') return isJP?'GAP判断は同一フレームの最新値だけを使う。それでいい？':'I will only use a same-frame latest GAP for strategy. Is that right?';
-  if(tag==='fuel_window_proactive') return isJP?'給油ウィンドウが開いた時点で先に伝える。それでいい？':'I will call the fuel window as soon as it opens. Is that right?';
+  if(tag==='fuel_window_proactive') return isJP?'フューエルウインドーオープンの時点で先に伝える。それでいい？':'I will call the fuel window as soon as it opens. Is that right?';
   return isJP?'周回遅れと同一周回の車を明確に区別して伝える。それでいい？':'I will clearly distinguish lapped and same-lap cars. Is that right?';
 }
 function handleLunaSelfMemoryInput(text){
@@ -3446,7 +3446,7 @@ async function sendMsg(inputSource, entry){
       if(!_live||!_live.race_instance_id||!_W){
         fuelWindowWatch={armed:false,sessionKey:String(lastSessionNum??''),announced:false};
         diagnosticLog('FUEL_WINDOW_WATCH','arm_rejected reason=no_live_race');
-        reply=_jp?'いまは走行データが取れていないので、ウィンドウの監視は始められない。':'I have no live race data, so I did not start the window watch.';
+        reply=_jp?'いまは走行データが取れていないので、フューエルウインドーの監視は始められない。':'I have no live race data, so I did not start the window watch.';
       } else if(_res&&_res.state==='open'){
         fuelWindowWatch={armed:false,sessionKey:String(lastSessionNum??''),announced:true,raceKey:fuelWindowRaceKey(_live)};
         diagnosticLog('FUEL_WINDOW_WATCH','answered_open_now add_l='+_res.add_l);
@@ -3460,7 +3460,7 @@ async function sendMsg(inputSource, entry){
         diagnosticLog('FUEL_WINDOW_WATCH','armed source=driver_request race='+fuelWindowWatch.raceKey+' state='+(_res?_res.state:'none')+(_res&&_res.opens_in_laps?' opens_in='+_res.opens_in_laps:''));
         reply=_res&&_res.state==='waiting'
           ?(_jp?`了解。あと約${_res.opens_in_laps}周で開く。開いたら一度だけ呼ぶ。`:`Copy. About ${_res.opens_in_laps} laps to go. I will call once when it opens.`)
-          :(_jp?'了解。ウィンドウが開いたら一度だけ呼ぶ。':'Copy. I will call once when the window opens.');
+          :(_jp?'了解。フューエルウインドーオープンになったら一度だけ呼ぶ。':'Copy. I will call once when the window opens.');
       }
     }
     // ★第3回P1-1：**Yuji が報告した経路はこちら（PTTで尋ねた時のGAP）**。
@@ -6496,7 +6496,7 @@ function oishiRadio(d, forSpeech=false){
       const selected=(d.selected_plan==='B'||d.selected_plan==='C')?d.selected_plan:'A';
       const plan=(d.strategy_options&&d.strategy_options[`plan_${selected.toLowerCase()}`])||{};
       const fuel=Math.trunc(Number(plan.set_fuel_l)||0);
-      if(selected==='B') return `アンダーカットで決定。今周はペースキープ、次周ピット。給油設定${fuel}リットル。`;
+      if(selected==='B') return `アンダーカットで決定。この周はペースキープ、次周ピット。給油設定${fuel}リットル。`;
       if(selected==='C') return `延長する。燃費目標を維持して、${Math.trunc(Number(plan.target_in_laps)||0)}周後にピット。給油設定${fuel}リットル。`;
       const target=Number.isInteger(plan.target_lap)&&plan.target_lap>0?`${plan.target_lap}周目にピット`:'ピット周は未確定';
       return `燃料タイミングの基準案。${target}、給油設定${fuel}リットル。`;
@@ -6524,7 +6524,7 @@ function oishiRadio(d, forSpeech=false){
       const splash=p.endurance_splash||{};
       const splashAdd=Number(splash.projected_final_service_l), splashWindow=Number(splash.final_stint_window_in_laps);
       const splashLine=(Number.isFinite(splashAdd)&&Number.isFinite(splashWindow))
-        ?`終盤スプラッシュ${splashAdd.toFixed(1)}L、最終給油窓あと${Math.trunc(splashWindow)}周。`:'';
+        ?`終盤スプラッシュ${splashAdd.toFixed(1)}L、最終のフューエルウインドーまであと${Math.trunc(splashWindow)}周の見込み。`:'';
       // 確定 Team Plan の revision は「人が合意した版」の識別子。候補は載せない。
       const tpRev=Number(p.team_plan&&p.team_plan.plan_status==='confirmed'?p.team_plan.plan_revision:NaN);
       const teamRev=Number.isFinite(tpRev)?`チームPlan rev${Math.trunc(tpRev)}。`:'';
@@ -7708,7 +7708,7 @@ function injectRadio(data){
   if(data.trigger==='fuel_strategy_warning' && window.PitwallFuelPlanGuard && !_verifiedFuelSafetyOverride && !_heldFuelFact){
     // ★2026-08-30 修正2 P1：fuel_warning と pit_decision を単一の判断権威へ。
     //   engineer-card の pit 回答は既に pit_timing_authority に従う（4be413a）。
-    //   警告側だけが総不足で「今周ピット」を出すと、同じレースで相反する指示になる。
+    //   警告側だけが総不足で「この周ピット」を出すと、同じレースで相反する指示になる。
     //   決定は Bridge の timing authority ひとつに寄せる。
     const _timing=lastTelemetry&&lastTelemetry.fuel_strategy&&lastTelemetry.fuel_strategy.pit_timing_authority;
     if(_timing&&_timing.available===true&&_timing.decision&&_timing.decision!=='pit_now'){
@@ -11132,7 +11132,7 @@ function handleDriverPlanCommandAck(data){
   if(ok){
     msg=e.intent==='cancel'?(isJP?'了解、プランを取り消した。':'Copy, plan cancelled.')
       :e.intent==='amend'?(isJP?'了解、'+data.successor_target_lap+'周目のピットへ変更した。':'Copy, pit plan changed to lap '+data.successor_target_lap+'.')
-      :(isJP?'了解、今周ピットの申告を受けた。':'Copy, pit this lap received.');
+      :(isJP?'了解、この周ピットの申告を受けた。':'Copy, pit this lap received.');
   }else{
     msg=isJP?'そのプラン変更は適用できなかった。現在のプランを確認する。'
       :'That plan change was not applied. I am checking the current plan.';
@@ -11160,7 +11160,7 @@ function confirmCanonicalCommandReadbacks(){
     const jp=isJapaneseEngineer();
     const msg=e.intent==='amend'?(jp?`了解、${record.target_lap}周目のピットへ変更した。`:`Copy, pit plan changed to lap ${record.target_lap}.`)
       :e.intent==='cancel'?(jp?`了解、${record.target_lap??'指定'}周目のPlan ${record.selected_plan}を取り消した。`:`Copy, cancelled Plan ${record.selected_plan} for lap ${record.target_lap??'unknown'}.`)
-      :(jp?'了解、今周ピットの申告を受けた。':'Copy, pit this lap received.');
+      :(jp?'了解、この周ピットの申告を受けた。':'Copy, pit this lap received.');
     // Cancellation/early-pit readback states a terminal record, not today's
     // fuel/lap sample. Keep the same scope/epoch/TTL fence, but bind the
     // exact native record so ordinary telemetry cannot interrupt the receipt.
@@ -11946,7 +11946,7 @@ function noteRaceRulesTurn(text){
         reply=jp?`観測燃費約${fs.avg_fuel_per_lap.toFixed(2)}L/周。訂正した形式で、チェッカーまで推定${ef.crossings}回、必要約${fs.required_fuel_l.toFixed(1)}L。`:`Corrected format: estimated ${ef.crossings} crossings, about ${fs.required_fuel_l.toFixed(1)} L required. `;
         reply+=short<=0?(jp?`燃料上は停止なしで完走できる。余裕約${(-short).toFixed(1)}L（希望余裕${margin.toFixed(1)}L）。順位を狙うピット提案は別に比較する。`:'Fuel permits finishing without a stop; a position strategy is a separate comparison.'):(jp?`約${short.toFixed(1)}L不足。燃費を改善できない場合は給油停止が必要。希望余裕${margin.toFixed(1)}Lも別に確保する。`:`About ${short.toFixed(1)} L short; refuel if consumption cannot be reduced.`);
         if(short<=0&&margin+short>0)reply+=jp?`希望余裕まで約${(margin+short).toFixed(1)}L不足。`:`About ${(margin+short).toFixed(1)} L below the desired reserve.`;
-        if(/ピット|給油/.test(text))reply+=jp?'旧形式のピット周は使わず、更新した比較と給油ウィンドウで相談する。':'Use the updated comparison and fuel window, not the earlier format’s pit lap.';
+        if(/ピット|給油/.test(text))reply+=jp?'旧形式のピット周は使わず、更新した比較とフューエルウインドーで相談する。':'Use the updated comparison and fuel window, not the earlier format’s pit lap.';
       }
     }
   }

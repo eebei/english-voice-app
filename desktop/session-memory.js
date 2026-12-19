@@ -88,7 +88,7 @@
       ? [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-'):null;
   };
   function isCurrentRecallQuestion(text){
-    return /今|いま|このレース|現在|これから|今日|次(?:の)?周|最後まで.{0,4}(?:持|も|足)|ウィンドウ|\bnow\b|\btoday\b|next lap|current|this (?:race|lap)/i.test(String(text||''));
+    return /今|いま|このレース|現在|これから|今日|次(?:の)?周|最後まで.{0,4}(?:持|も|足)|ウィンドウ|ウインドー|ウインドウ|\bnow\b|\btoday\b|next lap|current|this (?:race|lap)/i.test(String(text||''));
   }
   function debriefFingerprint(review,captured=null){
     const qa=Array.isArray(review?.qa)?review.qa:[];
