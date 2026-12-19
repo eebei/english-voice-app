@@ -17,16 +17,13 @@ function harness(value,source={source_frame_sequence:10,session_time_s:100},cut=
  vm.runInContext(src,context);return {context,spoken,traces};
 }
 const valid=harness(plan);valid.context.maybeAnnounceEnduranceFuelForecast({});valid.context.maybeAnnounceEnduranceFuelForecast({});
-check('same canonical calculation is announced once',valid.spoken.length===1);
-check('multi-stop stays an explicit dated reference',/0\.0秒前の参考計算/.test(valid.spoken[0].text));
-check('no unsupported pit/fuel instruction is established',/ピットや給油指示は確定しない/.test(valid.spoken[0].text)&&!/次周ボックス|毎周0\.14Lセーブ/.test(valid.spoken[0].text));
-check('reference uses strategy priority',valid.spoken[0].meta.prio===3);
-check('reference carries the real recommendation binding',valid.spoken[0].meta.strategyBinding.kind==='recommendation'&&valid.spoken[0].meta.precheck());
-const early=harness({...plan,next_fuel_stop_in_laps:22});early.context.maybeAnnounceEnduranceFuelForecast({});check('early stint does not create an immediate service command',early.spoken.length===1&&!/次周ボックス/.test(early.spoken[0].text));
-const single=harness({...plan,multi_stop:false});single.context.maybeAnnounceEnduranceFuelForecast({});check('single-stop plan does not enter multi-stop reference',single.spoken.length===0);
-const missing=harness(plan,null);missing.context.maybeAnnounceEnduranceFuelForecast({endurance_fuel_plan:plan});check('raw endurance echo cannot bypass missing calculation provenance',missing.spoken.length===0);
-const future=harness(plan,{source_frame_sequence:11,session_time_s:101});future.context.maybeAnnounceEnduranceFuelForecast({});check('future calculation fails closed',future.spoken.length===0);
-const mutant=harness(plan,{source_frame_sequence:11,session_time_s:101},true);mutant.context.maybeAnnounceEnduranceFuelForecast({});check('same future-source case goes RED when source_valid gate is removed',mutant.spoken.length===1);
+check('321: the diagnostic reference is never spoken',valid.spoken.length===0);
+check('321: the same canonical calculation is logged once',valid.traces.length===1&&valid.traces[0][0]==='ENDURANCE_REFERENCE');
+const early=harness({...plan,next_fuel_stop_in_laps:22});early.context.maybeAnnounceEnduranceFuelForecast({});check('early stint does not create an immediate service command',early.spoken.length===0);
+const single=harness({...plan,multi_stop:false});single.context.maybeAnnounceEnduranceFuelForecast({});check('single-stop plan does not enter multi-stop reference',single.traces.length===0);
+const missing=harness(plan,null);missing.context.maybeAnnounceEnduranceFuelForecast({endurance_fuel_plan:plan});check('raw endurance echo cannot bypass missing calculation provenance',missing.traces.length===0);
+const future=harness(plan,{source_frame_sequence:11,session_time_s:101});future.context.maybeAnnounceEnduranceFuelForecast({});check('future calculation fails closed',future.traces.length===0);
+const mutant=harness(plan,{source_frame_sequence:11,session_time_s:101},true);mutant.context.maybeAnnounceEnduranceFuelForecast({});check('same future-source case goes RED when source_valid gate is removed',mutant.traces.length===1);
 check('Bridge imports endurance calculation module',bridge.includes('import endurance_fuel as endurance_fuel_mod'));
 check('Bridge passes current-stint verdict to fuel calculation',bridge.includes('endurance_plan=_endurance_plan'));
 check('Bridge exposes reference plan',bridge.includes("'endurance_fuel_plan': ("));

@@ -105,7 +105,7 @@ if(truthFallbackFn){
   // fuel、4クロッシング、0.783L不足)を実canonical snapshotから独立に再計算
   // して返す。旧assertを弱めるのではなく、実計算経路を要求する分だけ厳格化する。
   check('遮断後は実canonical計算で不足量と給油根拠を言い直す(raw fallbackではない)',
-    reply==='現在燃料12.8L。Bridgeの燃費計算3.40L/周（10.0秒前）を暫定根拠にすると、完走まで4回のライン通過に対して0.8L不足する推定。');
+    reply==='現在燃料12.8L。Bridgeの燃費計算3.40L/周を暫定根拠にすると、完走まで4回のライン通過に対して0.8L不足する推定。');
   // 検査 R-B314-10：周の途中では走り終えた分を引く（即答・燃料の共通契約と同じ）。3.40325×(4−0.5)＝11.91L ≦ 12.83L → 足りる。
   { const mid = buildTruthGateFuelProjection(0.5);
     const answer = mid.api.answerFuel(mid.state(), { lang: 'ja' }).reply;

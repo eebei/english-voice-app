@@ -191,8 +191,8 @@
         const activeLine=active?(jp?`合意中はPlan ${active.selected_plan}${integer(active.target_lap)===null?'、ピット周未確認':`、${active.target_lap}周目ピット`}。`
           :`The agreed plan is ${active.selected_plan}${integer(active.target_lap)===null?', with an unknown target':', pit lap '+active.target_lap}. `)
           :(jp?'合意中のPlanは無い。':'There is no agreed plan. ');
-        return {state:'reference',reply:jp?`燃料ウィンドウは${age}秒前の比較計算。${windowLine}${activeLine}現在の成立条件は再確認が必要。`
-          :`The fuel-window comparison was calculated ${age} seconds ago. ${windowLine}${activeLine}Current conditions require confirmation.`};
+        return {state:'reference',reply:jp?`フューエルウインドーは参考の比較計算。${windowLine}${activeLine}現在の成立条件は再確認が必要。`
+          :`The fuel window is a reference comparison. ${windowLine}${activeLine}Current conditions require confirmation.`};
       }
       if(plan.available===true&&plan.fuel_window_open===true)return {state:'open',reply:isJP(lang)?'燃料ウィンドウの比較条件は成立。ピット実行は現在合意中のPlanで確認する。':'The fuel-window comparison conditions hold. Check execution against the current agreed plan.'};
       return {state:'waiting',reply:isJP(lang)?'燃料ウィンドウの比較条件はまだ成立していない。':'The fuel-window comparison conditions do not currently hold.'};
@@ -421,7 +421,7 @@
       const result=available?(jp?`${name}の比較条件は成立${targetLine}。`:`${name} comparison conditions are met${targetLine}. `)
         :(jp?`${name}は今は選べない。${reason}。${evidence?'確認が必要なのは'+evidence+'。':''}`:`${name} is held: ${reason}. ${evidence?'Still needed: '+evidence+'. ':''}`);
       const activeLine=active?(jp?`合意中はPlan ${active.selected_plan}${integer(active.target_lap)===null?'、ピット周未確認':`、${active.target_lap}周目`}。`:`The agreed plan is ${active.selected_plan}${integer(active.target_lap)===null?', with an unknown target':', lap '+active.target_lap}. `):(jp?'まだ合意していない。':'There is no agreed plan. ');
-      const msg=result+activeLine+(jp?`計算は${age.toFixed(1)}秒前。候補の成立と実行指示は分けて確認する。`:`The calculation is ${age.toFixed(1)} seconds old. Candidate conditions are separate from execution permission.`);
+      const msg=result+activeLine+(jp?'これは参考の比較で、実行指示ではない。':'This is a reference comparison, not an instruction.');
       return answer('strategy_consultation',msg,{role:'recommendation_not_execution',candidateAvailable:available,candidateReason:candidate?.reason||ev.reason||'evidence_unavailable',calculationSource:rec.calculation_source,calculationAgeS:age},{strategySnapshot:snapshot});
     }
     const meta = {

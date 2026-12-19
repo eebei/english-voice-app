@@ -322,7 +322,7 @@ function create({canonical,now=()=>Date.now(),fuelEvidenceVersion=()=>null,conve
   let reply=finite(fuel)?(en?`Current fuel ${fuel.toFixed(1)} litres.`:`現在燃料${fuel.toFixed(1)}L。`):(en?'I cannot confirm current fuel.':'現在燃料を確認できない。');
   let shortfall=null,possible=null;
   if(finite(fuel)&&finite(rate)&&rate>0&&integer(sourceFrame)&&age!==null){possible=Math.round(fuel/rate*10)/10;
-   const tag=en?`Using the Bridge calculation of ${rate.toFixed(2)} litres per lap (${age.toFixed(1)} seconds old), `:`Bridgeの燃費計算${rate.toFixed(2)}L/周（${age.toFixed(1)}秒前）を暫定根拠にすると、`;
+   const tag=en?`Using the Bridge calculation of ${rate.toFixed(2)} litres per lap, `:`Bridgeの燃費計算${rate.toFixed(2)}L/周を暫定根拠にすると、`;
    // 残り通過回数は走行中の周を含むので、いまの周で走り終えた分を引く（desktop/fuel-finish.js と同じ数え方）。
    const q=s?.current_facts?.lap_dist_pct,done=finite(q)&&q>=0&&q<=1?q:0;
    if(integer(laps)&&!dispute){const delta=rate*(laps-done)-fuel;shortfall=delta>0?Math.round(delta*10)/10:null;reply+=tag+(en?`for ${laps} finish-line crossings, ${delta>0?`${delta.toFixed(1)} litres short`:'fuel covers that estimate'}.`:`完走まで${laps}回のライン通過に対して${delta>0?`${delta.toFixed(1)}L不足する推定`:'この推定では足りる'}。`);}
