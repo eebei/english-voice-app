@@ -12162,6 +12162,17 @@ function recordFuelLap(live){
   fuelLapLog.pitSeen=live.on_pit_road===true;fuelLapLog.lastLap=lap;
   return true;
 }
+function previousRaceComparison(live,burn){
+  const M=window.PitwallSessionMemory;
+  if(!M||typeof M.previousRaceActuals!=='function') return '';
+  try{
+    const id=currentMemoryIdentity(),a=M.previousRaceActuals(loadRaceHistory(),id,{raceInstanceId:live?.race_instance_id,
+      raceFormat:id?.raceFormat??null,configuredDurationS:id?.configuredDurationS??null,totalLapsRule:id?.totalLapsRule??null});
+    const line=M.previousComparisonLine(a,burn,isJapaneseEngineer()?'ja':'en');
+    diagnosticLog('PREVIOUS_RACE_COMPARE','available='+(a?'yes':'no')+' spoken='+(line?'yes':'no'));
+    return line;
+  }catch(e){diagnosticLog('PREVIOUS_RACE_COMPARE','error='+String(e&&e.message||e));return '';}
+}
 function maybeForecastFuelWindow(live,newLap){
   const W=window.PitwallFuelWindow;
   if(!W||!newLap||selMode!=='race'||!live||isSessionEndingLifecycle()||live.on_pit_road===true||ownPitObserver.completions>0||spontaneousMuted()) return;   // 給油済みの後は実残量からの再計算だけ（旧い見込みを出さない）
@@ -12177,8 +12188,13 @@ function maybeForecastFuelWindow(live,newLap){
   diagnosticLog('FUEL_FORECAST',JSON.stringify({lap:Number(live.lap),state:f.state,open_lap:f.open_lap,last_feasible_lap:f.last_feasible_lap,provisional:f.provisional,burn_source:src,burn:burn?Math.round(burn*100)/100:null,
     accepted:sel.accepted.map(c=>c.lap),rejected:sel.rejected.map(c=>c.lap+':'+c.reason),spread:sel.spread_ratio,call:d.speak?d.speak.type:null,spoken_open_lap:(d.next||{}).spoken_open_lap,pending:(d.next||{}).pending_open_lap}));
   if(!d.speak||fuelForecast.inflight){ if(!d.speak) fuelForecast.prev=d.next; return; }
-  const text=W.forecastSentence(d.speak,f,isJapaneseEngineer()?'ja':'en');
+  let text=W.forecastSentence(d.speak,f,isJapaneseEngineer()?'ja':'en');
   if(!text) {fuelForecast.prev=d.next;return;}
+  // 321：最初の見込みで、今回の実測がある時だけ前戦の実績と比べて一言添える。
+  if(d.speak.type==='initial'&&useObs){
+    const line=previousRaceComparison(live,burn);
+    if(line) text+=(isJapaneseEngineer()?'':' ')+line;
+  }
   const rk=fuelWindowRaceKey(live),pc=ownPitObserver.completions,lapAtCall=Number(live.lap);
   fuelForecast.inflight={next:d.next,call:d.speak};
   addMsg('ai',text);pushMsg({role:'assistant',content:text});

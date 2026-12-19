@@ -308,6 +308,29 @@
     };
   }
 
+  // 321（Owner 2026-12-20）：前戦の実績と今回の実測を比べる。使うのは保存済みの「実際のピット進入周」と
+  //   厳密クリーン周の燃費だけ。今回のraceの記録は除く。レース形式・長さが違う記録は比べない。
+  //   給油窓は実際に開いた記録を保存していないので、ここでは言わない（見込みを実績にしない）。
+  function previousRaceActuals(history, identity, current, nowMs) {
+    const now = current || {};
+    const past = (Array.isArray(history) ? history : []).filter(r => !now.raceInstanceId || !r || r.race_instance_id !== now.raceInstanceId);
+    const record = selectPrevious(past, identity, nowMs);
+    if (!record) return null;
+    const differ = (a, b) => a !== null && a !== undefined && a !== '' && b !== null && b !== undefined && b !== '' && String(a) !== String(b);
+    if (differ(record.raceFormat, now.raceFormat) || differ(record.configuredDurationS, now.configuredDurationS) || differ(record.totalLapsRule, now.totalLapsRule)) return null;
+    const pit = Number.isInteger(record.pitEntryLap) && record.pitEntryLap > 0 ? record.pitEntryLap : null;
+    const burn = record.fuelSampleBasis === 'strict_clean' && finite(record.avgFuelPerLap) > 0 ? finite(record.avgFuelPerLap) : null;
+    return pit === null && burn === null ? null : { pit_entry_lap: pit, burn_l: burn };
+  }
+  function previousComparisonLine(actuals, currentBurnL, lang) {
+    const cur = finite(currentBurnL);
+    if (!actuals || actuals.burn_l === null || !(cur > 0)) return '';
+    const ja = isJP(lang), prev = actuals.burn_l, d = cur - prev;
+    const diff = Math.abs(d) < 0.05 ? (ja ? 'ほぼ同じ' : 'about the same') : ja ? `${Math.abs(d).toFixed(2)}L${d > 0 ? '多い' : '少ない'}` : `${Math.abs(d).toFixed(2)} L ${d > 0 ? 'higher' : 'lower'}`;
+    const pit = actuals.pit_entry_lap === null ? '' : ja ? `前回の実際のピットは${actuals.pit_entry_lap}周目。` : ` Last time we actually pitted on lap ${actuals.pit_entry_lap}.`;
+    return (ja ? `燃費は前回の実測${prev.toFixed(2)}Lに対して今回${cur.toFixed(2)}Lで、${diff}。` : `Fuel use was ${prev.toFixed(2)} L per lap last time, ${cur.toFixed(2)} L now, ${diff}.`) + pit;
+  }
+
   // Strategy consumes structured evidence, not the human-readable briefing.
   // Core identity (driver/car/track/series) is enforced by selectPrevious().
   // Session/rules mismatches fail closed when both sides are known; setup and
@@ -714,6 +737,6 @@
     return ja ? `\n\n━━ このレースは本人ゴール済み（保存結果）━━\n${facts}\n走行中の残り周回・必要燃料・不足・ピット指示は、もう成立しない。入庫を勧めない。振り返りと次への相談は、この記録を根拠に答える。記録に無い値は推定と明示し、作らない。`
       : `\n\n━━ THIS RACE IS FINISHED FOR THE DRIVER (saved result) ━━\n${facts}\nLaps to go, required fuel, shortages and pit instructions no longer apply; do not tell the driver to pit. Answer reviews and next-time questions from this record; mark anything not recorded as an estimate and invent nothing.`;
   }
-  return { currentRaceFinishAnswer, currentRaceFinish, currentRaceFinishNote, isFinishFactQuestion, isFinishConsultation, isPastRaceRecall, isCurrentRecallQuestion, debriefFingerprint, historicalRequest, recallRace, compactRaceRecord, personalPastRecord, normalizeTrack:normTrack,matchesIdentity, selectPrevious, answerHistoricalWeather, answerPreviousFuel, briefingFacts, briefingLine, strategyFuelEvidence, fuelPlanningEvidence, fuelPlanningEstimate, strategyLapEvidence, isFreshRecord,
+  return { currentRaceFinishAnswer, currentRaceFinish, currentRaceFinishNote, isFinishFactQuestion, isFinishConsultation, isPastRaceRecall, isCurrentRecallQuestion, debriefFingerprint, historicalRequest, recallRace, compactRaceRecord, personalPastRecord, normalizeTrack:normTrack,matchesIdentity, selectPrevious, answerHistoricalWeather, answerPreviousFuel, briefingFacts, previousRaceActuals, previousComparisonLine, briefingLine, strategyFuelEvidence, fuelPlanningEvidence, fuelPlanningEstimate, strategyLapEvidence, isFreshRecord,
     setupComparison, setupComparisonLine, attachSetupDeclaration, mergeRaceRecord, persistRaceRecord };
 }));

@@ -29,6 +29,21 @@ const en = say({ fuel_l: 100, burn_l: 3.0, crossings: 60 }, 104, false, 30, 'en'
 ck('P6 英語も同じ（expected / another stop を言い切らない）', /about 33 laps of fuel/.test(en) && /Next fuel window expected on lap/.test(en) && !/needed/.test(en), en);
 ck('P7 節約で届く・足りる判定には手を出さない', F.stintAfterStop(E({ fuel_l: 100, burn_l: 3.0, crossings: 34 }), { multi_stop: true, capacity_l: 104 }) === null);
 
+// 前戦の実績と今回の実測
+const M = require('./desktop/session-memory.js');
+{
+  const id = { userId: 'u1', track: 'Monza', car: 'Porsche', raceFormat: 'timed', configuredDurationS: 10800 };
+  const rec = (o) => Object.assign({ userId: 'u1', track: 'Monza', car: 'Porsche', raceFormat: 'timed', configuredDurationS: 10800, recordedAt: new Date(Date.now() - 86400000).toISOString(), pitEntryLap: 11, avgFuelPerLap: 2.85, fuelSampleBasis: 'strict_clean', race_instance_id: 'old' }, o);
+  const a = M.previousRaceActuals([rec()], id, { ...id, raceInstanceId: 'now' });
+  const line = M.previousComparisonLine(a, 2.95, 'ja');
+  ck('M1 前戦の実測燃費と実際のピット周を、今回の実測と分けて言う', /前回の実測2\.85Lに対して今回2\.95Lで、0\.10L多い。/.test(line) && /前回の実際のピットは11周目。/.test(line) && !/ウインドー|見込み/.test(line), line);
+  const cur = M.previousRaceActuals([rec(), rec({ race_instance_id: 'now', pitEntryLap: 30 })], id, { ...id, raceInstanceId: 'now' });
+  ck('M2 今回のraceの記録を前回と取り違えない', cur && cur.pit_entry_lap === 11, cur);
+  ck('M3 レースの長さが違う記録は比べない', M.previousRaceActuals([rec({ configuredDurationS: 3600 })], id, { ...id, raceInstanceId: 'now' }) === null);
+  ck('M4 出所が弱い燃費（厳密クリーンでない）は比較に使わない', M.previousComparisonLine(M.previousRaceActuals([rec({ fuelSampleBasis: 'legacy_unverified' })], id, { ...id, raceInstanceId: 'now' }), 2.95, 'ja') === '');
+  ck('M5 別のコースの記録は使わない', M.previousRaceActuals([rec({ track: 'Spa' })], id, { ...id, raceInstanceId: 'now' }) === null);
+}
+
 // ── 実renderer：給油直後の一言（実のBridge入口→実の音声キュー） ──
 const { fixture } = require('./tests-canonical-lifecycle');
 const RID = 'sub:90368840';
