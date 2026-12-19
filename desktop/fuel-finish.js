@@ -70,7 +70,8 @@
 
   // 321（Owner 2026-12-20）：耐久の給油直後。チェッカーまでの総不足と「今のスティント」を分ける。
   //   今の残燃料で STINT_MIN_LAPS 周以上走れて、不足が一回の小さな追加では埋まらない（複数停止、または容量の SPLASH 割合を超える）時は、
-  //   総不足を理由に再入庫を言わず、走れる周回と次の給油の見込みを返す。該当しなければ null（従来の案内）。
+  //   「もう一度入る必要がある」とは言わず、走れる周回と次の給油の見込みを返す。完走に追加給油が要る事実は落とさない。
+  //   該当しなければ null（従来の案内）。
   const STINT_MIN_LAPS = 3, STINT_RESERVE_L = 0.5, SPLASH_FRACTION = 0.35;
   function stintAfterStop(res, opts) {
     const o = opts || {};
@@ -79,13 +80,16 @@
     if (!(o.multi_stop === true || (cap !== null && cap > 0 && short > cap * SPLASH_FRACTION))) return null;
     const laps = Math.floor(Math.max(0, res.fuel_l - STINT_RESERVE_L) / res.burn_l + 1e-9);
     if (laps < STINT_MIN_LAPS) return null;   // 直近の不足は従来どおり警告する
-    return { range_laps: laps };
+    return { range_laps: laps, multi_stop: o.multi_stop === true };
   }
   // window：PitwallFuelWindow.forecast の結果（容量が無ければ null）。周が確定できないことは言わない。
-  function stintSentence(stint, window_, lang) {
+  function stintSentence(stint, window_, lang, conflict) {
     if (!stint) return null;
     const jp = lang !== 'en', f = window_ || {}, n = stint.range_laps;
-    const head = jp ? `この燃費なら残り約${n}周。` : `At this burn we have about ${n} laps of fuel. `;
+    const need = conflict ? (jp ? `設定の給油${conflict}回は済んだが、完走にはまだ給油が要る。` : `The set ${conflict} refuel(s) are done, but the finish still needs more fuel. `)
+      : stint.multi_stop ? (jp ? '完走にはまだ給油が要る。' : 'We still need more fuel to finish. ')
+        : (jp ? '完走にはもう一度給油が要る。' : 'We need one more refuel to finish. ');
+    const head = need + (jp ? `この燃費なら残り約${n}周。` : `At this burn we have about ${n} laps of fuel. `);
     if (f.state === 'open') return head + (jp ? 'フューエルウインドーオープン。' : 'The fuel window is open.');
     if (f.state === 'waiting' && f.open_lap !== null) return head + (jp ? `次のフューエルウインドーは${f.open_lap}周目の見込み。` : `Next fuel window expected on lap ${f.open_lap}.`);
     if (f.state === 'unreachable' && f.last_feasible_lap !== null) return head + (jp ? `次のフューエルウインドーまでは届かない。次の給油は遅くとも${f.last_feasible_lap}周目の見込み。` : `That does not reach the next fuel window; expect the next stop by lap ${f.last_feasible_lap}.`);

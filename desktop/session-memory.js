@@ -318,7 +318,9 @@
     if (!record) return null;
     const differ = (a, b) => a !== null && a !== undefined && a !== '' && b !== null && b !== undefined && b !== '' && String(a) !== String(b);
     if (differ(record.raceFormat, now.raceFormat) || differ(record.configuredDurationS, now.configuredDurationS) || differ(record.totalLapsRule, now.totalLapsRule)) return null;
-    const pit = Number.isInteger(record.pitEntryLap) && record.pitEntryLap > 0 ? record.pitEntryLap : null;
+    // pitEntryLap は最後の停止。停止が複数あった（または数えられない）記録では、どの停止と比べるか決まらないので言わない。
+    const single = Array.isArray(record.pitEvents) && record.pitEvents.length === 1;
+    const pit = single && Number.isInteger(record.pitEntryLap) && record.pitEntryLap > 0 ? record.pitEntryLap : null;
     const burn = record.fuelSampleBasis === 'strict_clean' && finite(record.avgFuelPerLap) > 0 ? finite(record.avgFuelPerLap) : null;
     return pit === null && burn === null ? null : { pit_entry_lap: pit, burn_l: burn };
   }

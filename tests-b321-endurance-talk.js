@@ -15,31 +15,39 @@ const say = (input, cap, multi, lap = 30, lang = 'jp') => {
 };
 // 残100L・3.0L/周・残り通過70：総不足110L（容量104L超）
 const two = say({ fuel_l: 100, burn_l: 3.0, crossings: 70 }, 104, true);
-ck('P1 複数停止の給油直後：総不足を言わず、残り周回と次の窓（届かなければ給油の期限）を言う', /残り約33周/.test(two) && /遅くとも\d+周目の見込み/.test(two) && !/もう一度入る|足りない/.test(two), two);
+ck('P1 複数停止の給油直後：総不足を言わず、残り周回と次の窓（届かなければ給油の期限）を言う', /残り約33周/.test(two) && /遅くとも\d+周目の見込み/.test(two) && !/入る必要|足りない/.test(two), two);
 // 残100L・残り通過60：不足80L（一回で埋まる）→ 窓の見込み
 const one = say({ fuel_l: 100, burn_l: 3.0, crossings: 60 }, 104, false);
-ck('P2 残り1回：次のフューエルウインドーの周を「見込み」で言う', /残り約33周/.test(one) && /次のフューエルウインドーは\d+周目の見込み/.test(one) && !/もう一度入る/.test(one), one);
+ck('P2 残り1回：次のフューエルウインドーの周を「見込み」で言う', /残り約33周/.test(one) && /次のフューエルウインドーは\d+周目の見込み/.test(one) && /完走にはもう一度給油が要る/.test(one) && !/入る必要/.test(one), one);
 const low = say({ fuel_l: 7, burn_l: 3.0, crossings: 60 }, 104, true);
 ck('P3 今のタンクが2周分：直近の不足は従来どおり警告する', /もう一度入る必要がある/.test(low), low);
 const splash = say({ fuel_l: 60, burn_l: 3.0, crossings: 22 }, 104, false);
 ck('P4 小さな追加で済む不足（6L）は従来の案内のまま', /もう一度入る必要がある/.test(splash), splash);
 const noCap = say({ fuel_l: 100, burn_l: 3.0, crossings: 70 }, null, true);
-ck('P5 容量が未取得：残り周回だけ。窓の周と停止回数は言わない', noCap === 'この燃費なら残り約33周。', noCap);
+ck('P5 容量が未取得：残り周回だけ。窓の周と停止回数は言わない', noCap === '完走にはまだ給油が要る。この燃費なら残り約33周。', noCap);
 const en = say({ fuel_l: 100, burn_l: 3.0, crossings: 60 }, 104, false, 30, 'en');
-ck('P6 英語も同じ（expected / another stop を言い切らない）', /about 33 laps of fuel/.test(en) && /Next fuel window expected on lap/.test(en) && !/needed/.test(en), en);
+ck('P6 英語も同じ（expected / another stop を言い切らない）', /about 33 laps of fuel/.test(en) && /Next fuel window expected on lap/.test(en) && /need one more refuel to finish/.test(en) && !/another stop is needed/.test(en), en);
 ck('P7 節約で届く・足りる判定には手を出さない', F.stintAfterStop(E({ fuel_l: 100, burn_l: 3.0, crossings: 34 }), { multi_stop: true, capacity_l: 104 }) === null);
+
+// 検査Claudeの反証（2026-12-20）
+const big = say({ fuel_l: 30, burn_l: 3.0, crossings: 25 }, 100, false);
+ck('P8 給油後の大幅不足（45L・残り30L）でも、完走に給油が要る事実を残す', /完走にはもう一度給油が要る/.test(big) && /残り約9周/.test(big) && !/入る必要/.test(big), big);
+const conf = F.stintSentence({ range_laps: 9, multi_stop: false }, { state: 'open' }, 'jp', 1);
+ck('P9 設定の給油回数を済ませた後の不足は、設定との食い違いも言う', /設定の給油1回は済んだが、完走にはまだ給油が要る/.test(conf), conf);
 
 // 前戦の実績と今回の実測
 const M = require('./desktop/session-memory.js');
 {
   const id = { userId: 'u1', track: 'Monza', car: 'Porsche', raceFormat: 'timed', configuredDurationS: 10800 };
-  const rec = (o) => Object.assign({ userId: 'u1', track: 'Monza', car: 'Porsche', raceFormat: 'timed', configuredDurationS: 10800, recordedAt: new Date(Date.now() - 86400000).toISOString(), pitEntryLap: 11, avgFuelPerLap: 2.85, fuelSampleBasis: 'strict_clean', race_instance_id: 'old' }, o);
+  const rec = (o) => Object.assign({ userId: 'u1', track: 'Monza', car: 'Porsche', raceFormat: 'timed', configuredDurationS: 10800, recordedAt: new Date(Date.now() - 86400000).toISOString(), pitEntryLap: 11, pitEvents: [{ entry_lap: 11 }], avgFuelPerLap: 2.85, fuelSampleBasis: 'strict_clean', race_instance_id: 'old' }, o);
   const a = M.previousRaceActuals([rec()], id, { ...id, raceInstanceId: 'now' });
   const line = M.previousComparisonLine(a, 2.95, 'ja');
   ck('M1 前戦の実測燃費と実際のピット周を、今回の実測と分けて言う', /前回の実測2\.85Lに対して今回2\.95Lで、0\.10L多い。/.test(line) && /前回の実際のピットは11周目。/.test(line) && !/ウインドー|見込み/.test(line), line);
   const cur = M.previousRaceActuals([rec(), rec({ race_instance_id: 'now', pitEntryLap: 30 })], id, { ...id, raceInstanceId: 'now' });
   ck('M2 今回のraceの記録を前回と取り違えない', cur && cur.pit_entry_lap === 11, cur);
   ck('M3 レースの長さが違う記録は比べない', M.previousRaceActuals([rec({ configuredDurationS: 3600 })], id, { ...id, raceInstanceId: 'now' }) === null);
+  const many = M.previousRaceActuals([rec({ pitEntryLap: 96, pitEvents: [{ entry_lap: 32 }, { entry_lap: 64 }, { entry_lap: 96 }] })], id, { ...id, raceInstanceId: 'now' });
+  ck('M6 前戦が複数停止なら、ピット周は言わず燃費だけ比べる', many.pit_entry_lap === null && !/ピット/.test(M.previousComparisonLine(many, 2.95, 'ja')), many);
   ck('M4 出所が弱い燃費（厳密クリーンでない）は比較に使わない', M.previousComparisonLine(M.previousRaceActuals([rec({ fuelSampleBasis: 'legacy_unverified' })], id, { ...id, raceInstanceId: 'now' }), 2.95, 'ja') === '');
   ck('M5 別のコースの記録は使わない', M.previousRaceActuals([rec({ track: 'Spa' })], id, { ...id, raceInstanceId: 'now' }) === null);
 }
