@@ -307,7 +307,10 @@ function raceLessonBriefing(records, identity, now = Date.now()) {
   const prefix = record.race_lesson.source === 'driver_reported'
     ? (ja ? '前回ドライバーが選んだ課題。' : 'Your focus from the last race. ')
     : (ja ? '前回の記録から。' : 'From the last race record. ');
-  return prefix + lessonCopy[record.race_lesson.kind][ja ? 'ja' : 'en'];
+  // 321：次戦に使えるよう、その時の本人の答え（短いもの）を一つだけ添える。長い話や無回答は添えない。
+  const answer = String((Array.isArray(record.qa) && record.qa[0] && record.qa[0].answer) || '').trim().replace(/[。.]+$/, '');
+  const said = answer && answer.length <= 30 && !/[?？]/.test(answer) ? (ja ? `その時の答えは「${answer}」。` : ` You said: "${answer}".`) : '';
+  return prefix + lessonCopy[record.race_lesson.kind][ja ? 'ja' : 'en'] + said;
 }
 
 /** 目標の状態。上昇も3k到達も保証しない＝状態を述べるだけ。 */

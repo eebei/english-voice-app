@@ -9359,11 +9359,16 @@ function recordEvidenceAnswer(text){
   if(autoSaved&&lessonCorrection){
     msg=evidenceLanguage()==='ja'?'次戦の課題をドライバー申告として修正し、保存した。':'I saved your correction to the next-race focus.';
   }else if(autoSaved){
+    // 321（Owner 2026-12-20）：定型の確認文と言い直しを整理し、次戦へ持ち越す一つだけを短く言う。
     const _S=currentStrategyStateAPI();
     const _st=(typeof ensureStrategyState==='function')?ensureStrategyState():null;
-    if(_S && _st && typeof _S.restateDriverStrategy==='function'){
-      const _r=_S.restateDriverStrategy(_st,{text,at:Date.now()});
-      if(_r && _r.reply) msg=_r.reply+' '+msg;
+    if(_S && _st && typeof _S.restateDriverStrategy==='function') _S.restateDriverStrategy(_st,{text,at:Date.now()});   // 申告の保持は従来どおり
+    const _lang=evidenceLanguage();
+    if(_lang==='ja'||_lang==='en'){
+      const _said=String(text||'').trim(),_gist=_said.length>40?_said.slice(0,40)+'…':_said;
+      const _kind=evidenceDebrief.raceLesson&&({ja:{pace:'ペース',incident:'インシデント',position:'順位'},en:{pace:'pace',incident:'incidents',position:'position'}})[_lang][evidenceDebrief.raceLesson.kind];
+      msg=_lang==='ja'?(_kind?`次戦の課題は${_kind}、「${_gist}」。記録した。`:`「${_gist}」、記録した。`)
+        :(_kind?`Next-race focus: ${_kind}, "${_gist}". Saved.`:`"${_gist}", saved.`);
     }
   }
   addMsg('ai',msg); pushMsg({role:'assistant',content:msg}); speak(msg);

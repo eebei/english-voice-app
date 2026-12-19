@@ -44,6 +44,16 @@ const M = require('./desktop/session-memory.js');
   ck('M5 別のコースの記録は使わない', M.previousRaceActuals([rec({ track: 'Spa' })], id, { ...id, raceInstanceId: 'now' }) === null);
 }
 
+// デブリーフの一課題の引き継ぎ
+const P = require('./desktop/pddp.js');
+{
+  const rec = (answer) => ({ owner_ref: 'o', race_instance_id: 'old', created_at: new Date(Date.now() - 86400000).toISOString(), scope: { track: 'Monza', car: 'Porsche' }, race_lesson: { kind: 'pace', source: 'measured' }, qa: [{ question: 'q', answer }] });
+  const id = { ownerRef: 'o', raceId: 'now', track: 'Monza', car: 'Porsche', lang: 'ja' };
+  const a = P.raceLessonBriefing([rec('第1シケインのブレーキ。')], id);
+  ck('D1 次戦のブリーフィングは課題一つと本人の短い答えを引き継ぐ', /区間を一つ確認しよう。その時の答えは「第1シケインのブレーキ」。$/.test(a), a);
+  ck('D2 長い話は添えない', !/その時の答え/.test(P.raceLessonBriefing([rec('あ'.repeat(31))], id)));
+}
+
 // ── 実renderer：給油直後の一言（実のBridge入口→実の音声キュー） ──
 const { fixture } = require('./tests-canonical-lifecycle');
 const RID = 'sub:90368840';

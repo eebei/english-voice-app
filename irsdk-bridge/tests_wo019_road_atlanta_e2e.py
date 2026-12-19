@@ -1177,7 +1177,7 @@ def c_window_answer(R):
     # B314: 21 crossings remain on lap 5 (the running lap included); the tank covers the authority's
     # need after a stop from lap 6 (2.9 x 20 + 0.5 = 58.5 L <= 60 L).
     return _ok('6周目から窓が開いている' in txt and ('合意中はPlan A、%s周目ピット' % a.get('target_lap')) in txt
-               and not re.search(r'あと\d+周|今周ピット|今周入れる', txt)
+               and not re.search(r'あと\d+周|今周ピット|今周入れる|この周ピット|この周から入れる', txt)
                and u and (u[0].get('source') or {}).get('decision_id') == a.get('decision_id') and not chat,
                {'reply': txt, 'utterance_source': u and u[0].get('source'), 'llm_requests': len(chat)})
 
@@ -1189,7 +1189,7 @@ def c_declaration_command(R):
     env = sent[0] if sent else {}
     applied = [l for l in m['cmd_outcomes'] if 'outcome=applied' in l and env.get('command_id', '?') in l]
     acks = [b for b in _acks(m) if b['command_id'] == env.get('command_id') and b['outcome'] == 'applied']
-    readback = [u for u in _utts(m, 'driver_plan_command_ack') if u.get('text') == '了解、今周ピットの申告を受けた。']
+    readback = [u for u in _utts(m, 'driver_plan_command_ack') if u.get('text') == '了解、この周ピットの申告を受けた。']
     return _ok(env.get('intent') == 'early_pit' and env.get('expected_decision_id') == a.get('decision_id')
                and env.get('text') == DECLARE and bool(a.get('race_instance_id'))
                and env.get('race_instance_id') == a.get('race_instance_id')

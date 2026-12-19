@@ -548,6 +548,7 @@ const pddp = require('./desktop/pddp.js');
         evidenceCopy: () => ({ ready: '書き込み後の再読込まで確認し、回答を実測データ付きの'
           + 'ドライバー申告記憶として保存したよ。内容を確認するか、回答を修正してね。',
           failed: 'x', wait: 'w', preview: 'p' }),
+        evidenceLanguage: () => 'ja',
         applyEvidenceCorrection: () => false,
         isEvidenceAnswerCandidate: () => true,
         autoSaveEvidenceMemory: () => true,
