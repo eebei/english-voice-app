@@ -126,9 +126,19 @@ def _selected_plan(strategy_options):
     return plan_id, plan
 
 
+def _post_stop_stint_runs(endurance_plan, capacity_l):
+    ep = endurance_plan if isinstance(endurance_plan, dict) else {}
+    laps = ep.get('current_stint_laps_remaining')
+    total = ep.get('total_fuel_to_add_l')
+    return bool(ep.get('available') is True and ep.get('box_this_lap') is False
+                and isinstance(laps, int) and laps >= 3
+                and _finite(total) and _finite(capacity_l) and capacity_l > 0
+                and total > capacity_l * 0.35)
+
+
 def evaluate(fuel_eval, strategy_options, *, current_lap, fuel_level_l,
              avg_fuel_per_lap_l, effective_capacity_l, safety_override=False,
-             endurance_plan=None, lap_dist_pct=None):
+             endurance_plan=None, lap_dist_pct=None, pit_completed=False):
     """Return a verdict on whether the bridge may broadcast fuel_strategy_warning.
 
     Inputs are the exact objects the bridge already holds at the dispatch site.
@@ -210,6 +220,16 @@ def evaluate(fuel_eval, strategy_options, *, current_lap, fuel_level_l,
 
     # No plan (options not yet built OR unavailable) → safe side.
     plan_id, plan = _selected_plan(strategy_options)
+    # 321 (Owner 2026-12-20): after a stop, a race-total shortfall alone is not
+    # "box this lap" while the current tank still runs a stint.  Only when no
+    # future plan window exists (none selected, or its target lap is used up).
+    if (pit_completed and _post_stop_stint_runs(endurance_plan, effective_capacity_l)
+            and not (plan is not None and isinstance(plan.get('target_lap'), int)
+                     and isinstance(current_lap, (int, float))
+                     and plan['target_lap'] > int(current_lap))):
+        return {**base, 'allow_p0_pit_now': False,
+                'suppression_reason': 'post_stop_total_is_not_pit_now',
+                'laps_to_pit': endurance_plan.get('next_fuel_stop_in_laps')}
     if plan is None:
         return {**base, 'allow_p0_pit_now': True,
                 'override_reason': 'insufficient_evidence_no_active_plan'}

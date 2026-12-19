@@ -1,0 +1,66 @@
+#!/usr/bin/env node
+'use strict';
+// 321（Owner 2026-12-20）：耐久の診断文を無線に出さない／給油直後は総不足だけで再入庫を言わない。
+// 八木さんの「151L足りない」は元ログが無いため再現仮説。ここは合成値での検査。
+const H = require('./tests-fullrenderer-harness.js');
+const F = require('./desktop/fuel-finish.js');
+const W = require('./desktop/fuel-window.js');
+let pass = 0, fail = 0;
+const ck = (n, ok, d) => { console.log((ok ? '✅ ' : '❌ ') + n + (ok ? '' : ' -> ' + JSON.stringify(d === undefined ? null : d).slice(0, 500))); ok ? pass++ : fail++; };
+const E = o => F.evaluate(o);
+const win = (res, cap, lap, crossings) => W.forecast({ lap, fuel_l: res.fuel_l, burn_l: res.burn_l, crossings, capacity_l: cap, lap_dist_pct: 0, margin_l: res.burn_l });
+const say = (input, cap, multi, lap = 30, lang = 'jp') => {
+  const res = E(input), st = F.stintAfterStop(res, { multi_stop: multi, capacity_l: cap });
+  return st ? F.stintSentence(st, cap ? win(res, cap, lap, input.crossings) : null, lang) : F.postStopSentence(res, lang, null);
+};
+// 残100L・3.0L/周・残り通過70：総不足110L（容量104L超）
+const two = say({ fuel_l: 100, burn_l: 3.0, crossings: 70 }, 104, true);
+ck('P1 複数停止の給油直後：総不足を言わず、残り周回と次の窓（届かなければ給油の期限）を言う', /残り約33周/.test(two) && /遅くとも\d+周目の見込み/.test(two) && !/もう一度入る|足りない/.test(two), two);
+// 残100L・残り通過60：不足80L（一回で埋まる）→ 窓の見込み
+const one = say({ fuel_l: 100, burn_l: 3.0, crossings: 60 }, 104, false);
+ck('P2 残り1回：次のフューエルウインドーの周を「見込み」で言う', /残り約33周/.test(one) && /次のフューエルウインドーは\d+周目の見込み/.test(one) && !/もう一度入る/.test(one), one);
+const low = say({ fuel_l: 7, burn_l: 3.0, crossings: 60 }, 104, true);
+ck('P3 今のタンクが2周分：直近の不足は従来どおり警告する', /もう一度入る必要がある/.test(low), low);
+const splash = say({ fuel_l: 60, burn_l: 3.0, crossings: 22 }, 104, false);
+ck('P4 小さな追加で済む不足（6L）は従来の案内のまま', /もう一度入る必要がある/.test(splash), splash);
+const noCap = say({ fuel_l: 100, burn_l: 3.0, crossings: 70 }, null, true);
+ck('P5 容量が未取得：残り周回だけ。窓の周と停止回数は言わない', noCap === 'この燃費なら残り約33周。', noCap);
+const en = say({ fuel_l: 100, burn_l: 3.0, crossings: 60 }, 104, false, 30, 'en');
+ck('P6 英語も同じ（expected / another stop を言い切らない）', /about 33 laps of fuel/.test(en) && /Next fuel window expected on lap/.test(en) && !/needed/.test(en), en);
+ck('P7 節約で届く・足りる判定には手を出さない', F.stintAfterStop(E({ fuel_l: 100, burn_l: 3.0, crossings: 34 }), { multi_stop: true, capacity_l: 104 }) === null);
+
+// ── 実renderer：給油直後の一言（実のBridge入口→実の音声キュー） ──
+const { fixture } = require('./tests-canonical-lifecycle');
+const RID = 'sub:90368840';
+let cseq = 1000;
+async function tel(h, { lap, fuel, pct, crossings, upper }) {
+  const sock = h.state.sockets[h.state.sockets.length - 1]; const send = m => sock.onmessage({ data: JSON.stringify(m) });
+  if (!h.__connected) { send({ type: 'connected', schema_version: 1, bridge_process_epoch: 'epoch-a' }); h.__connected = true; }
+  const seq = ++cseq;
+  const s = fixture({ epoch: 'epoch-a', seq, frame: 100 + seq, race: RID, session: 2, decision: null, lap, proof: null, attempt: null, allowed: false });
+  s.current_facts.current_lap = lap; s.current_facts.fuel_level_l = fuel; s.current_facts.lap_dist_pct = pct; s.current_facts.on_pit_road = false;
+  s.finish.remaining_after_current = crossings - 1; s.finish.remaining_sf_crossings = crossings;
+  s.recommendations = Object.assign({}, s.recommendations, { fuel_strategy: { avg_fuel_per_lap: 3.8, strict_clean_avg_fuel_per_lap: 3.8, strict_clean_laps_sampled: 5 } });
+  s.continuity.stable_scope = { race_instance_id: RID, session_num: 2, driver_id: 7 };
+  send(s);
+  await h.bridge({ type: 'telemetry_live', lap, fuel, lap_dist_pct: pct, timed_finish_forecast: upper ? { crossings_upper: upper } : null, cust_id: 7, session_type: 'Race', session_num: 2, track: 'Sebring International Raceway', car_model: 'GT3', on_track: true, on_pit_road: false, race_instance_id: s.race_instance_id, bridge_process_epoch: s.bridge_process_epoch, canonical_snapshot_id: s.snapshot_id, canonical_snapshot_sequence: s.snapshot_sequence, source_frame_sequence: s.source_frame.sequence });
+  await h.sleep(20);
+  return s;
+}
+const finals = h => h.diag(/UTTERANCE_FINAL/).filter(t => /outcome=spoken/.test(t)).map(t => (t.match(/tts_text="([^"]*)"/) || [])[1]);
+const settle = async h => { for (let i = 0; i < 4; i++) { await h.sleep(60); for (const a of h.state.audios) { try { a.finish(); } catch (e) {} } } };
+
+(async () => {
+  const h = H.boot({ root: __dirname, localStorage: { pw_auth_user: { id: 'u1' }, pw_auth_token: 'tok-u1' }, user: { id: 'u1', isMember: true, displayName: 'T' } });
+  await h.sleep(300);
+  h.enterRace({ race: RID, track: 'Sebring International Raceway', car: 'Mercedes-AMG GT3 2020' }); h.set('voiceOn', true); h.__connected = true;
+  h.ev('observedBurnPerLap=function(){return 3.8}; lastFuelCapacityContext={effective_fuel_capacity_l:104}');
+  await tel(h, { lap: 30, fuel: 100, pct: 0.02, crossings: 45 });
+  h.ev('ownPitObserver.completions=1; postPitFuel.pendingFor=1; postPitFuel.announcedFor=0; postPitFuel.added_l=80;');
+  for (let i = 0; i < 3; i++) { h.ev('maybePostPitFuelUpdate(lastTelemetry)'); await settle(h); }
+  const said = finals(h).join('');
+  ck('R1 実renderer：残り周回と次の窓の見込みを言う。総不足・再入庫は言わない', /残り約26周/.test(said) && /次のフューエルウインドーは\d+周目の見込み/.test(said) && !/足りない|もう一度入る|この周/.test(said), said);
+  ck('R2 同じ給油完了では一度だけ', finals(h).filter(t => /給油完了/.test(t || '')).length === 1, finals(h));
+  console.log(`B321 endurance talk: ${pass} passed, ${fail} failed`);
+  process.exit(fail ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(1); });

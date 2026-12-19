@@ -6701,7 +6701,8 @@ def poll_iracing():
                         effective_capacity_l=session_effective_fuel_capacity_l,
                         safety_override=False,
                         endurance_plan=_endurance_plan,
-                        lap_dist_pct=reader.read_float('LapDistPct'))
+                        lap_dist_pct=reader.read_float('LapDistPct'),
+                        pit_completed=driver_pit_sequence >= 1)
                     # A small post-stop miss is corrected at the selected
                     # service, not converted into an early P0.  Persist that
                     # correction into every live copy of the selected plan so

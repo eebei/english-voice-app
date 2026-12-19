@@ -68,6 +68,30 @@
     return `${conflict ? `The set ${conflict} refuel(s) are done but we` : 'Even after the stop we'} are about ${m} L short, another stop is needed.`;
   }
 
+  // 321（Owner 2026-12-20）：耐久の給油直後。チェッカーまでの総不足と「今のスティント」を分ける。
+  //   今の残燃料で STINT_MIN_LAPS 周以上走れて、不足が一回の小さな追加では埋まらない（複数停止、または容量の SPLASH 割合を超える）時は、
+  //   総不足を理由に再入庫を言わず、走れる周回と次の給油の見込みを返す。該当しなければ null（従来の案内）。
+  const STINT_MIN_LAPS = 3, STINT_RESERVE_L = 0.5, SPLASH_FRACTION = 0.35;
+  function stintAfterStop(res, opts) {
+    const o = opts || {};
+    if (!res || !res.ready || res.verdict !== 'stop_needed') return null;
+    const cap = num(o.capacity_l), short = -res.margin_l;
+    if (!(o.multi_stop === true || (cap !== null && cap > 0 && short > cap * SPLASH_FRACTION))) return null;
+    const laps = Math.floor(Math.max(0, res.fuel_l - STINT_RESERVE_L) / res.burn_l + 1e-9);
+    if (laps < STINT_MIN_LAPS) return null;   // 直近の不足は従来どおり警告する
+    return { range_laps: laps };
+  }
+  // window：PitwallFuelWindow.forecast の結果（容量が無ければ null）。周が確定できないことは言わない。
+  function stintSentence(stint, window_, lang) {
+    if (!stint) return null;
+    const jp = lang !== 'en', f = window_ || {}, n = stint.range_laps;
+    const head = jp ? `この燃費なら残り約${n}周。` : `At this burn we have about ${n} laps of fuel. `;
+    if (f.state === 'open') return head + (jp ? 'フューエルウインドーオープン。' : 'The fuel window is open.');
+    if (f.state === 'waiting' && f.open_lap !== null) return head + (jp ? `次のフューエルウインドーは${f.open_lap}周目の見込み。` : `Next fuel window expected on lap ${f.open_lap}.`);
+    if (f.state === 'unreachable' && f.last_feasible_lap !== null) return head + (jp ? `次のフューエルウインドーまでは届かない。次の給油は遅くとも${f.last_feasible_lap}周目の見込み。` : `That does not reach the next fuel window; expect the next stop by lap ${f.last_feasible_lap}.`);
+    return head.trim();
+  }
+
   // 給油を確認した後の「もう一度ピット」の自発案内を抑止してよい条件（理由を返す。null＝抑止しない）。
   //   抑止しない：給油前／長耐久の複数回停止／**必須給油回数が未達**／中心予測で節約しても届かない(stop_needed)。
   //   停止が要るかは中心予測で決める（監督 2026-11-27）。チェッカーが1周増える側だけの不足は停止の案内にせず、
@@ -122,7 +146,7 @@
     return (jp ? `予測どおりなら届く。ただ1周増えると約${m}L足りず、節約だけでは届かないかもしれない。` : `On the forecast we make it, but one extra lap would be about ${m} L short, maybe more than saving covers.`) + last;
   }
 
-  const api = { evaluate, lapsLeft, postStopSentence, repitSuppression, saveProgress, saveProgressDue, saveProgressSentence, SAVE_MAX_RATIO };
+  const api = { evaluate, lapsLeft, postStopSentence, repitSuppression, stintAfterStop, stintSentence, saveProgress, saveProgressDue, saveProgressSentence, SAVE_MAX_RATIO };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.PitwallFuelFinish = api;
 })(typeof window !== 'undefined' ? window : globalThis);
