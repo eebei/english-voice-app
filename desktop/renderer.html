@@ -12125,7 +12125,7 @@ function maybePostPitFuelUpdate(live){
   // 315：実際に増えた量を添え、同じ判定からゴール時の余裕／不足まで一度で伝える（もう一度入る案内の文は変えない）。
   // 321：耐久で今のスティントを走れる間は、総不足を理由に再入庫を言わず、走れる周回と次の給油の見込みを返す。
   const _c=currentCanonicalStrategyLive(live),_F=window.PitwallFuelFinish;
-  const _stint=_F.stintAfterStop(res,{multi_stop:_c?.endurance_fuel_plan?.multi_stop===true,capacity_l:fi.capacity_l});
+  const _stint=_F.stintAfterStop(res,{multi_stop:_c?.endurance_fuel_plan?.multi_stop===true,capacity_l:fi.capacity_l,conflict});
   const _win=_stint&&fi.capacity_l&&window.PitwallFuelWindow?window.PitwallFuelWindow.forecast({lap:Number(live.lap),fuel_l:fuel,burn_l:burn,crossings,capacity_l:fi.capacity_l,lap_dist_pct:fi.lap_dist_pct,margin_l:currentMarginLiters(burn)}):null;
   const base=_stint?(jp?'給油完了。':'Fuel done. ')+_F.stintSentence(_stint,_win,jp?'jp':'en',conflict?req:null):_F.postStopSentence(res,jp?'jp':'en',conflict?req:null),added=postPitFuel.added_l;
   const said=!Number.isFinite(added)?base:jp?base.replace(/^給油完了/,`約${added.toFixed(1)}L入れて給油完了`):base.replace(/^Fuel done/,`Added about ${added.toFixed(1)} L. Fuel done`);

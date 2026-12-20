@@ -76,6 +76,8 @@
   function stintAfterStop(res, opts) {
     const o = opts || {};
     if (!res || !res.ready || res.verdict !== 'stop_needed') return null;
+    // 設定の給油回数を済ませた後の不足は、複数停止でなければ従来どおり不足量と設定との食い違いを言う。
+    if (o.conflict === true && o.multi_stop !== true) return null;
     const cap = num(o.capacity_l), short = -res.margin_l;
     if (!(o.multi_stop === true || (cap !== null && cap > 0 && short > cap * SPLASH_FRACTION))) return null;
     const laps = Math.floor(Math.max(0, res.fuel_l - STINT_RESERVE_L) / res.burn_l + 1e-9);

@@ -35,6 +35,8 @@ ck('P8 給油後の大幅不足（45L・残り30L）でも、完走に給油が�
 const conf = F.stintSentence({ range_laps: 9, multi_stop: false }, { state: 'open' }, 'jp', 1);
 ck('P9 設定の給油回数を済ませた後の不足は、設定との食い違いも言う', /設定の給油1回は済んだが、完走にはまだ給油が要る/.test(conf), conf);
 
+ck('P10 設定の給油回数を済ませた後の不足（複数停止でない）は従来の案内', F.stintAfterStop(E({ fuel_l: 30, burn_l: 3.0, crossings: 25 }), { multi_stop: false, capacity_l: 100, conflict: true }) === null);
+
 // 前戦の実績と今回の実測
 const M = require('./desktop/session-memory.js');
 {
