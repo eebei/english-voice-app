@@ -739,6 +739,7 @@ h2.sec-title{font-size:clamp(28px,4vw,42px);font-weight:800;line-height:1.1;marg
 <script src="driving-style-v1.js"></script>
 <script src="team-plan.js"></script>
 <script src="relative-pace.js"></script>
+<script src="rear-rival-forecast.js"></script>
 <script src="reflex-events.js"></script>
 <script src="conversation-memory-box.js"></script>
 <script src="dispute-detector.js"></script>
@@ -1714,6 +1715,8 @@ let lastSessionSummaryOwner = null;
 let reflexLatestByKind={}, reflexHolds=null, reflexLastSpoken=null, reflexPendingHazards={yellow:null,stopped:null};
 // Phase F：前後相対ペースの標本台帳と、訂正で保留中のGAP方向。
 let relativePaceStore=null, gapHolds=null;
+let rearForecastStore=null;
+let rearForecastRadio={scope:null,announced:new Set(),pending:new Set(),lastAttempt:new Map()};
 // Team Plan のセッション内状態（合意済み Plan 自体は localStorage 側が正本）。
 let teamPlanEvidenceAnnounced=false;
 let teamStintLaps=[], teamStintPitEvents=[], teamStintStartLap=null, teamStintLastLap=null;
@@ -1742,7 +1745,7 @@ function resetSessionScopedReviewState(nextSessionNum=null){
   // 集計だけを新セッション用に戻す（前セッションの周回を混ぜない）。
   teamPlanEvidenceAnnounced=false;
   // 前セッションのラップ標本と保留は持ち越さない。
-  relativePaceStore=null; gapHolds=null;
+  relativePaceStore=null; gapHolds=null; rearForecastStore=null;
   if(typeof resetTeamStint==='function') resetTeamStint();
   strategyPlaybookRefreshKey='';
   strategyPlaybookDecisionKeys=new Set();
@@ -6285,6 +6288,7 @@ function connectBridge(){
         // Strategy views are read on demand; no stale alias is written into telemetry.
         evaluateLiveStrategySwitch(lastTelemetry);
         observeRelativePace(lastTelemetry);
+        maybeAnnounceRearRivalForecast();
         try{maybeUpdatePitStrategyCompare(lastTelemetry);}catch(e){diagnosticLog('PIT_COMPARE_ERROR',String(e&&e.message||e));}
         captureTeamStintLap(lastTelemetry);
         evaluateTeamPlanLiveEvidence(lastTelemetry);
@@ -9898,11 +9902,120 @@ function observeRelativePace(live){
   const m=relativePaceModule(); if(!m||!live) return;
   const r=m.observe({store:relativePaceStore,live,now:Date.now()});
   relativePaceStore=r.store;
+  if(window.PitwallRearRivalForecast){
+    rearForecastStore=window.PitwallRearRivalForecast.observe({previous:rearForecastStore,live,nowMs:Date.now()});
+  }
+}
+// One proximity prediction per threshold and rival in the current race.
+function maybeAnnounceRearRivalForecast(){
+  const model=window.PitwallRearRivalForecast;
+  if(!model||selMode!=='race'||!iracingLive||!voiceOn||lastTelemetry?.session_type!=='Race'
+      ||lastTelemetry.lifecycle_state!=='RACING'||spontaneousMuted()||currentGapHeld().behind) return;
+  const state=()=>({live:lastTelemetry,store:rearForecastStore?.store,storeScope:rearForecastStore?.scope,
+    nowMs:Date.now(),liveAgeMs:Date.now()-lastTelemetryAt});
+  const initial=model.forecast(state());
+  if(!initial.available) return;
+  if(rearForecastRadio.scope!==initial.scope){
+    rearForecastRadio={scope:initial.scope,announced:new Set(),pending:new Set(),lastAttempt:new Map()};
+  }
+  const radio=rearForecastRadio;
+  const key=seconds=>JSON.stringify([initial.target.car_idx,initial.target.car_number,seconds]);
+  const withinLookahead=(forecast,item)=>item?.state==='estimate'
+    &&(item.seconds===3||forecast.gap.gap_s<=3);
+  const threshold=initial.reaches.find(item=>withinLookahead(initial,item)
+    &&!radio.announced.has(key(item.seconds))&&!radio.pending.has(key(item.seconds))
+    &&Date.now()-(radio.lastAttempt.get(key(item.seconds))??-Infinity)>=2000);
+  if(!threshold||radio.pending.size) return;
+  const noticeKey=key(threshold.seconds);
+  radio.pending.add(noticeKey);
+  radio.lastAttempt.set(noticeKey,Date.now());
+  const jp=isJapaneseEngineer();
+  let composed=null;
+  function composeLatest(){
+    if(!iracingLive||selMode!=='race'||!lastTelemetry||lastTelemetry.session_type!=='Race'
+        ||lastTelemetry.lifecycle_state!=='RACING'||spontaneousMuted()||currentGapHeld().behind) return null;
+    const current=model.revalidate(initial,state());
+    const reach=current.reaches?.find(item=>item.seconds===threshold.seconds);
+    if(!current.available||!withinLookahead(current,reach)) return null;
+    const withinLap=reach.laps<1;
+    const laps=Math.round(reach.laps*2)/2;
+    const timing=withinLap?(jp?'1周以内':'within a lap'):(jp?'約'+laps+'周':'about '+laps+(laps===1?' lap':' laps'));
+    const text=jp?(withinLap?`後ろ#${current.target.car_number}、1周以内に${threshold.seconds}秒圏に入る見込み。`
+      : `後ろ#${current.target.car_number}、${threshold.seconds}秒圏まで${timing}の見込み。`)
+      : `Car ${current.target.car_number} behind is expected within ${threshold.seconds} seconds ${withinLap?timing:'in '+timing}.`;
+    return {text,reaches:[reach],withinLap};
+  }
+  speak(jp?'後続車の接近見込み。':'Rear rival forecast.',{
+    prio:SPEAK_PRIO.P3_STRATEGY,kind:'rear_rival_notice',deferredRender:true,
+    compose:()=>{ composed=composeLatest(); return composed?.text; },
+    precheck:()=>{ const current=composeLatest(); return !!current&&(!composed||(!composed.withinLap||current.withinLap)&&model.deliveryMatches(composed.reaches,current.reaches,'laps')); },
+    onSpoken:()=>{ radio.announced.add(noticeKey); },
+    onDelivery:()=>{ radio.pending.delete(noticeKey); }
+  });
+}
+function handleRearRivalForecast(text){
+  const model=window.PitwallRearRivalForecast;
+  const requested=[...text.matchAll(/(?<![0-9０-９.．])(?:([13１３])\s*秒\s*(?:圏|以内|まで)|([13])\s*(?:s|seconds?)\b)/gi)]
+    .map(match=>Number((match[1]||match[2]).replace('１','1').replace('３','3')));
+  if(!model||!requested.length||!/後ろ|後方|後続|behind/i.test(text)
+      ||!/いつ|あと|何秒後|どのくらい|どれくらい|何周|予測|かかる|how long|when/i.test(text)
+      ||/前回|前戦|昨日|違う|訂正|取り消|撤回/.test(text)) return false;
+
+  const jp=isJapaneseEngineer();
+  const carMatch=text.match(/[#＃]\s*([0-9０-９]{1,4})|([0-9０-９]{1,4})\s*(?:号車|番(?!手|目|台|線))/);
+  const carNumber=(carMatch?.[1]||carMatch?.[2])?.replace(/[０-９]/g,d=>String(d.charCodeAt(0)-0xff10));
+  const state=()=>({live:lastTelemetry,store:rearForecastStore?.store,storeScope:rearForecastStore?.scope,
+    nowMs:Date.now(),liveAgeMs:Date.now()-lastTelemetryAt,carNumber});
+  const initial=model.forecast(state());
+  if(!initial.available||currentGapHeld().behind){
+    const fallback=jp?'同じ周回を争う後続車の現在の車間が確認できず、予測は出せない。'
+      :'The current gap to the same-lap rival behind is unconfirmed. I cannot give an estimate yet.';
+    addMsg('ai',fallback); pushMsg({role:'assistant',content:fallback});
+    speak(fallback,{prio:SPEAK_PRIO.P3_STRATEGY,kind:'rear_rival_forecast'});
+    return true;
+  }
+  const wantsSeconds=/何\s*秒|秒単位|how many seconds|in seconds/i.test(text);
+  function composeLatest(){
+    if(!iracingLive||selMode!=='race'||currentGapHeld().behind) return null;
+    const current=model.revalidate(initial,state());
+    if(!current.available) return null;
+    const reaches=current.reaches.filter(item=>requested.includes(item.seconds));
+    const labels=reaches.map(item=>{
+      const label=jp?item.seconds+'秒圏':item.seconds+'-second range';
+      if(item.state==='inside_now') return jp?label+'にはもう入ってる':label+' already reached';
+      if(item.state==='estimate'){
+        if(wantsSeconds){
+          const lapSeconds=current.comparison.own_median_s;
+          const low=Math.max(0,Math.floor((item.eta_s-lapSeconds)/30)*30);
+          const high=Math.ceil((item.eta_s+lapSeconds)/30)*30;
+          item.eta_range=[low,high];
+          return jp?(low?label+'までおよそ'+low+'〜'+high+'秒':label+'までおよそ'+high+'秒以内')
+            :(low?label+' in roughly '+low+' to '+high+' seconds':label+' within roughly '+high+' seconds');
+        }
+        const laps=Math.max(0.1,Math.round(item.laps*10)/10);
+        return jp?label+'まで約'+laps+'周':label+' in about '+laps+(laps===1?' lap':' laps');
+      }
+      if(item.state==='outside_horizon') return jp?label+'は'+model.MAX_FORECAST_LAPS+'周より先の見込み':label+' likely more than '+model.MAX_FORECAST_LAPS+' laps away';
+      return jp?label+'までの時間はまだ出せない':label+' timing is unavailable';
+    });
+    if(!labels.length) return null;
+    const reply=(jp?'後ろ#':'Behind, #')+current.target.car_number+(jp?'。':'. ')+labels.join(jp?'。':'. ')+
+      (jp?'。':'.')+(reaches.some(item=>item.state==='estimate'||item.state==='outside_horizon')
+        ? (jp?'今のペースが続いた場合の目安。':' Estimate if the current pace holds.'):'');
+    return {text:reply,reaches};
+  }
+  let composed=null;
+  const pending=jp?'後続車の接近見込み。':'Rear rival forecast.';
+  speak(pending,{prio:SPEAK_PRIO.P3_STRATEGY,kind:'rear_rival_forecast',deferredRender:true,
+    compose:()=>{ composed=composeLatest(); return composed?.text; },
+    precheck:()=>{ const current=composeLatest(); return !!current&&(!composed||model.deliveryMatches(composed.reaches,current.reaches,'laps')); }});
+  return true;
 }
 // 「後ろの方が速い？」に、燃料でも運転スタイルでもなく実測ラップで答える。
 function handleRelativePaceQuestion(text){
   const m=relativePaceModule(); if(!m||!text) return false;
   if(selMode!=='race'||!iracingLive||!lastTelemetry) return false;
+  if(window.PitwallRearRivalForecast&&handleRearRivalForecast(text)) return true;
   const lang=isJapaneseEngineer()?'ja':'en';
   const out=m.answerQuestion({store:relativePaceStore,live:lastTelemetry,text,lang,now:Date.now()});
   if(!out.handled) return false;
