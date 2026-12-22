@@ -172,6 +172,10 @@ function detect(driverText, context = {}) {
   // measured fuel/gap value is false. They must reach the engineer response.
   if(/(?:エンジニア|engineer).{0,12}(?:仕事|job)|(?:改善|返答|回答).{0,12}(?:され|ない|違)|(?:俺|僕|私|自分)の走り.{0,10}(?:どう|評価)/i.test(text))return null;
 
+  // 322：タイヤ交換の相談は、天候の照会や訂正として扱わず、会話（戦略相談）へ回す。見つからなければ従来どおり。
+  const isTyreConsult = text => { try { const m = (typeof module === 'object' && module.exports) ? require('./tyre-consult.js') : (typeof globalThis !== 'undefined' ? globalThis.PitwallTyreConsult : null); return !!(m && m.isTyreChangeConsultation(text)); } catch (e) { return false; } };
+  if (isTyreConsult(text)) return null;
+
   const lunaTurns = Array.isArray(context.lunaTurns) ? context.lunaTurns : [];
   const reflexes = Array.isArray(context.reflexes) ? context.reflexes : [];
   const prev = lunaTurns.length ? lunaTurns[lunaTurns.length - 1] : null;

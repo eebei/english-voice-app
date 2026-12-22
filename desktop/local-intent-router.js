@@ -13,6 +13,8 @@
   'use strict';
 
   const isJP = lang => lang === 'ja';
+  // 322：タイヤ交換の相談は、天候の照会や訂正として扱わず、会話（戦略相談）へ回す。見つからなければ従来どおり。
+  const isTyreConsult = text => { try { const m = (typeof module === 'object' && module.exports) ? require('./tyre-consult.js') : (typeof globalThis !== 'undefined' ? globalThis.PitwallTyreConsult : null); return !!(m && m.isTyreChangeConsultation(text)); } catch (e) { return false; } };
   // ★2026-08-30 P0-1：`Number(null) === 0` かつ `Number.isFinite(0) === true`。
   //   以前の実装は Number() へ直接渡していたため、**未取得の値が 0 という
   //   確定値に化けた**。8/30 RB Ring 実走では「最終目安は0周目、あと0周」を
@@ -1372,6 +1374,7 @@
       if (remaining !== null) return answer('time_remaining', isJP(lang) ? `残り${formatDuration(remaining, lang)}。` : `${formatDuration(remaining, lang)} remaining.`);
     }
     const weatherQuestion = /天気|天候|気温|路面(?:温度|状況)|路温|トラック温度|雨|濡れ|湿度|weather|track temp|air temp|rain|wet/i.test(text);
+    if (weatherQuestion && isTyreConsult(text)) return { handled: false };   // 322：タイヤ交換の相談は天候照会にしない
     if (weatherQuestion && /昨日|前回|前の(?:レース|走行|セッション)|yesterday|last (?:race|run|session)/i.test(text)) {
       return answer('historical_weather_unavailable', isJP(lang)
         ? '前回の天候記録は確認できない。現在値では代用しない。'
