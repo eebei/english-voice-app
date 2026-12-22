@@ -303,9 +303,11 @@ if node tests-team-plan.js >/dev/null 2>&1; then echo "   ✅ 全ケース合格
 echo "── Phase F：前後相対ペース authority・GAP訂正保留・単一snapshot（2026-08-29）"
 if node tests-phase-f-trackside.js >/dev/null 2>&1; then echo "   ✅ 全ケース合格"; else echo "   ❌ 不合格"; node tests-phase-f-trackside.js 2>&1|grep "❌"|head -10; fail=1; fi
 echo "▶ 後方車の接近予測・PTT・自発無線"
-for rear_test in tests-rear-rival-forecast.js tests-rear-rival-forecast-renderer.js tests-rear-rival-proactive-renderer.js; do
+for rear_test in tests-pace-evidence.js tests-rear-rival-forecast.js tests-rear-rival-forecast-renderer.js tests-rear-rival-proactive-renderer.js; do
   if out=$(node "$rear_test" 2>&1); then echo "   ✅ $rear_test"; else echo "   ❌ $rear_test"; echo "$out"; fail=1; fi
 done
+
+if out=$(python3 irsdk-bridge/tests_b322_pace_anchor.py 2>&1); then echo "   ✅ 322 pace anchor (Bridge)"; else echo "   ❌ 322 pace anchor (Bridge)"; echo "$out"|tail -10; fail=1; fi
 
 echo "── 8/30 RB Ring実走：null→0根絶・交通/ブレンドのpit誤爆（Build 291 replay）"
 if out=$(node tests-build291-20260830-replay.js 2>&1); then

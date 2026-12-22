@@ -4064,6 +4064,7 @@ def poll_iracing():
     race_start_time = None      # wall time when Racing state began
     rolling_gap_warned_time = 0 # last rolling-start gap call time
     gap_call_policy = gap_call_policy_mod.GapCallPolicy()
+    _pace_anchor_state = None
     last_telem_ts = 0.0         # ライブテレメトリ・スナップショットの最終送信時刻
     # Build 244 startup authority.  These values exist before the first lap and
     # are reset at every session boundary; telemetry_live may run immediately.
@@ -5403,6 +5404,7 @@ def poll_iracing():
                 " (race_lifecycleの補助判定はNoneのまま安全にフォールバックする)")
             _car_idx_lap_completed_checked = True
         _car_idx_lap_completed = None
+        _clc_arr = None
         try:
             _clc_arr = reader.read_int_array('CarIdxLapCompleted', 64)
             if _clc_arr and 0 <= player_car_idx < len(_clc_arr):
@@ -8994,6 +8996,8 @@ def poll_iracing():
                                 'car_idx': _si,
                                 'name': car_name_map.get(_si),
                                 'track_surface': (car_surface_all[_si] if car_surface_all and _si < len(car_surface_all) else None),
+                                'pace_completed_lap': (_clc_arr[_si] if _clc_arr and _si < len(_clc_arr)
+                                                       and type(_clc_arr[_si]) is int and _clc_arr[_si] > 0 else None),
                                 'progress_delta': (_own_progress - _rival_progress
                                                    if _own_progress is not None and _rival_progress is not None else None),
                                 'car_number': car_number_map.get(_si),
@@ -9145,6 +9149,14 @@ def poll_iracing():
         # これが無いと「順位は？」「燃料残量は？」に推測（捏造）で答えてしまう。実値を脳へ渡す。
         # ※onTrack限定にしない：ピット/ガレージでの直後デブリーフでもデータが古くなり
         #   すぎないよう、走行中でなくても(session接続中は)更新し続ける。
+        _pace_anchor_state = relative_gap_mod.observe_lap_anchor(
+            _pace_anchor_state,
+            scope=(_this_frame_race_instance_id, canonical_mod.PROCESS_EPOCH, cur_snum, player_car_idx)
+            if (is_race_session and lifecycle_state == race_lifecycle.RACING
+                and _driver_activity_local == driver_activity_mod.ACTIVE) else None,
+            now_s=reader.read_double('SessionTime'), own_pct=reader.read_float('LapDistPct'),
+            own_lap=_car_idx_lap_completed, own_record=session_laps[-1] if session_laps else None,
+            own_ok=onTrack and not onPit, own_position=class_pos, competitors=competitor_status)
         _tnow = time.time()
         if player_car_idx >= 0 and _tnow - last_telem_ts > 3:
             # Phase C driver-facing forecast.  Unlike the entry-edge shadow
@@ -10553,6 +10565,14 @@ def poll_iracing():
                 'weather': weather,
                 'standings_gaps': standings_gaps,
                 'competitors': competitor_status,
+                'pace_anchor': ({
+                    'sequence': _source_frame_sequence,
+                    'sampled_at': _tnow,
+                    'session_time_s': _race_facts_snapshot['source_frame']['session_time_s'],
+                    'own_completed_lap': _car_idx_lap_completed,
+                    'cars': {idx: {'carNumber': car['carNumber'], 'rows': car['rows'], 'widening': car['widening']}
+                             for idx, car in _pace_anchor_state['cars'].items() if car['rows']},
+                } if _pace_anchor_state and _race_facts_snapshot else None),
                 'battle_context': _battle_context,
                 'pit_exit_forecast': _pit_now_forecast,
                 'pit_next_lap_forecast': _pit_next_forecast,

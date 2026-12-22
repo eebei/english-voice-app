@@ -1,10 +1,10 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./relative-pace'), require('./gap-freshness'));
+    module.exports = factory(require('./relative-pace'), require('./gap-freshness'), require('./pace-evidence'));
   } else {
-    root.PitwallRearRivalForecast = factory(root.PitwallRelativePace, root.PitwallGapFreshness);
+    root.PitwallRearRivalForecast = factory(root.PitwallRelativePace, root.PitwallGapFreshness, root.PitwallPaceEvidence);
   }
-}(globalThis, function (pace, freshness) {
+}(globalThis, function (pace, freshness, evidence) {
   'use strict';
 
   const MAX_FORECAST_LAPS = 5;
@@ -77,9 +77,58 @@
     return { available: true, scope, target, gap, reaches, comparison };
   }
 
+  function forecastAnchored({ live, anchor, nowMs, liveAgeMs, carNumber }) {
+    const scope = scopeOf(live);
+    // Preserve an immediate statement of current position from the same-live
+    // authorized adjacent gap, including before paired laps can be collected.
+    const adjacent = forecast({ live, nowMs, liveAgeMs, carNumber });
+    const immediate = adjacent.available && adjacent.reaches.some(item=>item.state==='inside_now')
+      ? { ...adjacent, reaches:adjacent.reaches.map(item=> item.state==='inside_now'
+        ? item : {seconds:item.seconds,state:'pace_unavailable',reason:'paired_laps_do_not_confirm_closing'}) }
+      : unavailable('paired_laps_do_not_confirm_closing');
+    const sampleAge = nowMs - anchor?.sampled_at*1000;
+    if (!scope || !anchor || !Number.isFinite(anchor.session_time_s)
+        || !Number.isFinite(sampleAge) || sampleAge < 0 || sampleAge > freshness.MAX_AGE_MS
+        || anchor.sequence !== live?.source_frame_sequence
+        || !Number.isFinite(liveAgeMs) || liveAgeMs < 0 || liveAgeMs > freshness.MAX_AGE_MS
+        || !Number.isFinite(live.class_pos) || live.lifecycle_state !== 'RACING') {
+      return immediate.available ? immediate : unavailable('anchored_live_frame_unavailable');
+    }
+    const targets = (Array.isArray(live.competitors) ? live.competitors : []).filter(car => (carNumber == null || car.car_number === carNumber)
+        && car.class_pos > live.class_pos && car.class_pos <= live.class_pos+3)
+      .sort((a,b)=>a.class_pos-b.class_pos);
+    for (const target of targets) {
+      const sample = anchor.cars?.[target.car_idx];
+      const current = {...evidence.currentTarget(live,target,'behind',nowMs-sampleAge,scope), widening:sample?.widening};
+      const matchingRows = sample?.carNumber===target.car_number && Array.isArray(sample.rows) ? sample.rows : [];
+      const rows = matchingRows.filter(row => JSON.stringify(row.scope?.slice(0,3))===scope
+        && row.atSessionS<=anchor.session_time_s).map(row => ({
+          ...row, scope, at:current.at-(anchor.session_time_s-row.atSessionS)*1000
+        }));
+      const reaches = [3, 1].map(seconds => {
+        const result = evidence.paceForecast({direction:'behind',rows,current,nowMs,reach:seconds,
+          remainingLaps:live.finish_crossings_status==='valid' ? live.finish_crossings_authority : null});
+        return { seconds, state:result.available ? result.state : 'pace_unavailable', reason:result.reason,
+          laps:result.laps, eta_s:result.etaS, evidence:result.evidence, beyondFinish:result.beyondFinish };
+      });
+      if (immediate.available && immediate.target.car_idx===target.car_idx) {
+        for (const measured of immediate.reaches) {
+          const index = reaches.findIndex(item=>item.seconds===measured.seconds);
+          if (measured.state==='inside_now' && reaches[index].state==='pace_unavailable') reaches[index]=measured;
+        }
+      }
+      if (reaches.some(reach=>reach.state!=='pace_unavailable')) {
+        const estimate = reaches.find(reach=>reach.state==='estimate');
+        return { available:true, scope, target, reaches, gap:{gap_s:current.gapS},
+          comparison:{own_median_s:estimate ? estimate.eta_s/estimate.laps : null} };
+      }
+    }
+    return immediate;
+  }
+
   function revalidate(candidate, input) {
     if (!candidate?.available) return unavailable('invalid_candidate');
-    const current = forecast({ ...input, carNumber: candidate.target.car_number });
+    const current = (input.requireAnchor ? forecastAnchored : forecast)({ ...input, carNumber: candidate.target.car_number });
     if (current.available && (current.scope !== candidate.scope
         || current.target.car_idx !== candidate.target.car_idx)) return unavailable('forecast_identity_changed');
     return current;
@@ -91,11 +140,11 @@
     const tolerance = unit === 'laps' ? 1 : 10;
     return composed.length === current.length && composed.every((reach, i) => {
       const updated = current[i];
-      return reach.seconds === updated.seconds && reach.state === updated.state
+      return reach.seconds === updated.seconds && reach.state === updated.state && reach.beyondFinish === updated.beyondFinish
         && (reach.state !== 'estimate' || (Math.abs(reach[measure] - updated[measure]) <= tolerance
           && (!reach.eta_range || (updated.eta_s >= reach.eta_range[0] && updated.eta_s <= reach.eta_range[1]))));
     });
   }
 
-  return { MAX_FORECAST_LAPS, scopeOf, observe, forecast, revalidate, deliveryMatches };
+  return { MAX_FORECAST_LAPS, scopeOf, observe, forecast, forecastAnchored, revalidate, deliveryMatches };
 }));

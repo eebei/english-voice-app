@@ -15,10 +15,21 @@ async function run() {
       lap:11, lap_dist_pct:0.4, session_type:'Race', lifecycle_state:'RACING',
       on_track:true, on_pit_road:false, class_pos:5, last:107, lap_valid_clean:true,
       competitors:[{car_idx:2, car_number:'3', class_pos:6, on_pit:false,
-        track_surface:3, progress_delta:0.04, lap:11, last_lap_s:106.7}],
+        track_surface:3, progress_delta:0.04, lap:11, pace_completed_lap:10, rel_gap_s:gap, last_lap_s:106.7}],
       gap_authority:{behind:{direction:'behind',target_car_idx:2,gap_s:gap,sampled_at:Date.now()/1000}}, ...overrides
     });
-    const setLive = data => {
+    const setLive = (data, gaps=[6.8,6.2,5.6]) => {
+      const scope=[data.race_instance_id,data.bridge_process_epoch,data.session_num,0];
+      data.source_frame_sequence=1;
+      data.finish_crossings_status='valid';
+      data.finish_crossings_authority=10;
+      data.pace_anchor={sequence:1, sampled_at:Date.now()/1000, session_time_s:700, own_completed_lap:10, cars:{
+        2:{carNumber:'3',rows:gaps.map((gapS,i)=>({
+          scope, atSessionS:480+107*i, pointId:'player_midlap', gapSource:'physical_traffic_gap',
+          carIdx:2, carNumber:'3', direction:'behind', lap:8+i, comparable:true,
+          ownLapS:107, rivalLapS:106.4, gapS
+        }))}
+      }};
       h.set('lastTelemetry', data);
       h.ev("lastTelemetryAt=Date.now(); iracingLive=true; voiceOn=true; selMode='race';");
     };
@@ -32,22 +43,32 @@ async function run() {
     first.competitors[0].lap=10;
     h.set('lastTelemetry', first);
     h.ev('observeRelativePace(lastTelemetry)');
-    setLive(frame(4.2));
+    setLive(frame(13.65),[6.74,10.15,13.65]);
+    fire();
+    assert.equal(queued(),0,'#15 expanding gap suppresses optimistic pace');
+    setLive(frame(5.4),[4.4]);
     fire();
     assert.equal(queued(),0,'one sample cannot trigger notice');
-    h.ev('observeRelativePace(lastTelemetry); speakGateActive=true; speakWindowOk=false');
+    setLive(frame(5.4));
+    h.ev('speakGateActive=true; speakWindowOk=false');
     fire();fire();
     assert.equal(queued(),1,'same threshold deduplicated while blocked');
     h.ev("speak('Safety priority test.',{prio:SPEAK_PRIO.P0_SAFETY,kind:'radio'});");
     await h.sleep(60);
     assert.equal(queued(),1,'P0 bypasses the driving gate while forecast waits');
     await settle(); // finish P0 while the driving gate stays closed
-    setLive(frame(4.2));
-    const priorTts = h.state.tts.length;
+    setLive(frame(6));
+    h.ev('speakWindowOk=true; drainQueue();');
+    await settle();
+    assert.equal(spoken().length,0,'current expansion vetoes queued speech');
+    await h.sleep(2100);
+    setLive(frame(5.4));
+    fire();
+    const priorTts = h.state.tts.length-1;
     h.ev('speakWindowOk=true; drainQueue();');
     await h.sleep(100);
     assert.match(h.ev('currentSpeakItem.text'), /3秒圏まで約4周/);
-    setLive(frame(4.3));
+    setLive(frame(5.45));
     await settle();
     assert.ok(spoken().some(line=>/#3.*3秒圏まで約4周/.test(line)),spoken().join('\n'));
     assert.equal(h.state.tts.length, priorTts+1,'500ms TTS with rounding jitter needs only one request');

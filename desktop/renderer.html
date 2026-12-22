@@ -739,6 +739,7 @@ h2.sec-title{font-size:clamp(28px,4vw,42px);font-weight:800;line-height:1.1;marg
 <script src="driving-style-v1.js"></script>
 <script src="team-plan.js"></script>
 <script src="relative-pace.js"></script>
+<script src="pace-evidence.js"></script>
 <script src="rear-rival-forecast.js"></script>
 <script src="car-number-speech.js"></script>
 <script src="tyre-consult.js"></script>
@@ -1718,7 +1719,6 @@ let lastSessionSummaryOwner = null;
 let reflexLatestByKind={}, reflexHolds=null, reflexLastSpoken=null, reflexPendingHazards={yellow:null,stopped:null};
 // Phase F：前後相対ペースの標本台帳と、訂正で保留中のGAP方向。
 let relativePaceStore=null, gapHolds=null;
-let rearForecastStore=null;
 let rearForecastRadio={scope:null,announced:new Set(),pending:new Set(),lastAttempt:new Map()};
 // Team Plan のセッション内状態（合意済み Plan 自体は localStorage 側が正本）。
 let teamPlanEvidenceAnnounced=false;
@@ -1748,7 +1748,7 @@ function resetSessionScopedReviewState(nextSessionNum=null){
   // 集計だけを新セッション用に戻す（前セッションの周回を混ぜない）。
   teamPlanEvidenceAnnounced=false;
   // 前セッションのラップ標本と保留は持ち越さない。
-  relativePaceStore=null; gapHolds=null; rearForecastStore=null;
+  relativePaceStore=null; gapHolds=null;
   if(typeof resetTeamStint==='function') resetTeamStint();
   strategyPlaybookRefreshKey='';
   strategyPlaybookDecisionKeys=new Set();
@@ -9969,18 +9969,15 @@ function observeRelativePace(live){
   const m=relativePaceModule(); if(!m||!live) return;
   const r=m.observe({store:relativePaceStore,live,now:Date.now()});
   relativePaceStore=r.store;
-  if(window.PitwallRearRivalForecast){
-    rearForecastStore=window.PitwallRearRivalForecast.observe({previous:rearForecastStore,live,nowMs:Date.now()});
-  }
 }
 // One proximity prediction per threshold and rival in the current race.
 function maybeAnnounceRearRivalForecast(){
   const model=window.PitwallRearRivalForecast;
   if(!model||selMode!=='race'||!iracingLive||!voiceOn||lastTelemetry?.session_type!=='Race'
       ||lastTelemetry.lifecycle_state!=='RACING'||spontaneousMuted()||currentGapHeld().behind) return;
-  const state=()=>({live:lastTelemetry,store:rearForecastStore?.store,storeScope:rearForecastStore?.scope,
+  const state=()=>({live:lastTelemetry,anchor:lastTelemetry?.pace_anchor,requireAnchor:true,
     nowMs:Date.now(),liveAgeMs:Date.now()-lastTelemetryAt});
-  const initial=model.forecast(state());
+  const initial=model.forecastAnchored(state());
   if(!initial.available) return;
   if(rearForecastRadio.scope!==initial.scope){
     rearForecastRadio={scope:initial.scope,announced:new Set(),pending:new Set(),lastAttempt:new Map()};
@@ -10016,7 +10013,14 @@ function maybeAnnounceRearRivalForecast(){
     prio:SPEAK_PRIO.P3_STRATEGY,kind:'rear_rival_notice',deferredRender:true,
     compose:()=>{ composed=composeLatest(); return composed?.text; },
     precheck:()=>{ const current=composeLatest(); return !!current&&(!composed||(!composed.withinLap||current.withinLap)&&model.deliveryMatches(composed.reaches,current.reaches,'laps')); },
-    onSpoken:()=>{ radio.announced.add(noticeKey); },
+    onSpoken:()=>{
+      radio.announced.add(noticeKey);
+      const proof=composed?.reaches?.[0]?.evidence;
+      if(proof) diagnosticLog('ANCHORED_REAR_FORECAST',JSON.stringify({
+        car:proof.carNumber,threshold:threshold.seconds,laps:proof.samples.map(row=>row.lap),
+        gap_s:proof.samples.map(row=>row.gapS),current_gap_s:proof.currentGapS,pace_gain:proof.gain
+      }));
+    },
     onDelivery:()=>{ radio.pending.delete(noticeKey); }
   });
 }
@@ -10031,12 +10035,12 @@ function handleRearRivalForecast(text){
   const jp=isJapaneseEngineer();
   const carMatch=text.match(/[#＃]\s*([0-9０-９]{1,4})|([0-9０-９]{1,4})\s*(?:号車|番(?!手|目|台|線))/);
   const carNumber=(carMatch?.[1]||carMatch?.[2])?.replace(/[０-９]/g,d=>String(d.charCodeAt(0)-0xff10));
-  const state=()=>({live:lastTelemetry,store:rearForecastStore?.store,storeScope:rearForecastStore?.scope,
+  const state=()=>({live:lastTelemetry,anchor:lastTelemetry?.pace_anchor,requireAnchor:true,
     nowMs:Date.now(),liveAgeMs:Date.now()-lastTelemetryAt,carNumber});
-  const initial=model.forecast(state());
+  const initial=model.forecastAnchored(state());
   if(!initial.available||currentGapHeld().behind){
-    const fallback=jp?'同じ周回を争う後続車の現在の車間が確認できず、予測は出せない。'
-      :'The current gap to the same-lap rival behind is unconfirmed. I cannot give an estimate yet.';
+    const fallback=jp?'後続との車間と直近のラップを照合したけど、今は接近時期を出せない。'
+      :'I cannot confirm a closing trend from the gap and recent laps.';
     addMsg('ai',fallback); pushMsg({role:'assistant',content:fallback});
     speak(fallback,{prio:SPEAK_PRIO.P3_STRATEGY,kind:'rear_rival_forecast'});
     return true;
@@ -10062,12 +10066,16 @@ function handleRearRivalForecast(text){
         const laps=Math.max(0.1,Math.round(item.laps*10)/10);
         return jp?label+'まで約'+laps+'周':label+' in about '+laps+(laps===1?' lap':' laps');
       }
-      if(item.state==='outside_horizon') return jp?label+'は'+model.MAX_FORECAST_LAPS+'周より先の見込み':label+' likely more than '+model.MAX_FORECAST_LAPS+' laps away';
+      if(item.state==='outside_horizon'){
+        const forecast=jp?label+'は'+model.MAX_FORECAST_LAPS+'周より先の見込み':label+' likely more than '+model.MAX_FORECAST_LAPS+' laps away';
+        return item.beyondFinish ? forecast+(jp?'で、今のペースなら残り周回では入らない':' and beyond the remaining laps') : forecast;
+      }
+      if(item.state==='beyond_finish') return jp?label+'には今のペースなら残り周回で入らない':label+' lies beyond the remaining laps';
       return jp?label+'までの時間はまだ出せない':label+' timing is unavailable';
     });
     if(!labels.length) return null;
     const reply=(jp?'後ろ#':'Behind, #')+current.target.car_number+(jp?'。':'. ')+labels.join(jp?'。':'. ')+
-      (jp?'。':'.')+(reaches.some(item=>item.state==='estimate'||item.state==='outside_horizon')
+      (jp?'。':'.')+(reaches.some(item=>item.state==='estimate'||(item.state==='outside_horizon'&&!item.beyondFinish))
         ? (jp?'今のペースが続いた場合の目安。':' Estimate if the current pace holds.'):'');
     return {text:reply,reaches};
   }
