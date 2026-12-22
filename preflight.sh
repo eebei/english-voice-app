@@ -550,6 +550,8 @@ echo "▶ 320 P-2 監視車のピット進入と合流を各1回伝える"
 if out=$(node tests-b320-pit-return.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep -E "❌|FATAL"|head -10; fail=1; fi
 echo "▶ 320 統合（P-2通知とQ-1車番ペース回答を同じ画面で）"
 if out=$(node tests-b320-integration.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep -E "❌|FATAL"|head -10; fail=1; fi
+echo "▶ 322 車番の音声表記（画面は #4、JA音声は4号車、EN音声は car four。先頭ゼロの桁保持・文頭の#も消えない）"
+if out=$(node tests-b322-car-number-speech.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
 echo "▶ 321 耐久の診断文を出さない・給油直後は総不足だけで再入庫を言わない"
 if out=$(node tests-b321-endurance-talk.js 2>&1); then echo "   ✅ $(echo "$out"|tail -1)"; else echo "   ❌ 不合格"; echo "$out"|grep "❌"|head -10; fail=1; fi
 if out=$(cd irsdk-bridge && python3 -m unittest tests_b321_post_stop 2>&1); then echo "   ✅ 給油後の総不足はBOXにしない(Bridge)"; else echo "   ❌ 不合格"; echo "$out"|tail -8; fail=1; fi

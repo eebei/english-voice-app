@@ -740,6 +740,7 @@ h2.sec-title{font-size:clamp(28px,4vw,42px);font-weight:800;line-height:1.1;marg
 <script src="team-plan.js"></script>
 <script src="relative-pace.js"></script>
 <script src="rear-rival-forecast.js"></script>
+<script src="car-number-speech.js"></script>
 <script src="reflex-events.js"></script>
 <script src="conversation-memory-box.js"></script>
 <script src="dispute-detector.js"></script>
@@ -5626,8 +5627,10 @@ async function drainQueue(){
     ttsAudio = null;
     onUtteranceDone();
   };
+  // 322：文頭の「#7」が見出し記法として消える前に、車番を声の表記へ変える。
+  const carSpoken = window.PitwallCarNumberSpeech ? window.PitwallCarNumberSpeech.forSpeech(raw, c.voiceLang) : raw;
   const clean = phonetify(normalizeLunaSpeech(
-    stripMarkdown(stripParens(stripEmoji(raw)))), c.voiceLang);
+    stripMarkdown(stripParens(stripEmoji(carSpoken)))), c.voiceLang);
 
   // 見張り番：完了イベントが来なくても必ず一定時間で次へ進める（キュー永久固まり防止）
   if(speakWatchdog) clearTimeout(speakWatchdog);
