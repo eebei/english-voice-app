@@ -94,7 +94,8 @@
     const ja = lang !== 'en', O = ja ? OPT_JA : OPT_EN, lines = [];
     let verdict = 'not_comparable';
     const predictedLead = rec.worst_case_gap_s === null ? null : rec.worst_case_gap_s < 0;
-    if (rec.rival && rec.rival.no && (actual.rival_side === 'ahead' || actual.rival_side === 'behind')) {
+    // 予想は「相手も入った後の共通地点」での前後。相手がまだ入っていない間は前後を判定しない。
+    if (rec.rival && rec.rival.no && actual.rival_stopped === true && (actual.rival_side === 'ahead' || actual.rival_side === 'behind')) {
       const own = actual.rival_side === 'ahead';
       if (predictedLead === null) verdict = 'not_comparable';
       else verdict = predictedLead === own ? 'as_predicted' : own ? 'better' : 'worse';
@@ -111,14 +112,17 @@
   }
 
   // 質問が「いまの提案の根拠／他の案との比較」を聞いているか。
-  const BASIS_RE = /根拠|理由|なんで|なぜ|何で|どうして|何を見て|どのデータ|どこを見て|why\b|basis|reason|what did you (?:use|base)/i;
-  const COMPARE_RE = /他の案|別の案|ほかの案|待つ(?:と|なら|場合|とどう)|待ったら|燃費セーブ|セーブ(?:で|すれば|したら)|節約(?:で|すれば|したら)|比べ|どっち(?:が|の方が)|代案|other option|alternative|compare|what if we wait|save fuel/i;
-  const PIT_CONTEXT_RE = /ピット|入る|入った|入って|アンダーカット|オーバーカット|その案|提案|さっき|その判断|いまの判断|その(?:コール|指示)|pit|undercut|call|plan|that|why\b/i;
+  const BASIS_RE = /根拠|理由|なんで|なぜ|何で|どうして|何を見て|どのデータ|どこを見て|\bwhy\b|basis|reason|what did you (?:use|base)/i;
+  const COMPARE_RE = /他の案|別の案|ほかの案|待つ(?:と|なら|場合|とどう)|待ったら|燃費セーブ|セーブ(?:で|すれば|したら)|節約(?:で|すれば|したら)|代案|other option|alternative|what if we wait|save fuel/i;
+  // 「なんで遅いの？」のような別の質問を奪わないよう、根拠の質問はピット／提案を指す語がある時だけ。
+  const PIT_CONTEXT_RE = /ピット|入る|入った|入って|アンダーカット|オーバーカット|その案|提案|その判断|いまの判断|さっきの判断|その(?:コール|指示)|\bpit(?:ting)?\b|undercut|overcut|that (?:call|plan|decision)|your (?:call|plan)|the (?:call|plan)/i;
+  const BARE_BASIS_RE = /^(?:その)?(?:根拠|理由)(?:は|って|を教えて)?[？?]?$/;
   function isBasisQuestion(text) {
     const s = String(text || '').trim();
     if (!s) return false;
     if (/ピットロス|給油量|何周|何L|いくら/.test(s) && !BASIS_RE.test(s)) return false;
-    return (BASIS_RE.test(s) || COMPARE_RE.test(s)) && (PIT_CONTEXT_RE.test(s) || s.length <= 10);
+    if (COMPARE_RE.test(s)) return true;
+    return BASIS_RE.test(s) && (PIT_CONTEXT_RE.test(s) || BARE_BASIS_RE.test(s));
   }
   // 燃費セーブ案の目安：完走までの周回(高い側)×燃費に対し、残燃料＋予備でどれだけ足りないか。1周あたりの節約が燃費の10%以内なら「届く見込み」、超えれば「節約だけでは足りない」。
   //   見積りが取れない時は null（燃費セーブには触れない）。

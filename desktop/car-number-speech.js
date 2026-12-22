@@ -19,21 +19,21 @@
     }
     return d.split('').map(c => ONES[Number(c)]).join(' ');
   }
-  const START = '(?<![A-Za-z0-9０-９])';
-  const NUM = '([0-9０-９]{1,4})(?![0-9０-９])';
+  const START = '(?<![A-Za-z0-9０-９#＃])';
+  const NUM = '([0-9０-９]{1,4})(?![0-9０-９])(?![.,．，][0-9０-９])';
   function forSpeech(text, lang) {
     if (text === null || text === undefined || text === '') return text;
     const l = String(lang || '').toLowerCase();
     let s = String(text);
     if (l.startsWith('ja')) {
       return s
-        .replace(new RegExp(START + '[#＃]\\s*' + NUM + '(?!\\s*号車)(?!\\s*号)', 'g'), (_, n) => ascii(n) + '号車')
-        .replace(new RegExp('車番\\s*[#＃]?\\s*' + NUM + '(?!\\s*号)', 'g'), (_, n) => ascii(n) + '号車');
+        .replace(new RegExp(START + '[#＃]' + NUM + '(?:\\s*号車|\\s*号|番(?![号目手台]))?', 'g'), (_, n) => ascii(n) + '号車')
+        .replace(new RegExp('車番\\s*[#＃]?\\s*' + NUM + '(?:\\s*号車|\\s*号)?', 'g'), (_, n) => ascii(n) + '号車');
     }
     if (l.startsWith('en')) {
       return s
         .replace(new RegExp(START + '([Cc])ar\\s*[#＃]?\\s*' + NUM, 'g'), (_, c, n) => c + 'ar ' + englishWords(n))
-        .replace(new RegExp(START + '[#＃]\\s*' + NUM, 'g'), (_, n) => 'car ' + englishWords(n));
+        .replace(new RegExp(START + '[#＃]' + NUM, 'g'), (_, n) => 'car ' + englishWords(n));
     }
     return s;
   }

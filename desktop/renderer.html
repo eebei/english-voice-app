@@ -3282,7 +3282,7 @@ async function sendMsg(inputSource, entry){
       const L=window.PitwallUndercutLedger;
       if(!L||_finishReview||_toolTurn||_afterFinish||selMode!=='race'||!iracingLive||!lastTelemetry||!L.isBasisQuestion(text)) return null;
       const rid=String(lastTelemetry.race_instance_id||''),ses=Number(lastTelemetry.session_num);
-      const rec=[...undercutLedger.records].reverse().find(r=>r.race===rid&&r.session===ses&&(r.status==='proposed'||r.status==='awaiting_actual'));
+      const rec=[...undercutLedger.records].reverse().find(r=>r.race===rid&&r.session===ses&&(r.status==='proposed'||r.status==='awaiting_actual')&&Number.isFinite(r.lap)&&Number(lastTelemetry.lap)-r.lap<=3);
       if(!rec) return null;
       const lang=isJapaneseEngineer()?'ja':'en';
       let cur=null;
@@ -7066,7 +7066,7 @@ function maybeReconcileUndercut(){
     }
   }
   const waited=Number.isFinite(lap)&&Number.isFinite(rec.actual&&rec.actual.done_at_lap)?lap-rec.actual.done_at_lap:0;
-  if(side===null&&waited<2) return;
+  if((side===null||stopped!==true)&&waited<2) return;   // 相手が入った後の前後で答え合わせる。2周待っても入らなければ、給油と周だけ伝える
   const out=L.reconcile(rec,{...rec.actual,rival_side:side,rival_stopped:stopped},isJapaneseEngineer()?'ja':'en');
   rec.status='reconciled';
   if(!out) return;
