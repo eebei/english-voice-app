@@ -742,6 +742,7 @@ h2.sec-title{font-size:clamp(28px,4vw,42px);font-weight:800;line-height:1.1;marg
 <script src="rear-rival-forecast.js"></script>
 <script src="car-number-speech.js"></script>
 <script src="tyre-consult.js"></script>
+<script src="undercut-ledger.js"></script>
 <script src="reflex-events.js"></script>
 <script src="conversation-memory-box.js"></script>
 <script src="dispute-detector.js"></script>
@@ -3275,7 +3276,23 @@ async function sendMsg(inputSource, entry){
     Number(lastTelemetry.session_num),text,isJapaneseEngineer()?'ja':'en');
   // finish後にローカルの経路で処理するのは、保存値の事実確認、受領の返事、記録の削除だけ。
   const _finishLocalOnly=/^(?:了解(?:です)?|わかった|分かった|オーケー|OK|copy|roger|understood)[。.!！\s]*$|(?:記録|記憶|データ|振り返り).{0,12}(?:削除|消して|忘れて)|(?:delete|forget|erase)\b.{0,30}\b(?:record|memory|race|debrief)/i.test(text.trim());
-  const _routedIntent = _finishReview||_toolTurn||(_afterFinish&&!_finishLocalOnly) ? null
+  // 322：直近のアンダーカット提案の根拠・他案との比較・代案への追質問は、記録した値から決定論で答える（作り話にしない）。
+  const _ledgerReply=(()=>{
+    try{
+      const L=window.PitwallUndercutLedger;
+      if(!L||_finishReview||_toolTurn||_afterFinish||selMode!=='race'||!iracingLive||!lastTelemetry||!L.isBasisQuestion(text)) return null;
+      const rid=String(lastTelemetry.race_instance_id||''),ses=Number(lastTelemetry.session_num);
+      const rec=[...undercutLedger.records].reverse().find(r=>r.race===rid&&r.session===ses&&(r.status==='proposed'||r.status==='awaiting_actual'));
+      if(!rec) return null;
+      const lang=isJapaneseEngineer()?'ja':'en';
+      let cur=null;
+      const pk=pitCompareState.packet;
+      if(pk&&pk.undercut_forecast&&undercutAnswerCurrent(pk)) cur=L.makeRecord(pk.undercut_forecast,null,Date.now());
+      return L.basisReply(rec,cur,lang,{fuelSave:rec.fuel_save||null});
+    }catch(e){diagnosticLog('UNDERCUT_LEDGER_ERROR',String(e&&e.message||e));return null;}
+  })();
+  const _routedIntent = _ledgerReply ? {handled:true,intent:'undercut_basis',source:'local_authority',reply:_ledgerReply,confidence:'confirmed'}
+    : _finishReview||_toolTurn||(_afterFinish&&!_finishLocalOnly) ? null
     : (selMode==='race' && iracingLive && lastTelemetry
     && localRouterAvailable && !(typeof effectiveRaceFormat==='function' && effectiveRaceFormat(lastTelemetry)?.corrected && !window.PitwallPitStrategyCompare.isRetrospectivePitQuestion(text) && /ピット|給油|燃料|残り.*周|あと.*周/.test(text)))
     ? window.PitwallLocalIntentRouter.route({
@@ -6960,6 +6977,8 @@ function gridScopeKey(){return lastTelemetry?[lastTelemetry.race_instance_id,las
 let lastLocalMemo=null;   // 318：直前のローカル回答の話題と「取れていない」だったか（追質問用）
 const undercutTracker=PitwallUndercutForecast.createTracker();
 const undercutState={lastEventAt:0,proposalKey:null,proposalLapKey:'',proposals:[],skips:{}};
+// 322：提案の記録（取得値→比較→推奨→実績）。根拠の追質問と、ピット後の答え合わせに使う。
+const undercutLedger={records:[],lastSec:null};
 // Driverの停止依頼（Owner 2026-11-17：「黙っとけよ。もうピットないんだよ」「もうそれ喋らなくていいからさ」の後もU2提案が出続けた）。
 //   戦略の自発コール（アンダーカット提案・給油ウィンドウの見込み・給油後の確認）だけを止める。Driverが依頼した通知・質問への返答・安全(P0/P1)・反射は止めない。
 //   解除：別race/session、またはDriverが再開を頼んだ時。
@@ -7028,11 +7047,40 @@ function maybeAnnounceRivalStopped(){
     }
   }
 }
+// 322：ピット後の答え合わせ。復帰して相手が見えたら一度だけ、予想と実際（入った周・給油量・相手の前後）を短く伝える。
+//   前後だけを言う（秒差は周内位置換算が画面と一致するか未確認なので言わない）。2周たっても相手が見えなければ、給油と周だけ伝える。
+function maybeReconcileUndercut(){
+  const L=window.PitwallUndercutLedger;
+  if(!L||spontaneousMuted()||selMode!=='race'||!iracingLive||!lastTelemetry||lastTelemetry.on_pit_road===true) return;
+  const rec=undercutLedger.records.find(r=>r.status==='awaiting_actual');
+  if(!rec) return;
+  const lap=Number(lastTelemetry.lap);
+  const snap=currentFieldSnapshot({race_instance_id:lastTelemetry.race_instance_id,session_num:lastTelemetry.session_num,max_age_s:8,now_s:Date.now()/1000});
+  let side=null,stopped=null;
+  if(snap&&rec.rival&&Number.isInteger(rec.rival.car_idx)){
+    const own=snap.cars.find(c=>c.i===snap.player_car_idx),car=snap.cars.find(c=>c.i===rec.rival.car_idx);
+    const st=undercutTracker.cars.get(rec.rival.car_idx);
+    if(own&&car&&own.st==='ok'&&car.st==='ok'&&car.pit!==1&&Number.isFinite(own.l)&&Number.isFinite(own.d)&&Number.isFinite(car.l)&&Number.isFinite(car.d)){
+      side=(own.l+own.d)>(car.l+car.d)?'ahead':'behind';
+      stopped=st?(st.stops>(rec.rival.stops_done||0)):null;
+    }
+  }
+  const waited=Number.isFinite(lap)&&Number.isFinite(rec.actual&&rec.actual.done_at_lap)?lap-rec.actual.done_at_lap:0;
+  if(side===null&&waited<2) return;
+  const out=L.reconcile(rec,{...rec.actual,rival_side:side,rival_stopped:stopped},isJapaneseEngineer()?'ja':'en');
+  rec.status='reconciled';
+  if(!out) return;
+  rec.reconciled=out;
+  addMsg('ai',out.text);pushMsg({role:'assistant',content:out.text});
+  speak(out.text,{prio:SPEAK_PRIO.P3_STRATEGY,kind:'pit_undercut_reconcile',dedupeKey:'pit_undercut_reconcile|'+rec.id,precheck:()=>!spontaneousMuted()&&!!lastTelemetry&&lastTelemetry.on_pit_road!==true});
+  diagnosticLog('UNDERCUT_LEDGER',JSON.stringify({event:'reconciled',id:rec.id,verdict:out.verdict,rival_side:side}));
+}
 function undercutSkip(reason){undercutState.skips[reason]=(undercutState.skips[reason]||0)+1;return null;}
 function onFieldSnapshotAccepted(msg){
   try{carLookup.update(msg);}catch(e){diagnosticLog('CAR_LOOKUP_ERROR',String(e&&e.message||e));}
   undercutTracker.update(msg);
   try{maybeAnnounceRivalStopped();}catch(e){diagnosticLog('PIT_RIVAL_UPDATE_ERROR',String(e&&e.message||e));}
+  try{maybeReconcileUndercut();}catch(e){diagnosticLog('UNDERCUT_LEDGER_ERROR',String(e&&e.message||e));}
   // 相手のピットIN/OUT・ピット状態の変化は、Lapの途中でも再計算する（2秒に1回まで）。毎標本は計算しない。
   if(Array.isArray(msg.events)&&msg.events.some(e=>e==='pit_in'||e==='pit_out'||e==='pit')&&lastTelemetry&&Date.now()-undercutState.lastEventAt>2000&&pitCompareState.packet){
     undercutState.lastEventAt=Date.now();
@@ -7077,6 +7125,7 @@ function undercutAnswerCurrent(packet){
 // 走行中のLUNA提案（能動）：変化があった時だけ、1Lapに1回まで。決定論の文面でLLMを呼ばない。Final Lap／チェッカー／デブリーフ中は出さない。
 function maybeProposeUndercut(packet,reason){
   const U=window.PitwallUndercutForecast;
+  if(packet&&packet.undercut_forecast) undercutLedger.lastSec=packet.undercut_forecast;
   if(!U||!packet||!packet.undercut_forecast||reason==='driver_opinion'||String(reason||'').startsWith('driver_opinion')) return;
   { const why=postServiceRepitSuppressed(lastTelemetry,'undercut_proposal');   // ★B314 #2：給油後の「もう一度ピット」は、節約で届かないと再計算が裏付ける時だけ
     if(why){diagnosticLog('REPIT_SUPPRESSED','kind=undercut_proposal reason='+why);return;} }
@@ -7090,7 +7139,21 @@ function maybeProposeUndercut(packet,reason){
   diagnosticLog('UNDERCUT_PROPOSAL',JSON.stringify({calc_id:sec.calc_id,reason,spoken:!!(pr&&pr.text),why:pr&&pr.reason||'none',diag:pr&&pr.diag||null}));
   if(!pr||!pr.text){if(pr) undercutState.proposalKey=pr.key;return;}
   undercutState.proposalKey=pr.key;undercutState.proposalLapKey=lapKey;
-  const text=pr.text;
+  let text=pr.text;
+  try{
+    const L=window.PitwallUndercutLedger;
+    if(L){
+      const rec=L.makeRecord(sec,pr,Date.now());
+      if(rec){
+        const prev=[...undercutLedger.records].reverse().find(r=>r.status==='proposed'&&r.race===rec.race&&r.session===rec.session);
+        const why=prev?L.changeReason(prev,rec):null;
+        if(why){text=L.changePrefix(why,isJapaneseEngineer()?'ja':'en')+text;prev.status='superseded';rec.supersedes=prev.id;diagnosticLog('UNDERCUT_LEDGER',JSON.stringify({event:'changed',reason:why,from:prev.option_id+'@'+prev.pit_lap,to:rec.option_id+'@'+rec.pit_lap}));}
+        rec.fuel_save=L.fuelSaveNeed(sec);
+        undercutLedger.records.push(rec);if(undercutLedger.records.length>20) undercutLedger.records.shift();
+        diagnosticLog('UNDERCUT_LEDGER',JSON.stringify({event:'recorded',id:rec.id,option:rec.option_id,pit_lap:rec.pit_lap,worst_gap_s:rec.worst_case_gap_s}));
+      }
+    }
+  }catch(e){diagnosticLog('UNDERCUT_LEDGER_ERROR',String(e&&e.message||e));}
   undercutState.proposals.push({lap:Number(lastTelemetry.lap),calc_id:sec.calc_id,text,refs:(pr.refs||[]).map(r=>({...r}))});
   if(undercutState.proposals.length>50) undercutState.proposals.shift();
   addMsg('ai',text);pushMsg({role:'assistant',content:text});
@@ -11961,7 +12024,7 @@ function changeRaceFormat(format){
   pendingOperationalFollowUp=null;
   strategyProjection.api.invalidatePendingProposal(strategyProjection.state(),{reason:'race_format_changed'});
   fuelForecast.prev=null;fuelForecast.inflight=null;fuelForecast.lastEvalLap=null;
-  undercutState.proposals.length=0;undercutState.proposalKey=null;undercutState.proposalLapKey='';
+  undercutState.proposals.length=0;undercutState.proposalKey=null;undercutState.proposalLapKey='';undercutLedger.records.length=0;undercutLedger.lastSec=null;
   pitCompareState.packet=null;pitCompareState.lapKey='';pitCompareState.opinions=[];
   updatePitStrategyCompare(lastTelemetry,'race_format_changed');
 }
@@ -11986,7 +12049,7 @@ function syncRaceScopedState(live){
   Object.assign(ownPitObserver,{prev:'unknown',completions:0,passes:0,lastCompletedAt:0,lastCompletedLap:null,enteredAt:0,entryFuel:null,onSamples:0});
   postPitFuel.pendingFor=0;postPitFuel.announcedFor=0;
   fuelForecast.prev=null;fuelForecast.inflight=null;fuelForecast.lastEvalLap=null;
-  undercutState.proposals.length=0;undercutState.proposalKey=null;undercutState.proposalLapKey='';
+  undercutState.proposals.length=0;undercutState.proposalKey=null;undercutState.proposalLapKey='';undercutLedger.records.length=0;undercutLedger.lastSec=null;
   diagnosticLog('RACE_SCOPED_RESET','race changed → refuels_done=0, rule override and margin cleared');
 }
 // Driverの発話：給油回数の確認／訂正、燃料余裕の変更。決定論の返答を1回返してそのターンを閉じる（LLMへ回さない）。
@@ -12133,7 +12196,7 @@ function observeOwnPitCompletion(live){
   if(!live||typeof live.on_pit_road!=='boolean') return false;
   const now=live.on_pit_road===true?'on':'off',prev=ownPitObserver.prev,fuel=Number.isFinite(Number(live.fuel))?Number(live.fuel):null;
   if(now==='on'){
-    if(prev!=='on'){ownPitObserver.enteredAt=Date.now();ownPitObserver.entryFuel=fuel;ownPitObserver.onSamples=0;}   // 入庫時の残量（給油前）を控える
+    if(prev!=='on'){ownPitObserver.enteredAt=Date.now();ownPitObserver.entryFuel=fuel;ownPitObserver.entryLap=Number(live.lap)||null;ownPitObserver.onSamples=0;}   // 入庫時の残量（給油前）を控える
     ownPitObserver.onSamples+=1;
   }
   ownPitObserver.prev=now;
@@ -12161,6 +12224,10 @@ function onOwnPitCompleted(live,gained){
   undercutState.proposalKey=null;undercutState.proposalLapKey='pit_completed|'+ownPitObserver.completions;
   pitCompareState.packet=null;pitCompareState.lapKey='';
   postPitFuel.pendingFor=ownPitObserver.completions;postPitFuel.added_l=gained;postPitFuel.provisional=null;
+  try{   // 322：直近の提案を「実績待ち」にする（相手の前後は、復帰して全車snapshotが取れてから）
+    const rec=[...undercutLedger.records].reverse().find(r=>r.status==='proposed'&&r.race===String(live.race_instance_id||'')&&r.session===Number(live.session_num));
+    if(rec){rec.status='awaiting_actual';rec.actual={pit_lap:ownPitObserver.entryLap||Number(live.lap)||null,add_l:Number.isFinite(gained)?gained:null,done_at_lap:Number(live.lap)||null};}
+  }catch(e){diagnosticLog('UNDERCUT_LEDGER_ERROR',String(e&&e.message||e));}
   fuelForecast.prev=null;fuelForecast.inflight=null;   // 旧い見込みは音声まで失効（給油後は実残量からの再計算だけ）
 }
 // 給油後：実際の残量からチェッカーまでを計算し直し、新しい結論がある時だけ一文で伝える（同じ内容は繰り返さない）。
