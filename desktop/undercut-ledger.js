@@ -113,9 +113,10 @@
 
   // 質問が「いまの提案の根拠／他の案との比較」を聞いているか。
   const BASIS_RE = /根拠|理由|なんで|なぜ|何で|どうして|何を見て|どのデータ|どこを見て|\bwhy\b|basis|reason|what did you (?:use|base)/i;
-  const COMPARE_RE = /他の案|別の案|ほかの案|待つ(?:と|なら|場合|とどう)|待ったら|燃費セーブ|セーブ(?:で|すれば|したら)|節約(?:で|すれば|したら)|代案|other option|alternative|what if we wait|save fuel/i;
-  // 「なんで遅いの？」のような別の質問を奪わないよう、根拠の質問はピット／提案を指す語がある時だけ。
-  const PIT_CONTEXT_RE = /ピット|入る|入った|入って|アンダーカット|オーバーカット|その案|提案|その判断|いまの判断|さっきの判断|その(?:コール|指示)|\bpit(?:ting)?\b|undercut|overcut|that (?:call|plan|decision)|your (?:call|plan)|the (?:call|plan)/i;
+  // 他案の比較：案・提案を指す語か、「待つとどうなる」だけ。燃費・タイヤ・ピット作業一般の質問は拾わない。
+  const COMPARE_RE = /他の案|別の案|ほかの案|代案|セーブ案|節約案|待つ(?:と|なら|場合)(?:どう|どれ|何秒)|待ったら(?:どう|どれ)|other option|alternative|what if we wait|compare (?:the )?(?:options|plans)/i;
+  // 根拠の質問は「いまの提案・判断・入る周」を指す語がある時だけ（「ピットリミッターはなんで必要？」「さっきのピット作業はなんで遅かった？」は別の質問）。
+  const PIT_CONTEXT_RE = /その案|提案|(?:その|いまの|さっきの|今の)判断|その(?:コール|指示)|アンダーカット|オーバーカット|入る(?:の|べき|理由|根拠|周)|今入る|次(?:の周)?に入る|\bwhy (?:are we |do we |should we |pit|box)|that (?:call|plan|decision)|your (?:call|plan|decision)|the (?:call|plan|undercut)|undercut|overcut/i;
   const BARE_BASIS_RE = /^(?:その)?(?:根拠|理由)(?:は|って|を教えて)?[？?]?$/;
   function isBasisQuestion(text) {
     const s = String(text || '').trim();

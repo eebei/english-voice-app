@@ -23,7 +23,7 @@ const rc = L.reconcile(rec, { pit_lap: 9, add_l: 10, rival_side: 'ahead', rival_
 ck('L5 答え合わせ：想定どおり(自車が前)なら as_predicted、周と給油量を並べる', rc.verdict === 'as_predicted' && /自車が前/.test(rc.text) && /予定10\.2L.*実際10L|予定10\.2Lに対して実際10L/.test(rc.text) && /予定の9周目どおり/.test(rc.text), rc);
 ck('L6 想定と逆なら worse、前後が取れない時は前後に触れない', L.reconcile(rec, { pit_lap: 9, rival_side: 'behind', rival_stopped: true }, 'ja').verdict === 'worse' && !/自車が前|自車が後ろ/.test(L.reconcile(rec, { pit_lap: 10, add_l: 9 }, 'ja').text));
 ck('L7 質問判定：根拠・他案は拾い、ラップタイム・ピットロス値の質問は拾わない', ['根拠は？', 'なんでその判断？', '他の案は？', '待つとどうなる？'].every(x => L.isBasisQuestion(x)) && !['今のラップタイムは？', 'ピットロスはいくら？', '後ろは誰？'].some(x => L.isBasisQuestion(x)));
-ck('L9 別の質問を奪わない：「なんで遅いの？」「Why am I slow in sector two?」は根拠質問にしない。ピット文脈つきと「根拠は？」は拾う', !L.isBasisQuestion('なんで遅いの？') && !L.isBasisQuestion('Why am I slow in sector two?') && L.isBasisQuestion('なんでピットに入るの？') && L.isBasisQuestion('根拠は？') && L.isBasisQuestion('Why pit now?'));
+ck('L9 別の質問を奪わない：「なんで遅いの？」「Why am I slow in sector two?」は根拠質問にしない。ピット文脈つきと「根拠は？」は拾う', !L.isBasisQuestion('なんで遅いの？') && !L.isBasisQuestion('Why am I slow in sector two?') && L.isBasisQuestion('なんでピットに入るの？') && L.isBasisQuestion('根拠は？') && L.isBasisQuestion('Why pit now?') && !['燃費セーブで走るコツは？', '節約すればタイヤももつ？', 'ピットリミッターはなんで必要？', 'さっきのピット作業はなんで遅かったの？'].some(x => L.isBasisQuestion(x)) && L.isBasisQuestion('燃費セーブ案は？'));
 ck('L10 相手がまだ入っていない時は前後を判定しない(worse と言わない)', (() => { const r = L.reconcile(rec, { pit_lap: 9, add_l: 10, rival_side: 'behind', rival_stopped: false }, 'ja'); return r.verdict === 'not_comparable' && !/自車が(前|後ろ)/.test(r.text); })());
 const fs = L.fuelSaveNeed(secW);
 ck('L8 燃費セーブの目安：値が取れる時だけ返す（available と1周あたり節約量）', fs && typeof fs.available === 'boolean' && fs.save_per_lap_l >= 0, fs);
