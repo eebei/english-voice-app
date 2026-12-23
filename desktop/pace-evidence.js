@@ -40,16 +40,17 @@
     if (nowMs-samples[2].at > (lapPeriod+4)*1000) return unavailable('stale_anchor_lap');
     const gains = samples.map(row => direction === 'behind' ? row.ownLapS-row.rivalLapS : row.rivalLapS-row.ownLapS);
     const gain = median(gains);
+    const conservativeGain = median(gains.map((gain, i) => gain-(samples[i].rivalLapUncertaintyS ?? 0)));
     const first = samples[0].gapS;
     const prior = samples[1].gapS;
     const latest = samples[2].gapS;
     const shrink = first-latest;
-    if (gain < 0.5 || shrink < 1 || latest >= prior || current.widening === true || current.gapS-latest > 0.5) {
+    if (conservativeGain < 0.5 || shrink < 1 || latest >= prior || current.widening === true || current.gapS-latest > 0.5) {
       return { ...unavailable('pace_and_gap_do_not_confirm_closing'), gain, shrink, latest, currentGapS:current.gapS };
     }
-    const closingPerLap = Math.min(gain, shrink/2);
+    const closingPerLap = Math.min(conservativeGain, shrink/2);
     const evidence = { scope:current.scope, carIdx:current.carIdx, carNumber:current.carNumber,
-      gapSource:current.gapSource, currentGapS:current.gapS, observedAt:current.at, samples, gain, shrink, closingPerLap };
+      gapSource:current.gapSource, currentGapS:current.gapS, observedAt:current.at, samples, gain, conservativeGain, shrink, closingPerLap };
     const laps = (current.gapS-reach)/closingPerLap;
     const beyondFinish = positive(remainingLaps) && laps > remainingLaps;
     if (laps > 5) return { available:true, state:'outside_horizon', reach, beyondFinish, evidence };

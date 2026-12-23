@@ -38,7 +38,7 @@ def sampled(own_time, rival_time, offset, *, pit_lap=None, new_number_lap=None,
 def test():
     closing = sampled(107, 106.3, 10)['rows']
     assert [row['lap'] for row in closing] == [2, 3, 4], closing
-    assert all(row['ownLapS'] == 107 and row['rivalLapS'] == 106.3 for row in closing)
+    assert all(row['ownLapS'] == 107 and abs(row['rivalLapS'] - 106.3) < .001 for row in closing)
     assert closing[0]['gapS'] - closing[-1]['gapS'] > 1.3
     assert all(abs((row['atSessionS'] / 107) % 1 - .5) < .001 for row in closing)
     expanding = sampled(107, 108.1, 6)
@@ -59,12 +59,12 @@ def test():
         assert [row['lap'] for row in small]==[2,3,4], (timer_delay,small)
         assert [round(row['rivalLapS'],2) for row in small]==[106.47,106.13,106.47], small
         repeated = sampled(107,106.3,10,timer_delay=timer_delay)['rows']
-        assert [row['rivalLapS'] for row in repeated]==[106.3]*3, repeated
+        assert [round(row['rivalLapS'],3) for row in repeated]==[106.3]*3, repeated
     for period, offset, gain in [(25,9,.5),(30,12,.6),(60,25,.6)]:
         rows = sampled(period,period-gain,offset,timer_delay=10)['rows']
         assert len(rows)==3 and rows[2]['lap']==rows[0]['lap']+2, rows
         assert all(abs((row['atSessionS']/period) % 1 - .5)<.005 for row in rows), rows
-        assert all(row['rivalLapS']==period-gain for row in rows), rows
+        assert all(abs(row['rivalLapS']-(period-gain)) < .001 for row in rows), rows
     print('✅ poll anchor: crossing tolerance, completed laps, closing/opening, pit and reused CarIdx')
 
 

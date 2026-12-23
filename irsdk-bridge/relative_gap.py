@@ -85,27 +85,34 @@ def observe_lap_anchor(prior, *, scope, now_s, own_pct, own_lap, own_record, own
         pending = old['pending'] if continuous_track else None
         completed = old['completed'] if continuous_track else None
         start_s = old['start_s'] if continuous_track else None
+        start_bracket = old['start_bracket'] if continuous_track else None
         if line:
             step = 1+pct-old['pct']
             crossed_at = now_s-(now_s-prior['time'])*pct/step if step > 0 else now_s
-            pending = {'crossed_at': crossed_at, 'period': crossed_at-start_s if start_s is not None else None,
+            period = crossed_at-start_s if start_s is not None else None
+            error = max(period-(prior['time']-start_bracket[1]),
+                        now_s-start_bracket[0]-period) if start_bracket else None
+            pending = {'crossed_at': crossed_at, 'period': period, 'error': error,
                        'lap': None, 'before_line_timer': old['lap_timer']}
             start_s = crossed_at
-        if pending and now_s-pending['crossed_at'] > LAP_TIMER_EXPIRY_S:
-            pending = None
+            start_bracket = (prior['time'], now_s)
         if pending and counter and pending['lap'] is None and abs(counter[1]-pending['crossed_at']) <= 1.5:
             pending = {**pending, 'lap': counter[0]}
             counter = None
         lap_s = car['last_lap_s']
-        # A near-identical previous lap also fits the measured crossing period.
-        # Wait for the independent timer to settle even when it appears valid
-        # immediately. If it still equals the pre-line value, require a tighter
-        # match to the interpolated crossing interval before accepting it.
-        if (pending and pending['lap'] == lap and pending['period'] is not None
-                and now_s-pending['crossed_at'] >= LAP_TIMER_SETTLE_S
-                and _num(lap_s) and abs(lap_s-pending['period']) <= (
-                    .08 if lap_s == pending['before_line_timer'] else .45)):
-            completed = (lap, lap_s)
+        if pending and pending['lap'] == lap and pending['period'] is not None:
+            elapsed = now_s-pending['crossed_at']
+            if (elapsed >= LAP_TIMER_SETTLE_S and _num(lap_s)
+                    and lap_s != pending['before_line_timer'] and abs(lap_s-pending['period']) <= .45):
+                completed = (lap, lap_s, 0)
+                pending = None
+            elif (elapsed >= LAP_TIMER_EXPIRY_S and _num(lap_s) and
+                    abs(lap_s-pending['period']) <= .08):
+                # Equal readings carry no lap ID. Use the ID-bound crossing
+                # interval and carry its uncertainty into the pace decision.
+                completed = (lap, pending['period'], max(.08, pending['error']))
+                pending = None
+        if pending and now_s-pending['crossed_at'] > LAP_TIMER_EXPIRY_S:
             pending = None
         rows = old['rows'] if same and old['direction'] == direction and on_track else []
         signed = car['rel_gap_s']
@@ -131,7 +138,7 @@ def observe_lap_anchor(prior, *, scope, now_s, own_pct, own_lap, own_record, own
             else:
                 anchor = {**anchor, 'ownLapS': own_record['time']}
         if anchor and 'ownLapS' in anchor and completed and completed[0] == anchor['lap']:
-            rows = (rows + [{**anchor, 'rivalLapS': completed[1]}])[-3:]
+            rows = (rows + [{**anchor, 'rivalLapS': completed[1], 'rivalLapUncertaintyS': completed[2]}])[-3:]
             anchor = None
         widening_since = None
         if rows and same_contest and on_track and gap is not None and gap-rows[-1]['gapS'] > .15:
@@ -142,7 +149,7 @@ def observe_lap_anchor(prior, *, scope, now_s, own_pct, own_lap, own_record, own
             'widening_since': widening_since,
             'widening': widening_since is not None and now_s-widening_since >= 3,
             'carNumber': number, 'direction': direction, 'rows': rows, 'lap': lap, 'pct': pct,
-            'on_track': on_track, 'completed': completed, 'start_s': start_s, 'lap_timer': lap_s,
+            'on_track': on_track, 'completed': completed, 'start_s': start_s, 'lap_timer': lap_s, 'start_bracket': start_bracket,
             'counter': counter, 'pending': pending, 'anchor': anchor,
         }
     return {'scope': scope, 'time': now_s, 'pct': own_pct, 'lap': own_lap, 'cars': cars}
