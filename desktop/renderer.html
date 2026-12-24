@@ -4289,7 +4289,7 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
   const profile = hydrateLegacyStrategyObjective()||loadProfile()||{};
   const _isJP_pre = (sel==='Kanbe'||sel==='Oishi'||sel==='HajimeJP'||sel==='LunaJP');
   // ★契約ノートを1階記憶と一緒にLLMへ（未契約=最小限モード宣言 / 契約済=守るべき約束を明示）
-  const _memoryTurnAtRequest = activeMemoryBrainTurn;
+  const _memoryTurnAtRequest = typeof activeMemoryBrainTurn!=='undefined' ? activeMemoryBrainTurn : null;
   const _memoryPromptAtRequest = currentMemoryBrainPrompt();
   const profileNote = buildProfileNote(profile) + buildCarTrackMemory() + buildPracticeProfileNote() + buildFuelAuthorityNote(_isJP_pre)
     + buildWeekendAuthorityNote(_isJP_pre) + buildCurrentSessionFactNote(_isJP_pre) + buildSessionEvidenceNote()

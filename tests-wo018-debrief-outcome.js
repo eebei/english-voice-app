@@ -131,6 +131,7 @@ function makeWorld(root, cut) {
     const st = call && call.match(/const profileNote = [\s\S]*?;\n/);
     if (st) fns.push('function __requestMemory(question){ prepareMemoryBrain(question);\n'
       + "const profile=null,memoryStatus='';const _isJP_pre=(sel==='Kanbe'||sel==='Oishi'||sel==='HajimeJP'||sel==='LunaJP');\n"
+      + 'const _memoryPromptAtRequest=currentMemoryBrainPrompt();\n'
       + st[0] + 'return profileNote; }');
   }
   // 着手前treeのsession_summary listenerはWS onmessage内のinline block。その実原文を関数として載せる。

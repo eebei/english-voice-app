@@ -120,7 +120,9 @@ function makeContext(chunks, options = {}) {
     buildSessionEvidenceNote: () => '', buildContractNote: () => '',
     buildActiveRaceFactsNote: () => '', buildMemoryStatusNote: () => '',
     currentMemoryBrainPrompt: () => options.brainPrompt || '',
-    completeMemoryBrainTurn: reply => { brainCompleted.push(reply); return options.brainRecord || null; },
+    // 322.5：検索で根拠が取れた回だけ復路へ保存する。promptを渡す場面はその回を表す。
+    activeMemoryBrainTurn: options.brainPrompt ? { result: { available: true } } : null,
+    completeMemoryBrainTurn: (_turn, reply) => { brainCompleted.push(reply); return options.brainRecord || null; },
     buildRaceHistoryContext: () => '', buildNamedRivalNote: () => '',
     hasTelemetryOwnedVehicleClaim: () => false,
     normalizeLunaSpeech: (t) => t,
