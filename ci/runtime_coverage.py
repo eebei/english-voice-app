@@ -215,7 +215,7 @@ def bridge_trace_selfcheck(repo):
 # ── WO021: build identity and retired entry points ───────────────────────────
 
 # The exact pattern the Desktop/Store workflows use to derive buildNum from bridge.py.
-BUILD_VERSION_RE = r'BUILD_VERSION\s*=\s*"Build\s+(\d+)'
+BUILD_VERSION_RE = r'BUILD_VERSION\s*=\s*"Build\s+(\d+(?:\.\d+)?)(?=\s|")'
 BUILD_INFO = 'desktop/build-info.json'
 BUILD_READER = 'desktop/build-identity.js'
 # Retired runtime entries: must stay absent and must not be launched from any build/start surface.
@@ -241,7 +241,7 @@ def workflow_build_info_writer(text, marker):
     Otherwise the list of problems ([] = ok). A workflow that packages (`npm run dist*`) must have
     exactly one build-info writer step BEFORE packaging, and inside that step the written buildNum
     must be the value derived from bridge.py by BUILD_VERSION_RE (PowerShell dataflow:
-    Get-Content bridge.py -> [regex]::Match -> [int] Groups[1] -> buildNum), with a build-specific
+    Get-Content bridge.py -> [regex]::Match -> Groups[1] text -> buildNum), with a build-specific
     (expression, not the unbuilt marker) buildTag."""
     pack = PACKAGING.search(text)
     n_writes = text.count(WRITE_BUILD_INFO)
@@ -260,7 +260,7 @@ def workflow_build_info_writer(text, marker):
         step = text[lo:hi]
         src = re.search(r'\$(\w+)\s*=\s*Get-Content\b[^\n]*\birsdk-bridge/bridge\.py\b', step)
         mat = src and re.search(r'\$(\w+)\s*=\s*\[regex\]::Match\(\$%s,\s*\'%s\'\)' % (src.group(1), re.escape(BUILD_VERSION_RE)), step)
-        num = mat and re.search(r'\$(\w+)\s*=\s*\[int\]\$%s\.Groups\[1\]\.Value' % mat.group(1), step)
+        num = mat and re.search(r'\$(\w+)\s*=\s*\$%s\.Groups\[1\]\.Value' % mat.group(1), step)
         line = step[step.find(WRITE_BUILD_INFO):].split('\n', 1)[0]
         if not num or not re.search(r'buildNum`":\s*\$%s(?!\w)' % num.group(1), line):
             wrong.append('build_num_not_from_bridge_version')
@@ -275,7 +275,7 @@ def build_identity(repo):
     every workflow that writes build-info.json follows the same number source and marker."""
     errors = []
     m = re.search(BUILD_VERSION_RE, _read(repo, BRIDGE_ENTRY) or '')
-    product = int(m.group(1)) if m else None
+    product = json.loads(m.group(1)) if m else None
     if product is None:
         errors.append('bridge_build_version_not_found')
     reader = _read(repo, BUILD_READER) or ''

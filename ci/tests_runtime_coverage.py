@@ -298,7 +298,7 @@ ident_cases = [
      '`"buildTag`": `"${{ steps.date.outputs.DATE }}`"', '`"buildTag`": `"dev`"'),
      ['workflow_identity:build-desktop.yml']),
     ('store workflow buildNum from run_number, not bridge.py', lambda o: edit(wf(o, 'build-store-msix.yml'),
-     "$buildMatch = [regex]::Match($bridgeSource, 'BUILD_VERSION\\s*=\\s*\"Build\\s+(\\d+)')", "$buildMatch = $null"),
+     "$buildMatch = [regex]::Match($bridgeSource, 'BUILD_VERSION\\s*=\\s*\"Build\\s+(\\d+(?:\\.\\d+)?)(?=\\s|\")')", "$buildMatch = $null"),
      ['workflow_identity:build-store-msix.yml']),
     # parent interim P1: regex/derivation still present but the WRITTEN buildNum is a literal
     ('desktop writes literal 257 while still deriving $productBuild', lambda o: edit(wf(o, 'build-desktop.yml'),

@@ -48,6 +48,11 @@ with tempfile.TemporaryDirectory(prefix='gate5-test-') as tmp:
     for key,p in [('installer',installer),('app_asar',res/'app.asar'),('bridge',res/'OMORAY-PITWALL-Bridge.exe')]:
         manifest[key]={'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()}
     gate.verify_manifest(manifest,installer,res,'a'*40,303);check('measured manifest normal',True)
+    gate.verify_manifest({**manifest, 'product_build':322.5},installer,res,'a'*40,'322.5')
+    check('measured manifest preserves fractional product build',True)
+    rejected('manifest truncated fractional product build',
+             lambda:gate.verify_manifest({**manifest, 'product_build':322},installer,res,'a'*40,'322.5'))
+
     for key in ['installer','app_asar','bridge']:
         for field,val in [('bytes',1),('sha256','0'*64)]:
             m=copy.deepcopy(manifest);m[key][field]=val

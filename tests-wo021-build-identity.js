@@ -66,5 +66,31 @@ check('renderer loads build-identity.js and uses it for usage + label',
   html.includes('<script src="build-identity.js"></script>') && /const bi = PitwallBuildIdentity\.describe\(info\);\n  usageBuild = bi\.usage_build;/.test(html)
   && html.includes("if(gb) gb.textContent = bi.label;") && html.includes('el.textContent = bi.label;'));
 
-console.log(`\nWO021 build identity: ${pass}/${pass + fail}`);
-if (fail) process.exit(1);
+async function checkUpdate(localNum, localTag, remoteNum, remoteTag) {
+  const main = fs.readFileSync(path.join(__dirname, 'desktop/main.js'), 'utf8');
+  const updater = main.slice(main.indexOf('async function checkForUpdate('), main.indexOf('app.whenReady().then('));
+  let note = '';
+  const context = {
+    fs: { existsSync: () => true, readFileSync: () => JSON.stringify({ buildNum: localNum, buildTag: localTag }) },
+    path, __dirname, log: () => {}, dismissUpdateCheckShield: async () => {},
+    IS_WINDOWS_STORE: false, RELEASE_API_URL: 'fixture', LATEST_EXE_URL: 'fixture.exe',
+    fetchJson: async () => ({ name: 'OMORAY PITWALL Desktop — Build ' + remoteNum,
+      assets: [{ name: 'OMORAY-PITWALL-Setup-' + remoteTag + '.exe' }] }),
+    win: { isDestroyed: () => false, webContents: { executeJavaScript: async text => { note = text; } } },
+  };
+  await vm.runInNewContext(updater + '\ncheckForUpdate()', context);
+  return note;
+}
+
+(async () => {
+  const tag322 = '20261218-1000';
+  const tagHotfix = '20261218-1100';
+  const tag323 = '20261218-1200';
+  const hotfix = B.describe({ buildNum: 322.5, buildTag: tagHotfix });
+  check('322.5 is preserved in packaged identity', hotfix.label === 'Build 322.5' && hotfix.usage_build === '322.5', hotfix);
+  check('322 to 322.5 notification', (await checkUpdate(322, tag322, 322.5, tagHotfix)).includes('Current: Build 322   →   Latest: Build 322.5'));
+  check('322.5 to 323 notification', (await checkUpdate(322.5, tagHotfix, 323, tag323)).includes('Current: Build 322.5   →   Latest: Build 323'));
+  check('same artifact does not trigger notification', !(await checkUpdate(322.5, tagHotfix, 322.5, tagHotfix)));
+  console.log(`\nWO021 build identity: ${pass}/${pass + fail}`);
+  if (fail) process.exit(1);
+})().catch(error => { console.error(error); process.exit(1); });

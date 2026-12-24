@@ -1964,9 +1964,9 @@ def c_i01_build_identity(R):
     source — never another Build number and never the released artifact's bare "Build N"."""
     bad, detail = [], {}
     for name, rec in R.items():
-        m = re.search(r'BUILD_VERSION\s*=\s*"Build\s+(\d+)', 'BUILD_VERSION = "%s"' % (rec.get('bridge_build_version') or ''))
-        n = int(m.group(1)) if m else None
-        want_label, want_usage = ('Build %d (unbuilt source)' % n, '%d-unbuilt' % n) if n else (None, None)
+        m = re.search(r'BUILD_VERSION\s*=\s*"Build\s+(\d+(?:\.\d+)?)(?=\s|")', 'BUILD_VERSION = "%s"' % (rec.get('bridge_build_version') or ''))
+        n = m.group(1) if m else None
+        want_label, want_usage = ('Build %s (unbuilt source)' % n, '%s-unbuilt' % n) if n else (None, None)
         sups = [rec.get(k) for k in ('support', 'support_no_bridge_log', 'support_with_bridge_log') if rec.get(k)]
         if rec.get('next_race'):
             sups.append(rec['next_race'].get('support'))

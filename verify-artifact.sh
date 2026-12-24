@@ -212,14 +212,19 @@ fi
 echo "── 8. Bridge 実行体（PyInstaller は圧縮するので zlib 展開して見る）"
 if [ -f "$R/OMORAY-PITWALL-Bridge.exe" ]; then
   python3 - "$R/OMORAY-PITWALL-Bridge.exe" "$BUILD_NUM" <<'PY'
-import zlib,sys
+import re,zlib,sys
 path,build=sys.argv[1],sys.argv[2]
 data=open(path,'rb').read(); found=set(); n=0
 want=[f"Build {build}".encode(), b"active_decision_id"]
 # BUILD_VERSION は bridge.py の1行なので、新旧の文字列は**同じストリーム**に現れる。
 # よって「旧が無いこと」はそのストリーム内で判定できる。全走査は4分かかり、
 # 道具として使われなくなるため、揃った時点で打ち切る。
-stale=f"Build {int(build)-1}".encode()
+major=int(build.split(".", 1)[0])
+stale=f"Build {major if '.' in build else major-1}".encode()
+def has_marker(marker, stream):
+    if marker.startswith(b"Build "):
+        return re.search(re.escape(marker) + rb"(?![0-9.])", stream) is not None
+    return marker in stream
 stale_in_same_stream=False
 for i in range(len(data)-2):
     if data[i]==0x78 and data[i+1] in (0x01,0x9c,0xda,0x5e):
@@ -228,9 +233,9 @@ for i in range(len(data)-2):
         if len(out)<200: continue
         n+=1
         for p in want:
-            if p in out:
+            if has_marker(p, out):
                 found.add(p.decode())
-                if p.startswith(b"Build ") and stale in out: stale_in_same_stream=True
+                if p.startswith(b"Build ") and has_marker(stale, out): stale_in_same_stream=True
         if all(p.decode() in found for p in want): break
 bad=False
 for p in want:

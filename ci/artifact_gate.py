@@ -33,7 +33,7 @@ def select(data, build):
 def verify_manifest(manifest, installer, resources, sha, build):
     if manifest.get('target_sha') != sha:
         raise ValueError('manifest target_sha mismatch')
-    if type(manifest.get('product_build')) is not int or manifest['product_build'] != int(build):
+    if type(manifest.get('product_build')) not in (int, float) or manifest['product_build'] != json.loads(str(build)):
         raise ValueError('manifest product_build mismatch')
     tag = manifest.get('build_tag')
     if not isinstance(tag, str) or not tag.strip() or tag == 'dev':

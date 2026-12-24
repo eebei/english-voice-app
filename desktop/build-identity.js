@@ -22,7 +22,7 @@
 
   function describe(info) {
     const i = info && typeof info === 'object' ? info : {};
-    const num = Number.isInteger(i.buildNum) && i.buildNum > 0 ? i.buildNum : null;
+    const num = Number.isFinite(i.buildNum) && i.buildNum > 0 ? i.buildNum : null;
     const tag = typeof i.buildTag === 'string' && i.buildTag ? i.buildTag : null;
     const state = tag == null ? 'unknown' : (tag === UNBUILT_TAG ? 'unbuilt' : 'built');
     const id = num != null ? String(num) : (state === 'built' ? tag : null);

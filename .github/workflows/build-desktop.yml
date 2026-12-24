@@ -70,9 +70,9 @@ jobs:
         run: |
           $iso = Get-Date -Format 'o'
           $bridgeSource = Get-Content -Raw irsdk-bridge/bridge.py
-          $buildMatch = [regex]::Match($bridgeSource, 'BUILD_VERSION\s*=\s*"Build\s+(\d+)')
+          $buildMatch = [regex]::Match($bridgeSource, 'BUILD_VERSION\s*=\s*"Build\s+(\d+(?:\.\d+)?)(?=\s|")')
           if (-not $buildMatch.Success) { throw 'BUILD_VERSION product number not found' }
-          $productBuild = [int]$buildMatch.Groups[1].Value
+          $productBuild = $buildMatch.Groups[1].Value
           echo "BUILD=$productBuild" >> $env:GITHUB_OUTPUT
           # buildTag(=タイムスタンプ)は更新ゲートの数値比較に使うので従来どおり維持（後方互換）。
           # buildNumはGitHub run番号ではなく、bridgeと同じ製品Build番号を使う。
@@ -124,7 +124,7 @@ jobs:
           $coverageBundled = Get-Content -Raw ci-artifacts/runtime-coverage-packaged-desktop-resources.json | ConvertFrom-Json
           $manifest = [ordered]@{
             target_sha = '${{ github.sha }}'
-            product_build = [int]'${{ steps.product.outputs.BUILD }}'
+            product_build = ('${{ steps.product.outputs.BUILD }}' | ConvertFrom-Json)
             build_tag = '${{ steps.date.outputs.DATE }}'
             installer = [ordered]@{ name = $installer.Name; bytes = $installer.Length; sha256 = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash }
             app_asar = [ordered]@{ bytes = $asar.Length; sha256 = (Get-FileHash $asar.FullName -Algorithm SHA256).Hash }

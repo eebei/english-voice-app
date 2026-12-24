@@ -511,7 +511,7 @@ async function checkForUpdate(rendererReady = Promise.resolve()) {
       log('update available: local=' + buildTag + ' remote=' + latestTag);
       // 利用者を止めない。更新は次のセッション前に選べる任意の案内にする。
       const localBuild = (info.buildNum != null) ? String(info.buildNum) : buildTag;
-      const remoteMatch = (release.name || '').match(/Build\s+(\d+)/i);
+      const remoteMatch = (release.name || '').match(/Build\s+(\d+(?:\.\d+)?)(?![\d.])/i);
       const remoteBuild = remoteMatch ? remoteMatch[1] : latestTag;
       const buildLine = 'Current: Build ' + localBuild + '   →   Latest: Build ' + remoteBuild;
       await rendererReady;
