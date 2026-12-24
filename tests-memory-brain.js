@@ -34,14 +34,14 @@ ck('Luna注入は使用memory IDと事実を含む',/race\|88462769/.test(B.prom
 const evaluation=B.evaluationRecord(result,'危険を避けながらP10からP8、1xで+50を持ち帰った。判断は正しかった。',identity,Date.parse('2026-09-04T10:00:00Z'));
 ck('実回答から使用memory IDへ逆引き',evaluation.source_memory_ids.includes(race.memory_id)&&evaluation.source_memory_ids.includes(debrief.memory_id),evaluation);
 const next=B.search({raceHistory:[race],debriefRecords:[debrief],evaluations:JSON.parse(JSON.stringify([evaluation]))},identity);
-ck('新評価を再保存し次ターンで再取得',next.some(x=>x.kind==='evaluation'&&x.memory_id===evaluation.memory_id));
+ck('評価を保存しても次ターンの検索根拠に混ぜない',!next.some(x=>x.kind==='evaluation')&&B.derive(next).available);
 
 const renderer=fs.readFileSync('./desktop/renderer.html','utf8');
 const sendMsg=renderer.slice(renderer.indexOf('async function sendMsg('),renderer.indexOf('// ── Telemetry Truth Gate'));
 ck('全質問の共通入口がintent分岐より前',sendMsg.indexOf('prepareMemoryBrain(text);')<sendMsg.indexOf('pendingConfirmationKinds()'));
-ck('検索結果をcallAPIの実promptへ注入',renderer.includes('buildMemoryStatusNote(_isJP_pre, memoryStatus) + currentMemoryBrainPrompt()'));
-ck('実回答出口で評価を再保存',renderer.includes('completeMemoryBrainTurn(display);'));
-ck('local/定型回答も共通addMsg出口で評価を再保存',renderer.includes("type==='ai' && typeof completeMemoryBrainTurn==='function'"));
+ck('検索結果をcallAPIの実promptへ注入',renderer.includes('buildMemoryStatusNote(_isJP_pre, memoryStatus) + _memoryPromptAtRequest'));
+ck('実回答出口で評価を再保存',renderer.includes("completeMemoryBrainTurn(_memoryTurnAtRequest,display,'displayed'"));
+ck('local/定型表示だけでは評価を保存しない',!renderer.includes("type==='ai' && typeof completeMemoryBrainTurn==='function'"));
 ck('実回答/TTS出口は従来どおり同じdisplayを使う',renderer.includes("recordLunaTurn(display, 'streamed_reply');")&&renderer.includes('if(bubble) bubble.textContent = display;'));
 ck('使用memory IDの往路/復路traceがある',/phase:'search'/.test(renderer)&&/source_memory_ids:record.source_memory_ids/.test(renderer));
 ck('完成asar対象としてruntime moduleを読む',renderer.includes('<script src="memory-brain.js"></script>'));

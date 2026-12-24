@@ -62,17 +62,19 @@
       row.userId ?? row.custId ?? row.cust_id ?? 'unknown'].join('|'), 180);
   }
 
-  function search(stores, identity) {
+  function search(stores, identity, sourceRace) {
     const source = stores && typeof stores === 'object' ? stores : {};
-    const found = [];
-    const add = (kind, rows) => (Array.isArray(rows) ? rows : []).forEach((row, index) => {
-      if (identityMatches(row, identity)) found.push({ kind, memory_id: memoryId(kind, row, index), row });
-    });
-    add('race', source.raceHistory);
-    add('debrief', source.debriefRecords);
-    add('decision', source.decisionRecords);
-    add('evaluation', source.evaluations);
-    return found.slice(-12);
+    const matching = (kind, rows, applicable = () => true) =>
+      (Array.isArray(rows) ? rows : []).flatMap((row, index) =>
+        identityMatches(row, identity) && applicable(row)
+          ? [{kind, memory_id:memoryId(kind,row,index), row}] : []);
+    const races = matching('race', source.raceHistory).slice(-4);
+    const latest = sourceRace || races[races.length-1]?.row;
+    const relevant = row => sameSourceRace(row, latest);
+    return [...races,
+      ...matching('debrief', source.debriefRecords, relevant).slice(-2),
+      ...matching('decision', source.decisionRecords, relevant).slice(-6)];
+
   }
 
   function latestRace(matches) {
@@ -174,7 +176,8 @@
     const decisions = matches.filter(x => x.kind === 'decision' && raceIdOf(x.row) && raceIdOf(x.row) === raceIdOf(r));
     const verdict = planVerdict(r, debrief, decisions.map(x => x.row), start, finish, opts || {});
     // 使った根拠だけをidとして返す（別raceのdebrief・判断を混ぜたように見せない）。
-    const ids = matches.filter(x => (x.kind !== 'debrief' || sameSourceRace(x.row, r))
+    const ids = matches.filter(x => (x.kind !== 'race' || x === raceHit)
+      && (x.kind !== 'debrief' || sameSourceRace(x.row, r))
       && (x.kind !== 'decision' || decisions.includes(x))).map(x => x.memory_id);
     return {
       available:true,

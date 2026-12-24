@@ -2460,7 +2460,6 @@ function addMsg(type, text, opts){
   //   （ドライバー側は PTT 経路で既に addTurn 済みなので二重に積まない）
   // ★2026-09-05 P1-3：turn_id を要素へ持たせ、後で名指しで訂正・取消できるようにする。
   if(text && type==='ai' && typeof recordLunaTurn==='function') div._turnId = recordLunaTurn(text, null);
-  if(text && type==='ai' && typeof completeMemoryBrainTurn==='function') completeMemoryBrainTurn(text);
   return div;   // ストリーミングで中身を更新できるよう要素を返す
 }
 // 会話をbridgeデバッグログに転送（AI返答含む全会話が後から追える＝スクショ不要）。
@@ -4290,10 +4289,12 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
   const profile = hydrateLegacyStrategyObjective()||loadProfile()||{};
   const _isJP_pre = (sel==='Kanbe'||sel==='Oishi'||sel==='HajimeJP'||sel==='LunaJP');
   // ★契約ノートを1階記憶と一緒にLLMへ（未契約=最小限モード宣言 / 契約済=守るべき約束を明示）
+  const _memoryTurnAtRequest = activeMemoryBrainTurn;
+  const _memoryPromptAtRequest = currentMemoryBrainPrompt();
   const profileNote = buildProfileNote(profile) + buildCarTrackMemory() + buildPracticeProfileNote() + buildFuelAuthorityNote(_isJP_pre)
     + buildWeekendAuthorityNote(_isJP_pre) + buildCurrentSessionFactNote(_isJP_pre) + buildSessionEvidenceNote()
     + buildContractNote(_isJP_pre) + buildActiveRaceFactsNote(_isJP_pre)
-    + buildMemoryStatusNote(_isJP_pre, memoryStatus) + currentMemoryBrainPrompt();
+    + buildMemoryStatusNote(_isJP_pre, memoryStatus) + _memoryPromptAtRequest;
   const raceHistory = selMode==='strategy'||selMode==='debrief' ? buildRaceHistoryContext() : '';
   try{
     const isJP = _isJP_pre;
@@ -4757,7 +4758,27 @@ async function callAPI(inputSource, memoryStatus='', _callOpts=null){
       //   ストリーム完了はこの1箇所しか無いので、ここで一度だけ記録する。
       //   （`convoLog('ai', display)` と同じ出口＝二重記録も取りこぼしも起きない）
       if(typeof recordLunaTurn==='function'){const _replyTurn=recordLunaTurn(display, 'streamed_reply');if(_pitReplyIsCurrent&&bubble)bubble._turnId=_replyTurn;}
-      completeMemoryBrainTurn(display);
+      if(!truthBlocked && responseAuthority==='llm' && _memoryPromptAtRequest
+          && chatBody.profileNote.includes(_memoryPromptAtRequest) && _memoryTurnAtRequest?.result.available){
+        if(inputSource==='typed' && bubble){
+          completeMemoryBrainTurn(_memoryTurnAtRequest,display,'displayed',_turn?.turnId);
+        } else if(inputSource==='ptt' && _replyQueuedItems.length){
+          const saveWhenAudible = () => {
+            if(_turn?.cancelled || !_replyQueuedItems.every(item=>item._finalized==='completed')
+                || !strategyReplyBindingValid(_finalReplyBinding,display,_replyAuxAtRequest)) return;
+            completeMemoryBrainTurn(_memoryTurnAtRequest,display,'audible_completed',_turn?.turnId);
+          };
+          for(const item of _replyQueuedItems){
+            if(item._finalized && item._finalized!=='spoken') continue;
+            const onDelivery = item.onDelivery;
+            item.onDelivery = (outcome,reason) => {
+              if(onDelivery) onDelivery(outcome,reason);
+              if(outcome==='completed') saveWhenAudible();
+            };
+          }
+          saveWhenAudible();
+        }
+      }
       const _replyMid = pushMsg({role:'assistant',content:display});
       // ★WO015残条件「IDtrace／generated-completed role逆追跡」修復：この
       // reply本文を積んだ全speak()/speakReplyChunk() itemへ事後的に同じ
@@ -12739,8 +12760,7 @@ function prepareMemoryBrain(question){
   const matches=brain.search({raceHistory:loadRaceHistory(),
     debriefRecords:(typeof loadEvidenceRecords==='function'?loadEvidenceRecords():[]),
     // WO018：判断台帳の実store（未定義helperで常に空だった）。異議・訂正中の判断で成功を断定しない。
-    decisionRecords:loadDecisions(),
-    evaluations:loadMemoryBrainEvaluations()},identity);
+    decisionRecords:loadDecisions()},identity);
   // WO018：本人が削除した判断（墓標）と現在時刻（Plan結果copyの90日失効）を同じ正本から渡す。
   const owner=identity.ownerRef||null;
   const tombstones=loadDecisionTombstones().filter(t=>t&&owner&&String(t.owner_ref||'')===owner);
@@ -12748,7 +12768,7 @@ function prepareMemoryBrain(question){
   // local race rows need a verified cust_id, not a guessed account owner.
   const selected=historicalRequest?(recalled?.record?[{kind:'race',memory_id:recalled.record.raceRecordId,row:recalled.record},
     ...brain.search({debriefRecords:loadEvidenceRecords(),decisionRecords:loadDecisions()},
-      {...identity,track:null,trackCandidates:[],car:recalled.record.car||recalled.record.carClass})
+      {...identity,track:null,trackCandidates:[],car:recalled.record.car||recalled.record.carClass},recalled.record)
       .filter(x=>x.row.race_instance_id===recalled.record.race_instance_id
         &&(!Number.isInteger(recalled.record.sessionNum)||(x.row.session_num??x.row.sessionNum)===recalled.record.sessionNum))]:[]):matches;
   const result=brain.derive(selected,{nowMs:Date.now(),tombstones});
@@ -12764,19 +12784,24 @@ function prepareMemoryBrain(question){
   return activeMemoryBrainTurn;
 }
 function currentMemoryBrainPrompt(){return activeMemoryBrainTurn&&activeMemoryBrainTurn.prompt||'';}
-function completeMemoryBrainTurn(reply){
-  const turn=activeMemoryBrainTurn,brain=window.PitwallMemoryBrain;
+function completeMemoryBrainTurn(turn,reply,delivery,turnId){
+  const brain=window.PitwallMemoryBrain;
   if(!turn||!brain||typeof brain.evaluationRecord!=='function')return null;
+  const currentIdentity=currentMemoryIdentity();
+  if(turn.saved || !['displayed','audible_completed'].includes(delivery)
+      || currentIdentity.ownerRef!==turn.identity.ownerRef || currentIdentity.custId!==turn.identity.custId) return null;
   const record=brain.evaluationRecord(turn.result,reply,turn.identity,Date.now());
   if(!record){
     diagnosticLog('MEMORY_BRAIN',JSON.stringify({phase:'reply',saved:false,reason:'no_grounded_memory'}));
     return null;
   }
+  Object.assign(record,{delivery,turn_id:turnId??null,memory_supplied:true});
+  turn.saved=true;
   const rows=loadMemoryBrainEvaluations();rows.push(record);while(rows.length>40)rows.shift();
   localStorage.setItem(MEMORY_BRAIN_EVALUATIONS_KEY,JSON.stringify(rows));
   diagnosticLog('MEMORY_BRAIN',JSON.stringify({phase:'reply',saved:true,memory_id:record.memory_id,
     source_memory_ids:record.source_memory_ids,reply:record.reply}));
-  activeMemoryBrainTurn=null;
+  if(activeMemoryBrainTurn===turn) activeMemoryBrainTurn=null;
   return record;
 }
 function currentMemoryUserId(){
