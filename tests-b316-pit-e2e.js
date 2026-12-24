@@ -82,6 +82,20 @@ const ck = (name, ok, detail) => { if (ok) { pass++; console.log('✅ ' + name);
   const out = sentCmd('pit_compare_outcome');
   ck('9 両車のピット後、合流して1周たってから予測と実際の前後を一度だけ保存する', early === 0 && out.length === 1 && out[0].outcome.predicted === 'own' && out[0].outcome.actual === 'rival' && out[0].outcome.calc_id === 'abcd1234', { early, out });
 
+  // Replay the Bridge-provided calibration through the actual renderer input builder.
+  const stored = out[0].outcome;
+  const replayHistory = (raceId, results) => JSON.parse(h.ev(`JSON.stringify(pitCompareInputFromLive({
+    ...lastTelemetry, race_instance_id: ${JSON.stringify(raceId)},
+    pit_loss_calibration: { ...lastTelemetry.pit_loss_calibration,
+      pit_model: { ...lastTelemetry.pit_loss_calibration.pit_model, compare_outcomes: ${JSON.stringify(results)} } }
+  }).pit_measurement.compare_outcomes)`));
+  ck('322.5 同じレースの答え合わせを過去の実績と扱わない', replayHistory(stored.race_instance_id, [stored]).length === 0);
+  const recalled = replayHistory('sub:next', [stored, {...stored, invalidated:true}, {...stored, race_instance_id:null}]);
+  ck('322.5 別レースでは同条件の計測だけを引き継ぎ、訂正済みと所属不明を外す',
+    recalled.length === 1 && recalled[0].actual_rel_gap_s === -2.5, recalled);
+  const prompt = C.promptBlock({pit_measurement:{compare_outcomes:recalled}});
+  ck('322.5 戦略比較が以前の予測と実測の違いを参照する', prompt.includes('"past_results":[["12","own","rival"]]'), prompt);
+
   ck('E rendererの例外なし', h.state.errors.length === 0, h.state.errors);
   console.log(`\nB316 pit e2e: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
