@@ -78,7 +78,7 @@ def _spread(values):
             "q1": _quartile(values, 0.25), "q3": _quartile(values, 0.75)}
 
 
-def pit_model(record):
+def pit_model(record, cust_id=None):
     """戦略比較が使う実測モデル。stage: none / service_only / full。"""
     record = record or {}
     eligible = [s for s in record.get("pit_samples", []) if fuel_only_exclusion(s) is None]
@@ -125,7 +125,9 @@ def pit_model(record):
             "loss_s": _spread(loss_errors) if loss_errors else None,
         },
         "compare_outcomes": [o for o in record.get("compare_outcomes", [])
-                             if not o.get("invalidated")][-3:],
+                             if type(cust_id) is int and cust_id > 0
+                             and type(o.get("cust_id")) is int and o["cust_id"] == cust_id
+                             and not o.get("invalidated")][-3:],
     }
 
 
@@ -247,7 +249,7 @@ def condition_key(track, car_model, caution_state="green"):
                     for x in (track, car_model, caution_state))
 
 
-def summarize_record(record):
+def summarize_record(record, cust_id=None):
     record = record or {}
     pits = [s for s in record.get("pit_samples", [])
             if s.get("classification") == "calibration"
@@ -304,7 +306,7 @@ def summarize_record(record):
         "observed_loss_q1_s": _quartile(losses, 0.25),
         "observed_loss_q3_s": _quartile(losses, 0.75),
         "fuel_service": _fuel_service_summary(record),
-        "pit_model": pit_model(record),
+        "pit_model": pit_model(record, cust_id),
         "forecast_learning": learning,
         "calculator_version": CALCULATOR_VERSION,
     }
@@ -357,13 +359,13 @@ class PitLossCalibrator:
     def reset_session(self):
         self._normal_start = None
 
-    def get_summary(self, track, car_model, caution_state="green"):
+    def get_summary(self, track, car_model, caution_state="green", *, cust_id=None):
         """Return the persisted condition summary plus learned coordinates."""
         record = self.data.get("conditions", {}).get(
             condition_key(track, car_model, caution_state))
         if not isinstance(record, dict):
             return None
-        summary = summarize_record(record)
+        summary = summarize_record(record, cust_id)
         summary["pit_entry_pct"] = _num(record.get("pit_entry_pct"))
         summary["pit_exit_pct"] = _num(record.get("pit_exit_pct"))
         return summary
@@ -465,19 +467,21 @@ class PitLossCalibrator:
         return {"sample_id": sample.get("sample_id"), "already": False,
                 "summary": summarize_record(record)}
 
-    def record_compare_outcome(self, track, car_model, caution_state, outcome):
+    def record_compare_outcome(self, track, car_model, caution_state, outcome, *, cust_id):
         """相手1台との前後の予測と実結果。次の同条件の比較へ渡す。"""
         if not track or not car_model or not isinstance(outcome, dict) or not outcome.get("calc_id"):
+            return None
+        if type(cust_id) is not int or cust_id <= 0 or type(outcome.get("cust_id")) is not int or outcome["cust_id"] != cust_id:
             return None
         record = self._record(track, car_model, caution_state or "unknown")
         pits = record.get("pit_samples", [])
         stored = dict(outcome, timestamp=datetime.now(timezone.utc).isoformat(),
                       sample_id=pits[-1].get("sample_id") if pits else None)
         kept = [o for o in record.get("compare_outcomes", [])
-                if o.get("calc_id") != stored["calc_id"]]
+                if (o.get("cust_id"), o.get("calc_id")) != (cust_id, stored["calc_id"])]
         record["compare_outcomes"] = (kept + [stored])[-MAX_SAMPLES:]
         self._save()
-        return summarize_record(record)
+        return summarize_record(record, cust_id)
 
     def observe_normal_tick(self, *, track, car_model, caution_state, session_time,
                             lap_dist_pct, previous_lap_dist_pct, on_pit_road,

@@ -15,7 +15,7 @@ const ck = (name, ok, detail) => { if (ok) { pass++; console.log('✅ ' + name);
   let frame = 100;
   const tel = async (cal, more = {}) => {
     const snap = h.raceSnap({ race: 'sub:b316', driver: 7, session: 2, lap: more.lap || 5, fuel: 45 - 3 * (more.lap || 5), frame: ++frame });
-    await h.bridge(Object.assign({ type: 'telemetry_live', lap: 5, laps_total: 20, fuel: 45 - 3 * (more.lap || 5), class_pos: 4, pos: 4, last: 100, driver_pace_median_s: 100, session_type: 'Race', on_track: true, on_pit_road: false,
+    await h.bridge(Object.assign({ type: 'telemetry_live', cust_id: 7, lap: 5, laps_total: 20, fuel: 45 - 3 * (more.lap || 5), class_pos: 4, pos: 4, last: 100, driver_pace_median_s: 100, session_type: 'Race', on_track: true, on_pit_road: false,
       track: 'T Full', car_model: 'GT3', car_class: 'GT3', pit_loss_scope: { track: 'T Full', car_model: 'GT3' }, pit_loss_calibration: cal,
       fuel_strategy: { avg_fuel_per_lap: 3 }, competitors: [car(11, '11', -14), car(12, '12', 6.5), car(13, '13', -8.2)],
       race_instance_id: snap.race_instance_id, session_num: snap.session_num, bridge_process_epoch: snap.bridge_process_epoch, canonical_snapshot_id: snap.snapshot_id,
@@ -74,7 +74,7 @@ const ck = (name, ok, detail) => { if (ok) { pass++; console.log('✅ ' + name);
 
   // 9) 予測と実結果
   h.ev("pitWatchState.target={car_idx:12,car_number:'12',source:'nearest_within_10s',trusted:null,pit_state:'pitted'}");
-  h.ev("pitOutcomeState.pending={scope:pitCompareScopeKey(lastTelemetry),car_idx:12,calc_id:'abcd1234',rival_no:'12',option_id:'now',pit_lap:9,predicted:'own',own_pitted:false,own_exit_lap:null}");
+  h.ev("pitOutcomeState.pending={scope:pitCompareScopeKey(lastTelemetry),cust_id:7,car_idx:12,calc_id:'abcd1234',rival_no:'12',option_id:'now',pit_lap:9,predicted:'own',own_pitted:false,own_exit_lap:null}");
   const seen = (lap, ownPit) => h.ev(`observeCompareOutcome({...lastTelemetry,lap:${lap},on_pit_road:${ownPit},competitors:[{car_idx:12,car_number:'12',rel_gap_s:-2.5}]})`);
   seen(9, true); seen(10, false);
   const early = sentCmd('pit_compare_outcome').length;
@@ -90,11 +90,11 @@ const ck = (name, ok, detail) => { if (ok) { pass++; console.log('✅ ' + name);
       pit_model: { ...lastTelemetry.pit_loss_calibration.pit_model, compare_outcomes: ${JSON.stringify(results)} } }
   }).pit_measurement.compare_outcomes)`));
   ck('322.5 同じレースの答え合わせを過去の実績と扱わない', replayHistory(stored.race_instance_id, [stored]).length === 0);
-  const recalled = replayHistory('sub:next', [stored, {...stored, invalidated:true}, {...stored, race_instance_id:null}]);
+  const recalled = replayHistory('sub:next', [stored, {...stored, invalidated:true}, {...stored, race_instance_id:null}, {...stored, cust_id:8}, {...stored, cust_id:null}]);
   ck('322.5 別レースでは同条件の計測だけを引き継ぎ、訂正済みと所属不明を外す',
-    recalled.length === 1 && recalled[0].actual_rel_gap_s === -2.5, recalled);
+    recalled.length === 1 && recalled[0].actual === 'rival' && !Object.hasOwn(recalled[0], 'rival_no'), recalled);
   const prompt = C.promptBlock({pit_measurement:{compare_outcomes:recalled}});
-  ck('322.5 戦略比較が以前の予測と実測の違いを参照する', prompt.includes('"past_results":[["12","own","rival"]]'), prompt);
+  ck('322.5 戦略比較が以前の予測と実測の違いを参照する', prompt.includes('"past_results":[["own","rival"]]'), prompt);
 
   ck('E rendererの例外なし', h.state.errors.length === 0, h.state.errors);
   console.log(`\nB316 pit e2e: ${pass} passed, ${fail} failed`);

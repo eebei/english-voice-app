@@ -682,7 +682,7 @@
     if (pm) slim.pit_data = { stage: pm.stage, fuel_only_stops: pm.fuel_only_sample_count,
       last_fuel_only: pm.last_fuel_only && { fuel_added_l: r1(pm.last_fuel_only.fuel_added_l), stall_s: r1(pm.last_fuel_only.stall_s) },
       last_prediction_error: pm.prediction_error && { stall_s: pm.prediction_error.stall_s && r1(pm.prediction_error.stall_s.median), loss_s: pm.prediction_error.loss_s && r1(pm.prediction_error.loss_s.median) },
-      past_results: (pm.compare_outcomes || []).slice(-2).map(o => [o.rival_no, o.predicted, o.actual]) };
+      past_results: (pm.compare_outcomes || []).slice(-2).map(o => [o.predicted, o.actual]) };
     if (p.service_only) slim.service_only = p.service_only;
     if (p.watch) slim.watch = { no: p.watch.car_number, driver: p.watch.driver_name, by: p.watch.source, gap_s: r1(p.watch.rel_gap_s), pit: p.watch.pit_state };
     if (p.undercut_forecast && UC && UC.promptSlim) slim.uc = UC.promptSlim(p.undercut_forecast);

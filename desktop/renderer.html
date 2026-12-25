@@ -7230,10 +7230,12 @@ function pitCompareInputFromLive(live){
   // A result from this race must not be presented as evidence from a previous race.
   const priorCompareOutcomes = Array.isArray(pm?.compare_outcomes) && typeof live.race_instance_id === 'string'
     ? pm.compare_outcomes.filter(result => result && !result.invalidated
+        && Number.isInteger(live.cust_id) && live.cust_id > 0 && result.cust_id === live.cust_id
         && typeof result.race_instance_id === 'string' && result.race_instance_id
         && result.race_instance_id !== live.race_instance_id
         && Number.isFinite(result.actual_rel_gap_s)
         && ['own','rival','uncertain'].includes(result.actual))
+      .map(({predicted,actual})=>({predicted,actual}))
     : [];
   const pitMeasurement={stage:pm?pm.stage:'none',revision:pm?pm.revision:'none',fuel_only_sample_count:pm?pm.fuel_only_sample_count:0,
     excluded_reasons:pm?pm.excluded_reasons:{},normal_sample_count:pm?pm.normal_sample_count:0,last_fuel_only:pm?pm.last_fuel_only:null,
@@ -7457,24 +7459,24 @@ function sayPitFollow(live,f,kind,row,rel){
 const pitOutcomeState={pending:null};
 function noteComparePrediction(packet,live){
   const t=pitWatchState.target,u=packet?.undercut_forecast;
-  if(!t||!u?.comparable||!u.decision||live.on_pit_road===true||pitOutcomeState.pending?.own_pitted) return;   // 自車ピット後の再計算で、進入前の予測を上書きしない
+  if(!Number.isInteger(live.cust_id)||live.cust_id<=0||!t||!u?.comparable||!u.decision||live.on_pit_road===true||pitOutcomeState.pending?.own_pitted) return;   // 自車ピット後の再計算で、進入前の予測を上書きしない
   const opt=u.options.find(o=>o.id===u.decision.recommendation.option_id),vs=opt?.vs_rivals?.filter(x=>x.rival_id==='car'+t.car_idx)||[];
   if(!vs.length) return;
   const leads=[...new Set(vs.map(x=>x.leads_robust?x.leads_at_common_point:'uncertain'))];
-  pitOutcomeState.pending={scope:pitCompareScopeKey(live),car_idx:t.car_idx,calc_id:packet.calc_id,rival_no:t.car_number,option_id:opt.id,pit_lap:opt.pit_lap,
+  pitOutcomeState.pending={scope:pitCompareScopeKey(live),cust_id:live.cust_id,car_idx:t.car_idx,calc_id:packet.calc_id,rival_no:t.car_number,option_id:opt.id,pit_lap:opt.pit_lap,
     predicted:leads.length===1?leads[0]:'uncertain',own_pitted:false,own_exit_lap:null};
 }
 function observeCompareOutcome(live){
   const p=pitOutcomeState.pending;
   if(!p||!live) return;
-  if(p.scope!==pitCompareScopeKey(live)){pitOutcomeState.pending=null;return;}
+  if(p.scope!==pitCompareScopeKey(live)||p.cust_id!==live.cust_id){pitOutcomeState.pending=null;return;}
   if(live.on_pit_road===true){p.own_pitted=true;p.own_exit_lap=null;return;}
   if(!p.own_pitted) return;
   if(p.own_exit_lap===null) p.own_exit_lap=Number(live.lap);
   const t=pitWatchState.target,row=pitWatchRows(live).find(c=>c.car_idx===p.car_idx);
   // 両車がピットを終え、合流して1周以上たった同じ時刻の相対秒差だけを実結果にする。
   if(!t||t.car_idx!==p.car_idx||t.pit_state!=='pitted'||Number(live.lap)<p.own_exit_lap+1||!row||!Number.isFinite(row.rel_gap_s)) return;
-  const outcome={calc_id:p.calc_id,rival_no:p.rival_no,option_id:p.option_id,predicted_pit_lap:p.pit_lap,predicted:p.predicted,
+  const outcome={cust_id:p.cust_id,calc_id:p.calc_id,rival_no:p.rival_no,option_id:p.option_id,predicted_pit_lap:p.pit_lap,predicted:p.predicted,
     actual:row.rel_gap_s===0?'uncertain':row.rel_gap_s>0?'own':'rival',actual_rel_gap_s:row.rel_gap_s,lap:Number(live.lap),race_instance_id:live.race_instance_id,session_num:live.session_num};
   if(!sendPitMemory({cmd:'pit_compare_outcome',outcome})) return;
   pitOutcomeState.pending=null;

@@ -86,9 +86,9 @@ class Correction(unittest.TestCase):
 
     def test_predictions_scored_with_a_removed_record_are_rescored(self):
         self.assertIsNotNone(self.sample(3)['prediction'])
-        self.c.record_compare_outcome(TRACK, CAR, 'green', {'calc_id': 'x', 'predicted': 'own', 'actual': 'own'})
+        self.c.record_compare_outcome(TRACK, CAR, 'green', {'cust_id': 7, 'calc_id': 'x', 'predicted': 'own', 'actual': 'own'}, cust_id=7)
         self.c.invalidate_sample(TRACK, CAR, 'tyres', self.sample(2)['sample_id'])
-        model = self.c.get_summary(TRACK, CAR, 'green')['pit_model']
+        model = self.c.get_summary(TRACK, CAR, 'green', cust_id=7)['pit_model']
         self.assertIsNone(self.sample(3)['prediction'])     # 残り1件では採点できる元モデルが無い
         self.assertEqual(model['prediction_error'], {'stall_s': None, 'loss_s': None})
         self.assertEqual(model['compare_outcomes'], [])
@@ -101,12 +101,12 @@ class Correction(unittest.TestCase):
 
     def test_a_correction_after_the_flag_changed_also_drops_comparisons_saved_under_other_flags(self):
         for flag in ('green', 'yellow', 'unknown'):
-            self.c.record_compare_outcome(TRACK, CAR, flag, {'calc_id': flag, 'predicted': 'own', 'actual': 'own'})
-        self.c.record_compare_outcome('Other', CAR, 'yellow', {'calc_id': 'other', 'predicted': 'own', 'actual': 'own'})
+            self.c.record_compare_outcome(TRACK, CAR, flag, {'cust_id': 7, 'calc_id': flag, 'predicted': 'own', 'actual': 'own'}, cust_id=7)
+        self.c.record_compare_outcome('Other', CAR, 'yellow', {'cust_id': 7, 'calc_id': 'other', 'predicted': 'own', 'actual': 'own'}, cust_id=7)
         self.c.invalidate_sample(TRACK, CAR, 'driver')
         for flag in ('green', 'yellow', 'unknown'):
-            self.assertEqual(self.c.get_summary(TRACK, CAR, flag)['pit_model']['compare_outcomes'], [])
-        self.assertEqual(len(self.c.get_summary('Other', CAR, 'yellow')['pit_model']['compare_outcomes']), 1)
+            self.assertEqual(self.c.get_summary(TRACK, CAR, flag, cust_id=7)['pit_model']['compare_outcomes'], [])
+        self.assertEqual(len(self.c.get_summary('Other', CAR, 'yellow', cust_id=7)['pit_model']['compare_outcomes']), 1)
 
 
 if __name__ == '__main__':

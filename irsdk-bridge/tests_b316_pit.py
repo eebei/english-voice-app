@@ -36,7 +36,7 @@ class Model(unittest.TestCase):
         self.dir.cleanup()
 
     def model(self, c=None):
-        return (c or self.c).get_summary(TRACK, CAR, 'green')['pit_model']
+        return (c or self.c).get_summary(TRACK, CAR, 'green', cust_id=7)['pit_model']
 
     def practice(self):
         # 固定4秒＋0.4秒/L、レーン走行は通常区間より15秒長い。
@@ -101,7 +101,16 @@ class Model(unittest.TestCase):
 
     def test_a_rival_outcome_is_kept_for_the_next_comparison_and_retired_with_its_stop(self):
         self.practice()
-        self.c.record_compare_outcome(TRACK, CAR, 'green', {'calc_id': 'k1', 'predicted': 'own', 'actual': 'rival'})
+        self.c.record_compare_outcome(TRACK, CAR, 'green', {'cust_id': 7, 'calc_id': 'k1', 'predicted': 'own', 'actual': 'rival'}, cust_id=7)
+        self.assertIsNone(self.c.record_compare_outcome(
+            TRACK, CAR, 'green', {'cust_id': 8, 'calc_id': 'k1'}, cust_id=7))
+        self.c._record(TRACK, CAR, 'green')['compare_outcomes'].append({'calc_id': 'legacy'})
+        self.c._save()
+        restarted = plc.PitLossCalibrator(self.path)
+        self.assertIn({'calc_id': 'legacy'}, restarted._record(TRACK, CAR, 'green')['compare_outcomes'])
+        self.assertEqual(restarted.get_summary(TRACK, CAR, 'green', cust_id=8)['pit_model']['compare_outcomes'], [])
+        self.assertEqual(restarted.get_summary(TRACK, CAR, 'green')['pit_model']['compare_outcomes'], [])
+
         self.assertEqual(self.model(plc.PitLossCalibrator(self.path))['compare_outcomes'][0]['actual'], 'rival')
         self.c.invalidate_sample(TRACK, CAR, 'x')
         self.assertEqual(self.model()['compare_outcomes'], [])

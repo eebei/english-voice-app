@@ -1731,7 +1731,7 @@ def _queue_pit_memory(msg):
     return False
 
 
-def _apply_pit_memory(calibrator, track, car_model, caution_state):
+def _apply_pit_memory(calibrator, track, car_model, caution_state, *, cust_id=None):
     global _pending_pit_memory
     queued, _pending_pit_memory = _pending_pit_memory, []
     events = []
@@ -1747,7 +1747,7 @@ def _apply_pit_memory(calibrator, track, car_model, caution_state):
                            'already': bool(done and done.get('already')),
                            'sample_id': done and done['sample_id']})
         else:
-            saved = calibrator.record_compare_outcome(track, car_model, caution_state, msg.get('outcome'))
+            saved = calibrator.record_compare_outcome(track, car_model, caution_state, msg.get('outcome'), cust_id=cust_id)
             log('PIT MEMORY outcome saved=%s %s' % (saved is not None, json.dumps(msg.get('outcome'), ensure_ascii=False)))
     return events
 
@@ -8339,7 +8339,8 @@ def poll_iracing():
         if _pending_pit_memory:
             for _pit_memory_event in _apply_pit_memory(
                     pit_loss_calibrator, session_track, session_car_model,
-                    'caution' if ((reader.read_int('SessionFlags') or 0) & 0xC000) else 'green'):
+                    'caution' if ((reader.read_int('SessionFlags') or 0) & 0xC000) else 'green',
+                    cust_id=build_telemetry_identity_field(info)):
                 _publish_or_stage(_pit_memory_event)
         _pit_loss_ldp = reader.read_float('LapDistPct')
         _pit_loss_flags = reader.read_int('SessionFlags') or 0
@@ -9174,7 +9175,7 @@ def poll_iracing():
             _pit_now_flags = reader.read_int('SessionFlags') or 0
             _pit_now_caution = 'caution' if (_pit_now_flags & 0xC000) else 'green'
             _pit_now_calibration = pit_loss_calibrator.get_summary(
-                session_track, session_car_model, _pit_now_caution)
+                session_track, session_car_model, _pit_now_caution, cust_id=build_telemetry_identity_field(info))
             if is_race_session and not onPit and onTrack:
                 _pit_now_session_time = reader.read_double('SessionTime')
                 _pit_now_last_laps = reader.read_float_array('CarIdxLastLapTime', 64)
